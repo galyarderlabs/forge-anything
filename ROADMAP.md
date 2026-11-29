@@ -12,13 +12,13 @@ thread.
 
 ## Where it is now
 
-Forge Anything is at version 3.0.2. The repo is
+Forge Anything is at version 3.1.0. The repo is
 `galyarderlabs/forge-anything`, licensed GPL-3.0-or-later.
 
-The repo currently holds 176 individual skills (0 bundles), 54 agents, and 29 commands. That is
+The repo currently holds 176 individual skills (0 bundles), 54 agents, and 30 commands. That is
 the inventory as it stands, not a target. The direction is to curate down
-to essential only. The scaffold already ships the curated set (32 skills,
-17 agents, all 29 commands); the full set is long-term curation work.
+to essential only. The scaffold already ships the curated set (37 skills,
+24 agents, all 30 commands); the full set is long-term curation work.
 
 What ships today:
 
@@ -26,10 +26,13 @@ What ships today:
   `company`, `mcp`, `smoke`, `version`, `help`. `forge scaffold` drops a tidy repo
   into a folder. `forge company import` copies an agent-company package into
   a project. `forge mcp` runs the MCP server.
-- **The MCP** (`forge mcp`). Four tools: `list_skills`, `read_skill`,
-  `read_command`, `scaffold`. Stdio, local only, no
-  network. It is the distribution: install the MCP and a chatbot or an
-  agent gets the tools plus the workflow.
+- **The MCP** (`forge mcp`). 32 tools: the Forge 4 (`list_skills`,
+  `read_skill`, `read_command`, `scaffold`), the OpenCode set of 24
+  (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`,
+  and `task-status`. Stdio, local only. The server opens no socket;
+  web tools run through the local shell and curl on the operator's
+  own network. It is the distribution: install the MCP and a chatbot
+  or an agent gets the tools plus the workflow.
 - **The harness plugins.** Native plugins for Claude Code, OMP/Pi,
   Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes.
   Everything installs via plugin, no manual setup. See
@@ -51,11 +54,13 @@ What is not there yet:
   push.
 - **No docs site.** The old docs site was removed; the old site URL is
   404. The docs live in `docs/` in the repo. A plain landing page is
-  future work, not live.
-- **CHANGELOG.md now covers the rebrand.** The full `[3.0.2]` entry
-  was written 29 Nov 2026 (rebrand, license change, Rust scaffold and
+  live at `landing/index.html`, linked from the README.
+- **CHANGELOG.md now covers the rebrand and 3.1.0.** The full `[3.0.2]`
+  entry was written 29 Nov 2026 (rebrand, license change, Rust scaffold and
   CLI, plugin surface, Hermes hook, integrations removal, distribution
-  plus MCP build). The `[3.0.0]` entry is still the thin one from
+  plus MCP build). The `[3.1.0]` entry covers the 32-tool MCP, the
+  `/cfo` split, the 37/24 curated lists, the review wiring, the
+  end-to-end example, and the landing page. The `[3.0.0]` entry is still the thin one from
   23 Nov 2026.
 
 ## Now
@@ -64,9 +69,7 @@ What is not there yet:
   which triggers the release workflow to build the `forge` binary for
   Linux, macOS, and Windows and attach it to a GitHub Release with
   SHA256SUMS. This is the live proof that the curl install path works.
-- **Build the plain landing page.** A simple page that says what Forge
-  Anything is and how to install it. Not a docs site; that stays
-  removed.
+  The tag being cut is v3.1.0.
 - **Verify the three install references that are not yet proven against
   a live install.** OMP: whether the install ref wants the short name
   `forge-anything` or the scoped name `@galyarderlabs/forge-anything`.
@@ -80,28 +83,24 @@ What is not there yet:
   only, after everything is tidy. The scaffold already ships the curated
   set; the rest of the repo is the work. The standard was the Essential
   Skill Registry (v20 research input); its docs were removed once curation finished.
-- **CHANGELOG and release notes for 3.0.0 and 3.0.2.** The `[3.0.2]`
-  entry is now complete (29 Nov 2026). Release notes for the tag still
-  need to come from the changelog entry: 0 merge commits since v3.0.0
-  leave `--generate-notes` empty.
-- **Open issues.** #205 (a worked end-to-end mission example) and #19 (listing in
-  awesome-codex-plugins). #206 and #207 closed 25 Nov 2026.
+- **CHANGELOG and release notes for 3.1.0.** The `[3.1.0]`
+  entry is written (29 Nov 2026). Release notes for the tag come from
+  the changelog entry: 0 merge commits since v3.0.0 leave
+  `--generate-notes` empty.
+- **Open issues.** #205 (a worked end-to-end mission example) and #19
+  (listing in awesome-codex-plugins) are both done 29 Nov 2026: the
+  example is in `docs/end-to-end-example.md` and the listing is PR
+  #818, open. #206 and #207 closed 25 Nov 2026.
 - **Open items.** The full list of everything not done yet, in one
   place: `docs/open-items.md`.
 
 ## Later
 
-- **The MCP tool set grows toward the full coding-agent tool set.** The
-  MCP today has four tools. The direction, from the start, is for it to
-  carry the tools an agent needs to forge anything: file and code work,
-  system access, web, media, and the workflow itself. The base is the
-  OpenCode tool set (24 tools, including read, write, edit, patch,
-  glob, grep, shell, webfetch, websearch, image and video generation,
-  skill, subagent, todo, artifact, automation, machine), plus Forge
-  additions for company, life, and workflow. The scope is every
-  agentic workflow the MCP can carry: write code, access systems,
-  read and write, run Python, generate images and video, and the
-  rest. It stays local-only with no network.
+- **The MCP tool set is built.** The MCP today has 32 tools: the Forge
+  4, the OpenCode 24, plus `lsp`, `plan`, `execute`, and `task-status`.
+  What remains open is the MCP company import tool (now CLI-only) and
+  the HTTP transport plus auth question, which is recorded but not
+  authorized. The MCP stays local-only with no network.
 
 ## Not planned
 

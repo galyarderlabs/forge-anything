@@ -22,7 +22,7 @@ The full workflow is in `WORKFLOW.md`.
 - `skills/`: the rules the agents follow. The scaffold ships a curated essential set; the full repo holds the wider set, which is long-term curation work to bring down to essential only. The curation is complete: 176 skills in the repo, organized by department. The registry research docs were removed once curation finished.
 - `commands/`: the shortcuts.
 - `crates/forge`: the `forge` CLI, written in Rust. Subcommands: `scaffold`, `company`, `mcp`, `smoke`, `version`, `help`. `forge scaffold` drops a tidy repo into a folder. `forge company import` copies an agent-company package into `company/<slug>/` in a project. `forge mcp` runs the MCP server.
-- The MCP (`forge mcp`): four tools (`list_skills`, `read_skill`, `read_command`, `scaffold`), over stdio, local only, no network. It is the distribution: install the MCP and a chatbot or an agent gets the tools plus the workflow.
+- The MCP (`forge mcp`): 32 tools (the Forge 4, the OpenCode 24, plus `lsp`, `plan`, `execute`, `task-status`), over stdio, local only. The server opens no socket; web tools run through the local shell and curl on the operator's own network. It is the distribution: install the MCP and a chatbot or an agent gets the tools plus the workflow.
 - The harness plugins: Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes. Everything installs via plugin, no manual setup. See `docs/INTEGRATION.md`.
 
 ## The operator
@@ -166,6 +166,6 @@ Health, mind, relationships, learning, money, and home.
 
 ## Where it is going
 
-The direction is curation to essential only. The scaffold already ships the curated set; the full repo is long-term curation work. The curation standard was the Essential Skill Registry (v20 research input, best-in-class per slot value from real research, cross-industry (APQC) and life (WHOQOL/PERMA)); its docs were removed once curation finished. The MCP grows toward the full coding-agent tool set. The first release that ships the prebuilt `forge` binary still needs a version tag push. The plain landing page is future work, not live. See `ROADMAP.md`.
+The direction is curation to essential only. The scaffold already ships the curated set; the full repo is long-term curation work. The curation standard was the Essential Skill Registry (v20 research input, best-in-class per slot value from real research, cross-industry (APQC) and life (WHOQOL/PERMA)); its docs were removed once curation finished. The MCP carries the full coding-agent tool set (32 tools). The first release that ships the prebuilt `forge` binary still needs a version tag push. The plain landing page is live at `landing/index.html`, linked from the README. See `ROADMAP.md`.
 
 Copyright 2026 Galyarder Labs. Forge Anything.

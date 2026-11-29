@@ -59,7 +59,7 @@ The missing piece is not another coding agent or a prompt pack. It is the operat
 ### Skills, agents, and commands
 
 - **R5 - Reusable skills with a stable contract.** Skills should have a discoverable entry point and manifest entry. `[implemented]` - `skills/*/SKILL.md` and the skills manifest.
-- **R6 - Skill quality review.** New or changed skills should be reviewable against a quality bar before merge. `[partial]` - `scripts/review-new-skills.sh` exists but is not wired into CI.
+- **R6 - Skill quality review.** New or changed skills should be reviewable against a quality bar before merge. `[implemented]` - `scripts/review-new-skills.sh` was repaired 29 Nov 2026 (the old Tessl + dead `engineering/` auditor paths could never pass) and wired into `smoke-test.yml`, running `--all`: the repo structure test, a Forge Mark check per skill, and Tessl scoring only when Tessl is installed. 176/176 skills pass.
 - **R7 - Slash commands for common workflows.** Common workflows should have commands (`/tdd`, `/review`, `/release`, and others). `[implemented]` - `commands/`.
 - **R8 - Specialty agents with clear roles.** Specialist agents should be documented with role and scope. `[implemented]` - `agents/`.
 - **R9 - Curation to essential only.** The scaffold ships a curated essential skill set; the full repo is long-term curation work to bring down to essential only. `[in progress]` - see `AGENTS.md` and `ROADMAP.md`. The standard was the Essential Skill Registry (Galih's v20 research); its docs were removed once curation finished.
@@ -70,7 +70,7 @@ The missing piece is not another coding agent or a prompt pack. It is the operat
 - **R11 - Skills-only install.** Users who only want the skills should be able to install them without a harness plugin. `[implemented]` - `npx skills add galyarderlabs/forge-anything`.
 - **R12 - Prebuilt CLI install.** Users should be able to install the prebuilt `forge` CLI binary without a Rust toolchain. `[partial]` - the install script exists (`install.sh`, tested locally) but no release ships a binary yet, so the curl path is unproven; the working path today is `cargo install --path crates/forge` from source. The first binary release needs a version tag push.
 - **R13 - Per-project scaffold.** A user should be able to scaffold an operating structure into a project. `[implemented]` - `forge scaffold` (Rust, `crates/forge-scaffold`).
-- **R14 - MCP distribution.** The MCP server should expose the skills, commands, and scaffold over stdio, local only, no network. `[implemented]` - `forge mcp` (`list_skills`, `read_skill`, `read_command`, `scaffold`). Agents are not exposed as a tool (the `read_agent` tool was removed on Galih's order, 26 Nov 2026); they reach the MCP through the scaffold output.
+- **R14 - MCP distribution.** The MCP server should expose the skills, commands, and scaffold over stdio, local only, no network. `[implemented]` - `forge mcp`, 32 tools: the Forge 4 (`list_skills`, `read_skill`, `read_command`, `scaffold`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, and `task-status`. The server opens no socket; web tools run through the local shell and curl on the operator's own network. Agents are not exposed as a tool (the `read_agent` tool was removed on Galih's order, 26 Nov 2026); they reach the MCP through the scaffold output.
 - **R15 - A single version authority.** The package metadata, the changelog, git tags, and GitHub releases should agree on one version. `[partial]` - version 3.0.2 across `package.json` and the manifests; `CHANGELOG.md` now has entries through 3.0.2 (full entry written 29 Nov 2026). No v3.0.2 tag exists yet and the latest release is v3.0.0 with no assets.
 
 ### Verification and release
@@ -99,9 +99,11 @@ The missing piece is not another coding agent or a prompt pack. It is the operat
 - The same operating logic works across the supported harnesses without hand-maintaining parallel copies.
 - The flow closes at give back: shipped and earned-from work, not work that only looks done, and the next cycle starts at Ideas.
 
-## Open questions
+## Decisions
 
-- Should the audit-grade smoke test stay the required CI gate, or should a lighter check run on PRs with the full audit on release?
-- How should the automated PR bots be triaged so useful changes land and noise does not pile up?
-- How far beyond coding should the first worked end-to-end example go, and in which department?
-- How does the MCP grow toward the full coding-agent tool set without losing the local-only, no-network boundary?
+Decided 29 Nov 2026; the four open questions are closed.
+
+- **The audit-grade smoke test stays the required CI gate.** No lighter PR check, no full-audit-only-on-release split. `scripts/smoke.sh` runs on every push and PR through `smoke-test.yml`.
+- **Bot PRs get no auto-merge.** They pass the same CI gates as any PR and need human review. Useful changes land, noise does not pile up, and no bot merges on its own.
+- **The first worked end-to-end example stays in Engineering, one full cycle.** Issue #205: one mission from Ideas through Goal, Ship, Earn, and Give back, in `docs/end-to-end-example.md`. No wider scope until that one is proven.
+- **The MCP stays local-only.** No port, no auth server. The server opens no socket; the network tools (`webfetch`, `websearch`, image/video generation) run through the local shell and curl on the operator's own network. Growing toward the full coding-agent tool set happens inside that boundary, never by adding a hosted endpoint.

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forge Anything</title>
+<style>
+  body {
+    margin: 0;
+    padding: 0;
+    background: #f0e2c9;
+    color: #1b1b19;
+    font-family: Georgia, "Times New Roman", serif;
+    line-height: 1.6;
+  }
+  main {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 48px 24px 64px;
+  }
+  header { text-align: center; margin-bottom: 32px; }
+  header img { width: 160px; height: 160px; }
+  h1 {
+    font-size: 2.2em;
+    margin: 16px 0 8px;
+    letter-spacing: 0.02em;
+  }
+  .tagline {
+    font-size: 1.2em;
+    font-style: italic;
+    color: #5a4a3a;
+    margin: 0;
+  }
+  h2 {
+    font-size: 1.3em;
+    margin-top: 40px;
+    border-bottom: 2px solid #e99e41;
+    padding-bottom: 4px;
+  }
+  h3 { font-size: 1.1em; margin-bottom: 4px; }
+  a { color: #8a5a12; }
+  a:hover { color: #e99e41; }
+  pre {
+    background: #1b1b19;
+    color: #f0e2c9;
+    padding: 12px 16px;
+    border-radius: 6px;
+    overflow-x: auto;
+    font-size: 0.9em;
+  }
+  code { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  p code, li code {
+    background: #e5d5b8;
+    padding: 1px 5px;
+    border-radius: 3px;
+  }
+  ul { padding-left: 22px; }
+  li { margin-bottom: 4px; }
+  .note { font-size: 0.95em; color: #5a4a3a; }
+  footer {
+    margin-top: 48px;
+    padding-top: 16px;
+    border-top: 1px solid #c1af9e;
+    font-size: 0.9em;
+    color: #5a4a3a;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="../docs/assets/logo.webp" alt="Forge Anything logo">
+    <h1>Forge Anything</h1>
+    <p class="tagline">Forge anything with AI agents.</p>
+  </header>
+
+  <h2>What it is</h2>
+  <p>Forge Anything is one system that gives an AI agent the rules and the workflow to do work the right way, so the work is planned, built, checked against evidence, and shipped.</p>
+  <p>It has three pieces that do the work:</p>
+  <ul>
+    <li><strong>Skills</strong> — how each job is done, one skill per job, grouped by department.</li>
+    <li><strong>Agents</strong> — who does it, one agent per recurring job, with a judgment standard and a memory of what was decided.</li>
+    <li><strong>Commands</strong> — when it starts, one line that dispatches agents or a skill, like <code>/ship</code> for a release.</li>
+  </ul>
+  <p>And three pieces that deliver it to the agent:</p>
+  <ul>
+    <li><strong>Scaffold</strong> — <code>forge scaffold</code> drops a tidy repo into a folder.</li>
+    <li><strong>CLI</strong> — <code>forge</code> scaffolds a project, imports company packages, serves the MCP, and smoke-tests the repo.</li>
+    <li><strong>MCP</strong> — <code>forge mcp</code> gives any agent, or even a regular chatbot, the tools to read skills and commands and to scaffold a project.</li>
+  </ul>
+  <p>The flow is Ideas to Goal to Ship to Earn to Give back. Distribution is where the build loop ends, not at a draft. It is for work and for life: engineering, product, growth, security, infrastructure, legal and finance, and knowledge.</p>
+  <p>Forge Anything is free software under the GNU General Public License, version 3 or later. Free, and always will be.</p>
+
+  <h2>Install</h2>
+
+  <h3>1. Harness plugin</h3>
+  <p>Install it through the plugin manager of the harness you already use: Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, or Hermes. The plugin carries the skills, agents, commands, hooks, and the MCP server. See <a href="../docs/INTEGRATION.md">docs/INTEGRATION.md</a> for the per-harness steps.</p>
+
+  <h3>2. Skills only</h3>
+  <p>Just the skills, without the CLI:</p>
+  <pre>npx skills add galyarderlabs/forge-anything</pre>
+
+  <h3>3. Prebuilt CLI</h3>
+  <p>The <code>forge</code> CLI as a prebuilt binary (Linux, macOS, Windows), no Rust toolchain needed:</p>
+  <pre>curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh</pre>
+  <p class="note">No release ships a prebuilt binary yet; this path works once the first binary release is cut. Until then, build from source (Rust 1.85+):</p>
+  <pre>cargo install --path crates/forge</pre>
+
+  <h2>Docs</h2>
+  <ul>
+    <li><a href="../docs/QUICK_START.md">Quick start</a> — install and first run, step by step</li>
+    <li><a href="../docs/how-it-works.md">How it works</a> — the pieces and the flow, start to finish</li>
+    <li><a href="../docs/INTEGRATION.md">Integration</a> — the harnesses it plugs into</li>
+    <li><a href="../README.md">README</a> — the full overview</li>
+    <li><a href="https://github.com/galyarderlabs/forge-anything">github.com/galyarderlabs/forge-anything</a> — the repo, issues, and releases</li>
+  </ul>
+
+  <footer>
+    <p>&copy; 2026 Galyarder Labs. Forge Anything. Free software under the <a href="../LICENSE">GPL-3.0-or-later</a>.</p>
+  </footer>
+</main>
+</body>
+</html>

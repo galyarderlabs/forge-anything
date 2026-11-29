@@ -2,6 +2,30 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [3.1.0] - 2026-11-29
+### Added
+- **MCP: 32 tools.** The Forge 4 (`list_skills`, `read_skill`, `read_command`, `scaffold`) plus the OpenCode set of 24 (file, shell, web, workflow tools) plus `lsp`, `plan`, `execute`, and `task-status`. Std-only, local-only, no new dependencies. The server opens no socket; web tools run through the local shell and curl on the operator's own network. Live-verified: `tools/list` returns all 32, `webfetch` works against the real network, the `websearch` parser is unit-tested (it returns a clean error when the endpoint blocks the network).
+- **`/coo` command.** The combined CFO/COO persona is split: `/cfo` is now CFO-only and `/coo` is the new COO command. 30 commands on every harness.
+- **Curated scaffold lists: 37 skills, 24 agents.** Five skills added (design-tools, workflow-automation, sql-queries, cs-lifecycle, hr-generalist); eight agents added (forge-coo, ui-ux-designer, automation, cs-manager, people-ops, data-engineer, trading-quant, personal-assistant) and super-architect removed from the curated set. The full repo still holds 176 skills and 54 agents.
+- **Worked end-to-end example (issue #205).** One Engineering mission from Ideas through Goal, Ship, Earn, and Give back, in `docs/end-to-end-example.md`, linked from the roadmap and how-it-works.
+- **Plain landing page.** `landing/index.html`: what Forge Anything is and the three install paths, linked from the README.
+- **Skill quality review wired into CI.** `scripts/review-new-skills.sh` runs `--all` in the smoke-test workflow: the repo structure test, a Forge Mark check per skill, and Tessl scoring only when Tessl is installed.
+### Changed
+- **Scaffold counts: 32/17/29 become 37/24/30.** All count assertions updated in the scaffold tests, the CLI tests, the Rust workflow, and the onboard smoke script.
+- **PRD open questions decided and recorded.** The audit-grade smoke test stays the required CI gate; bot PRs get no auto-merge and need human review; the #205 example stays in Engineering for one full cycle; the MCP stays local-only with no port and no auth server.
+- **The Forge Mark heading is on 176/176 skills.** The 9 wave-1 skills carried the value under a different heading; the heading is now uniform.
+- **Roster fixes from the soul-fidelity pass.** The money agent's Goal 3 no longer holds personal finance rules; security-guardian is narrowed to defensive audit plus re-verification; release-manager gains `finishing-a-development-branch`.
+### Fixed
+- **Banned-term cleanup.** Obsidian 32 files to 9 (only Obsidian-specific skills and the obsidian-architect agent remain); Linear 40 files to 27 (only the ordinary word remains); sequentialthinking and context7 to 0.
+- **Registry URLs.** Five dead links replaced and verified: rag-architect (correct path), community-management (replaced by community-marketing), n8n-conventions (replaced by n8n-skills), Locke and Latham Stanford PDF (replaced by the DOI), fitness-nutrition (verified live). The rekap reconciles: 121 value rows, 114 plus 7 restores.
+- **`scripts/review-new-skills.sh` repaired.** The old version required Tessl (not installed, so every skill scored 0) and called dead `engineering/` auditor paths, so it could never pass. It now runs only checks that exist.
+- **Dec 6 canary-retry cron deleted.** The Codex hook is already fire-proven and the cron's method (`codex exec`) cannot fire hooks, so it would have reported a false failure.
+### Migration
+- Install the CLI from this release (the first release that ships prebuilt binaries) or build from source: `cargo install --path crates/forge`.
+- Skills: `npx skills add galyarderlabs/forge-anything`.
+- MCP: install the harness plugin; it declares the `forge` server, so bare `forge` must be on PATH.
+- `/cfo` is now CFO-only; use `/coo` for operations and the compliance gate.
+
 ## [3.0.2] - 2026-11-23
 ### Breaking Changes
 - **MCP `read_agent` tool removed.** Agents are not exposed as an MCP tool; they reach the MCP through the scaffold output and the harness agent renders.

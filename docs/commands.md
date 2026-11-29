@@ -6,7 +6,7 @@ The commands below follow the workflow: Ideas, Goal, Ship, Earn, Give back, with
 
 ## Commands on every harness
 
-The source is `commands/*.md` (the Claude Code format). `scripts/sync-commands.py` renders every harness's native form from it, and `--check` in CI keeps the renders in sync. The same 29 commands work everywhere:
+The source is `commands/*.md` (the Claude Code format). `scripts/sync-commands.py` renders every harness's native form from it, and `--check` in CI keeps the renders in sync. The same 30 commands work everywhere:
 
 - **Claude Code:** `commands/*.md` via `.claude-plugin/plugin.json`.
 - **Pi / OMP:** the extension registers each command with `registerCommand`.

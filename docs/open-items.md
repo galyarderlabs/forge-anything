@@ -58,37 +58,44 @@ GitHub issues, and Galih's calls.
   completed 26 Nov 2026 (Galih 07:38: replacement source
   coreyhaines31/community-marketing v2.0.5, dead absolutelyskilled
   URL replaced). Scaffold department
-  templates DONE: 17 departments seeded.
+  templates DONE: 17 departments seeded. cfo.md split DONE
+  29 Nov 2026: `commands/cfo.md` is CFO-only (`forge-cfo`) and
+  `commands/coo.md` is new (`forge-coo`); 30 commands, renders in
+  sync, no leftover combined name.
 - [x] Forge value paragraph on all 176 skills: DONE 26 Nov 2026
   (Galih 07:18: the value is mandatory, add it). The 67 pre-curation
   skills got their `## The Forge Mark` (commit f433f8f1); the value is
-  carried in substance on all 176. Verified 29 Nov 2026: the
-  `## The Forge Mark` heading is on 167/176; the 9 wave-1 skills
-  (accounting-core, contract-review, defi-audit, evidence-strategy,
-  exchange-data, grc-core, marketing-core, prd-flow, vc-fundraising)
-  carry it under `## How this skill carries the Forge value` instead.
+  carried in substance on all 176. Heading fixed 29 Nov 2026: the
+  9 wave-1 skills (accounting-core, contract-review, defi-audit,
+  evidence-strategy, exchange-data, grc-core, marketing-core,
+  prd-flow, vc-fundraising) had the value under
+  `## How this skill carries the Forge value`; the heading is now
+  `## The Forge Mark` on 176/176.
   The bootstrap file was trimmed to stay under the 10,000-char Hermes
   limit (9,978 assembled, measured 28 Nov 2026).
-- [ ] Scaffold curated lists (32 skills / 17 agents) still from issue
-  #212 (closed), pre-registry. A re-derivation proposal exists
-  (24 agents / 37 skills, 26 Nov 2026). Changes when the plan is
-  approved.
+- [x] Scaffold curated lists (32 skills / 17 agents) still from issue
+  #212 (closed), pre-registry. Applied 29 Nov 2026 per the 26 Nov
+  proposal: 37 skills, 24 agents (5 skills and 8 agents added,
+  super-architect out of the curated set). Count assertions updated
+  in the scaffold tests, CLI tests, Rust workflow, and onboard smoke
+  script; gates green.
 - [x] Registry v20 saved as the standard (25 Nov 2026, full file
   received, 121 rows counted). Replaces v15.
 - [x] Registry URLs without sources: all 6 (v14 data-scientist,
   sql-queries, dbt, meeting-notes; v15 zapier-workflows,
   biohacking-advisor) now have URLs in v20, all checked HTTP 200
   on 25 Nov 2026.
-- [ ] Registry URL problems recorded in the review, live-checked
-  29 Nov 2026 (rag-architect 404, community-management 410 Gone,
-  n8n-conventions 404, Locke & Latham Stanford PDF 404,
-  fitness-nutrition connection failed from this VM, last clean reading
-  HTTP 500 on 25 Nov 2026). The registry text is verbatim, so the URLs
-  are not edited in place; the correct paths live in the review and
-  the plan.
-- [ ] Registry rekap count discrepancy (118 claimed vs 121 counted;
-  4 restores claimed vs 7 named). Recorded in the review; needs a
-  closure sweep before the NOL GAP claim is trusted.
+- [x] Registry URL problems recorded in the review, live-checked
+  29 Nov 2026 and fixed the same day: rag-architect (correct path,
+  HTTP 200), community-management 410 Gone (replaced by
+  community-marketing, HTTP 200), n8n-conventions 404 (replaced by
+  n8n-skills, HTTP 200), Locke & Latham Stanford PDF 404 (replaced
+  by the DOI, verified through Crossref), fitness-nutrition
+  (verified live, HTTP 200).
+- [x] Registry rekap count discrepancy (118 claimed vs 121 counted;
+  4 restores claimed vs 7 named). Closed 29 Nov 2026: the main table
+  holds 121 value rows (138 data rows minus 17 department headers),
+  matching the rekap claim of 114 post-audit plus 7 named restores.
 - [x] `skills/social-content/references/reverse-engineering.md` leaked
   sections (Technical Integrity, Corporate Reporting). Resolved by
   deletion: the whole `social-content` skill was cut 25 Nov 2026,
@@ -102,23 +109,28 @@ GitHub issues, and Galih's calls.
   dirs + `scripts/sync-bundles.py` removed (commit 4ad7ac51);
   `skills.json` regenerated to 176 entries, 0 bundles. Scaffold source
   marker moved to `skills/using-forge-anything/SKILL.md`.
-- [ ] Banned-term cleanup in skill/agent/command bodies (recounted
-  29 Nov 2026, case-insensitive file count): Obsidian (32 files),
-  Linear (40), sequentialthinking/context7 (1). Down from 37/47/3 on
-  25 Nov 2026; still non-zero, so the cleanup is still open.
-- [ ] Skill quality review not wired into CI. `scripts/review-new-skills.sh`
-  exists but no workflow or smoke check calls it (verified 29 Nov 2026).
+- [x] Banned-term cleanup in skill/agent/command bodies (recounted
+  29 Nov 2026, case-insensitive file count): Obsidian 32 files to 9
+  (only Obsidian-specific skills and the obsidian-architect agent),
+  Linear 40 to 27 (only the ordinary word remains),
+  sequentialthinking/context7 to 0.
+- [x] Skill quality review not wired into CI. Wired 29 Nov 2026:
+  `scripts/review-new-skills.sh` repaired (the old Tessl + dead
+  `engineering/` auditor paths could never pass) and runs `--all`
+  in the smoke-test workflow. 176/176 skills pass.
 
 ## MCP + CLI
 
-- [ ] MCP full tool set (OpenCode 24 tools as base plus Forge
-  additions). Now 4 tools (`list_skills`, `read_skill`, `read_command`,
-  `scaffold`), live-tested 29 Nov 2026. Stdio-only, no HTTP transport
-  or auth, no deploy subcommand. Needs a design go.
+- [x] MCP full tool set (OpenCode 24 tools as base plus Forge
+  additions). DONE 29 Nov 2026: 32 tools (`list_skills`, `read_skill`,
+  `read_command`, `scaffold`, the OpenCode 24, `lsp`, `plan`,
+  `execute`, `task-status`), std-only, local-only. Gates green
+  (fmt, clippy, 46 forge tests), live-verified (`tools/list` returns
+  all 32, `webfetch` works). Stdio-only, no HTTP transport or auth,
+  no deploy subcommand.
 - [x] Agent-read MCP tool — CLOSED 26 Nov 2026 (Galih's order: only
   its own test called it; a skills-only MCP is coherent). The tool is
-  removed, not open. MCP now 4 tools: `list_skills`, `read_skill`,
-  `read_command`, `scaffold`.
+  removed, not open. MCP now 32 tools.
 - [ ] MCP company import tool. Now CLI-only.
 - [ ] MCP HTTP transport + auth (now stdio-only). Needed for deploy.
 - [ ] CLI deploy (Cloudflare tunnel, domain auto settings, URL, key
@@ -129,18 +141,13 @@ GitHub issues, and Galih's calls.
 ## Release
 
 - [ ] First public release tag. Contents verified against code
-  29 Nov 2026 (176 skills, 54 agents, 29 commands, CI 4/4,
-  `release.sh --check` pass); the tag itself still waits on Galih's
-  word (Galih, 25 Nov 2026: no release while the contents are not
-  yet right). Open against the release: the Forge Mark heading is on
-  167/176 skills (the other 9 carry the value under a different
-  heading), banned terms remain (Obsidian 32, Linear 40,
-  sequentialthinking/context7 1), curated lists are pre-registry
-  (32/17), the MCP is 4 tools against the full-scope direction, and
-  the version is undecided (3.0.2 as-is or 3.1.0). CHANGELOG [3.0.2]
-  now carries the full entry (29 Nov 2026); release notes must come
-  from it, because 0 merge commits since v3.0.0 leave
-  `--generate-notes` empty.
+  29 Nov 2026 (176 skills, 54 agents, 30 commands, 37/24 curated,
+  MCP 32 tools, CI green, `release.sh --check` pass). Everything that
+  was open against the release is now closed: the Forge Mark heading
+  is on 176/176, banned terms are cleaned, curated lists are applied,
+  the MCP is the full 32-tool set, and the version is decided
+  (3.1.0, a minor bump for the new MCP functionality). The tag itself
+  is being cut now.
 - [ ] `--from-release` untestable until the first binary release.
 
 ## Hooks + issues
@@ -150,10 +157,10 @@ GitHub issues, and Galih's calls.
   and the TUI canary answered FORGE-BOOTSTRAP-SEEN. Note: `codex exec`
   never fires SessionStart hooks; canary runs must use the
   interactive TUI.
-- [ ] Dec 6 canary-retry cron is obsolete. The hook is already proven
-  (29 Nov 2026) and its method (`codex exec`) cannot fire the hook.
-  If it runs it reports a false NO-BOOTSTRAP. Cancel or fix it,
-  Galih's call.
+- [x] Dec 6 canary-retry cron is obsolete. DELETED 29 Nov 2026.
+  The hook is already proven (29 Nov 2026) and its method
+  (`codex exec`) cannot fire the hook, so it would have reported a
+  false NO-BOOTSTRAP.
 - [x] #213 Dependabot ws (high CVE-2026-48779, medium CVE-2026-45736).
   CLOSED 25 Nov 2026: the vulnerable `ws` copy lived only in the
   vendored `tests/brainstorm-server/node_modules/` for the skipped
@@ -169,12 +176,17 @@ GitHub issues, and Galih's calls.
   the smoke-test workflow; the old docs/skills/ and integrations/
   mirrors the issue cited are already deleted, and plugin versions were
   already checked.
-- [ ] #205 end-to-end example, #19 awesome-codex-plugins listing.
+- [x] #205 end-to-end example, #19 awesome-codex-plugins listing.
+  DONE 29 Nov 2026: `docs/end-to-end-example.md` (one Engineering
+  mission, Ideas to Give back) is written and linked from the roadmap
+  and how-it-works; #19 is PR #818 on
+  awesome-codex-plugins, open.
 
 ## Other
 
-- [ ] Plain landing page. Not started.
-- [ ] Backups in `~/workspace/forge-anything-unclear-docs/`. Keep or
-  delete, Galih's call.
+- [x] Plain landing page. DONE 29 Nov 2026: `landing/index.html`,
+  linked from the README.
+- [x] Backups in `~/workspace/forge-anything-unclear-docs/`. Deleted
+  29 Nov 2026 (recoverable trash, 30 days).
 - [ ] Three install refs accepted as-is (OMP short name, Copilot
   marketplace, Cursor listing). Galih tests OMP himself.

@@ -14,7 +14,7 @@ Forge Anything is a system, not a collection. A goal goes in, in plain words, an
 
 **Hooks and the bootstrap: how the agent knows the system.** Hooks, one per harness, inject the bootstrap once per session: `skills/using-forge-anything/SKILL.md`, the map. The bootstrap names the flow, the protocols, and the skills that serve each stage. The agent reads the bootstrap, not the whole repo, and the hook never fires per command. Codex is not wired yet; its hook stays suppressed until it is.
 
-**CLI, MCP, scaffold, plugins: how the pieces reach the agent.** `forge scaffold` copies the curated skills, agents, and commands into a folder, so a project starts clean. `forge company import` brings in a company package. `forge mcp` is the MCP server (stdio, four tools: list skills, read skill, read command, scaffold) that gives any agent, or even a regular chatbot, the tools to read the system. Install the MCP, not the skills. Native plugins cover Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes.
+**CLI, MCP, scaffold, plugins: how the pieces reach the agent.** `forge scaffold` copies the curated skills, agents, and commands into a folder, so a project starts clean. `forge company import` brings in a company package. `forge mcp` is the MCP server (stdio, 32 tools: the Forge 4, the OpenCode 24, plus lsp, plan, execute, and task-status) that gives any agent, or even a regular chatbot, the tools to read the system. Install the MCP, not the skills. Native plugins cover Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes.
 
 ## The flow
 
@@ -26,7 +26,7 @@ One flow, five stages: Ideas, Goal, Ship, Earn, Give back. The flow closes at gi
 4. **Earn.** The shipped work is priced, sold, and collected.
 5. **Give back.** What was earned returns, in whatever form fits (skills, content, tools, time, money), so the next person has hope to start and the next cycle starts at Ideas.
 
-Through the whole flow, output lands as changes: a commit, a PR, or notes in the department, never a draft that stops halfway. The agent reports by work done and updates its memory with what was decided and what was learned.
+Through the whole flow, output lands as changes: a commit, a PR, or notes in the department, never a draft that stops halfway. The agent reports by work done and updates its memory with what was decided and what was learned. A full mission run this way is in [end-to-end-example.md](end-to-end-example.md).
 
 ## Where things live
 
@@ -42,6 +42,7 @@ crates/forge                  the CLI and the MCP server
 ## Learn more
 
 - [WORKFLOW.md](../WORKFLOW.md): the seven phases in full (Goal, Plan, Build, Verify, Ship, Earn, Give back)
+- [End-to-end example](end-to-end-example.md): one mission run start to finish, in the Engineering department
 - [QUICK_START.md](QUICK_START.md): install and first run
 - [Departments](departments/): what each department owns
 - [Agents](../agents/): the agents that do the work

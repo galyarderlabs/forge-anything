@@ -201,7 +201,9 @@ Agents start from one source, `agents/<slug>/SOUL.md`, and `scripts/sync-agents.
 
 ## MCP server
 
-One server, declared everywhere in the same shape: the `forge` CLI over stdio, local only, no network, command `forge`, args `["mcp"]`. `scripts/sync-agents.py` owns the declarations and `--check` verifies the ones that live elsewhere name the same server.
+One server, declared everywhere in the same shape: the `forge` CLI over stdio, local only, command `forge`, args `["mcp"]`. `scripts/sync-agents.py` owns the declarations and `--check` verifies the ones that live elsewhere name the same server.
+
+The server carries 32 tools: the Forge 4 (`list_skills`, `read_skill`, `read_command`, `scaffold`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, and `task-status`. The server opens no socket; the web tools run through the local shell and curl on the operator's own network. There is no HTTP transport and no auth server.
 
 - **Claude Code:** `.mcp.json` at the plugin root (the manifest pointed at it before the file existed; that dangling reference is fixed now).
 - **OMP / Pi:** `mcp.json` at the repo root, Agent Plugins 1.0.0 schema.
