@@ -12,11 +12,20 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools:
-//! - `list_skills` — every skill (name + description) from `skills/`.
-//! - `read_skill` — a skill's `SKILL.md` (+ its `references/` file list).
-//! - `read_command` — a command's `.md` file from `commands/`.
-//! - `scaffold` — scaffold a new project (the `forge-scaffold` library).
+//! Tools (32): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! `scaffold`) plus the full coding-agent set: file tools (`read`, `write`,
+//! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
+//! with `session-interrupt` and `task-status`), web tools (`webfetch`, `websearch`,
+//! `image-generate`, `video-generate` — the last two need an API key),
+//! and the workflow tools (`skill`, `subagent`, `todo`, `question`,
+//! `session-search`, `opencode`, `mcp-events`, `mcp-resource`, `artifact`,
+//! `automation`, `machine`, `lsp`, `plan`, `execute`).
+//!
+//! The server is local only: it never listens on a port. The web tools
+//! fetch through the local `curl` binary, and the image/video tools need
+//! an API key in the environment (`FORGE_IMAGE_API_KEY` /
+//! `FORGE_VIDEO_API_KEY`); without one they return a clear error naming
+//! what is missing.
 //!
 //! The source checkout is resolved exactly like `forge scaffold` does
 //! (`forge-scaffold::source::resolve`: explicit `--source`, `FORGE_SOURCE`,
@@ -28,10 +37,13 @@
 
 use crate::json::{self, Json};
 use forge_scaffold::{scaffold as rs_scaffold, source as rs_source};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 const SERVER_NAME: &str = "forge-anything";
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -79,13 +91,57 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
 
-    let server = Server { source };
+    let server = Server {
+        source,
+        state: Arc::new(Mutex::new(State::default())),
+    };
     server.serve();
     ExitCode::from(0)
 }
 
 struct Server {
     source: Option<PathBuf>,
+    state: Arc<Mutex<State>>,
+}
+
+/// Mutable server state: the todo list, running shell tasks, and the
+/// event log. Held behind one mutex; no thread ever holds it while
+/// waiting on a child process.
+struct State {
+    todos: Vec<TodoItem>,
+    next_todo: u64,
+    tasks: HashMap<u64, TaskState>,
+    next_task: u64,
+    events: Vec<String>,
+    started: Instant,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            todos: Vec::new(),
+            next_todo: 1,
+            tasks: HashMap::new(),
+            next_task: 1,
+            events: Vec::new(),
+            started: Instant::now(),
+        }
+    }
+}
+
+struct TodoItem {
+    id: u64,
+    text: String,
+    done: bool,
+}
+
+enum TaskState {
+    Running(Child),
+    Done {
+        code: Option<i32>,
+        stdout: String,
+        stderr: String,
+    },
 }
 
 impl Server {
@@ -197,18 +253,62 @@ impl Server {
         if !matches!(args, Json::Obj(_)) {
             return error_response(id, -32602, "tools/call arguments must be an object");
         }
+        let outcome = self.call_tool(name, &args);
+        self.log_event(name, outcome.is_ok());
+        result_response(id, self.tool_result(outcome))
+    }
+
+    /// Append one line to the event log (kept to the last 500 entries).
+    fn log_event(&self, name: &str, ok: bool) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        state
+            .events
+            .push(format!("{}: {}", name, if ok { "ok" } else { "error" }));
+        if state.events.len() > 500 {
+            let excess = state.events.len() - 500;
+            state.events.drain(..excess);
+        }
+    }
+
+    /// Dispatch one tool call by name. `execute` calls this too, one level
+    /// deep (a nested `execute` is rejected).
+    fn call_tool(&self, name: &str, args: &Json) -> Result<String, String> {
         match name {
-            "list_skills" => result_response(id, self.tool_result(self.list_skills())),
-            "read_skill" => result_response(
-                id,
-                self.tool_result(self.read_skill(arg_str(&args, "name"))),
-            ),
-            "read_command" => result_response(
-                id,
-                self.tool_result(self.read_command(arg_str(&args, "name"))),
-            ),
-            "scaffold" => result_response(id, self.tool_result(self.tool_scaffold(&args))),
-            _ => error_response(id, -32602, &format!("unknown tool: {name}")),
+            "list_skills" => self.list_skills(),
+            "read_skill" => self.read_skill(arg_str(args, "name")),
+            "read_command" => self.read_command(arg_str(args, "name")),
+            "scaffold" => self.tool_scaffold(args),
+            "read" => self.tool_read(args),
+            "write" => self.tool_write(args),
+            "edit" => self.tool_edit(args),
+            "patch" => self.tool_patch(args),
+            "glob" => self.tool_glob(args),
+            "grep" => self.tool_grep(args),
+            "file-diff" => self.tool_file_diff(args),
+            "shell" => self.tool_shell(args),
+            "session-interrupt" => self.tool_session_interrupt(args),
+            "task-status" => self.tool_task_status(args),
+            "webfetch" => self.tool_webfetch(args),
+            "websearch" => self.tool_websearch(args),
+            "image-generate" => self.tool_image_generate(args),
+            "video-generate" => self.tool_video_generate(args),
+            "skill" => self.tool_skill(args),
+            "subagent" => self.tool_subagent(args),
+            "todo" => self.tool_todo(args),
+            "question" => self.tool_question(args),
+            "session-search" => self.tool_session_search(args),
+            "opencode" => self.tool_opencode(args),
+            "mcp-events" => self.tool_mcp_events(args),
+            "mcp-resource" => self.tool_mcp_resource(args),
+            "artifact" => self.tool_artifact(args),
+            "automation" => self.tool_automation(args),
+            "machine" => self.tool_machine(args),
+            "lsp" => self.tool_lsp(args),
+            "plan" => self.tool_plan(args),
+            "execute" => self.tool_execute(args),
+            _ => Err(format!("unknown tool: {name}")),
         }
     }
 
@@ -346,9 +446,1382 @@ impl Server {
             summary.files,
         ))
     }
+
+    // -- File tools ---------------------------------------------------------
+
+    /// `read`: a file's text, optionally a line range (1-based `offset`,
+    /// up to `limit` lines; `limit` 0 means to the end). Relative paths
+    /// resolve against the server's working directory.
+    fn tool_read(&self, args: &Json) -> Result<String, String> {
+        let path = arg_str(args, "path").ok_or("read needs a 'path' argument (string)")?;
+        let full = absolutize(&path);
+        let text = fs::read_to_string(&full)
+            .map_err(|e| format!("cannot read '{}': {e}", full.display()))?;
+        let offset = arg_i64(args, "offset").unwrap_or(1).max(1) as usize;
+        let limit = arg_i64(args, "limit").unwrap_or(0);
+        let lines: Vec<&str> = text.lines().collect();
+        let start = (offset - 1).min(lines.len());
+        let end = if limit <= 0 {
+            lines.len()
+        } else {
+            (start + limit as usize).min(lines.len())
+        };
+        Ok(lines[start..end].join("\n"))
+    }
+
+    /// `write`: create or replace a file with the given text. Parent
+    /// directories are created when missing.
+    fn tool_write(&self, args: &Json) -> Result<String, String> {
+        let path = arg_str(args, "path").ok_or("write needs a 'path' argument (string)")?;
+        let content =
+            arg_str(args, "content").ok_or("write needs a 'content' argument (string)")?;
+        let full = absolutize(&path);
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create '{}': {e}", parent.display()))?;
+        }
+        fs::write(&full, &content)
+            .map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
+        Ok(format!(
+            "wrote {} bytes to '{}'",
+            content.len(),
+            full.display()
+        ))
+    }
+
+    /// `edit`: replace one exact string in a file. The old text must
+    /// match exactly once; zero or several matches are an error.
+    fn tool_edit(&self, args: &Json) -> Result<String, String> {
+        let path = arg_str(args, "path").ok_or("edit needs a 'path' argument (string)")?;
+        let old = arg_str(args, "old").ok_or("edit needs an 'old' argument (string)")?;
+        let new = arg_str(args, "new").ok_or("edit needs a 'new' argument (string)")?;
+        let full = absolutize(&path);
+        let text = fs::read_to_string(&full)
+            .map_err(|e| format!("cannot read '{}': {e}", full.display()))?;
+        let matches = text.matches(&old).count();
+        if matches == 0 {
+            return Err(format!(
+                "'{}' does not contain the old text",
+                full.display()
+            ));
+        }
+        if matches > 1 {
+            return Err(format!(
+                "'{}' contains the old text {} times; it must match exactly once",
+                full.display(),
+                matches
+            ));
+        }
+        let out = text.replacen(&old, &new, 1);
+        fs::write(&full, &out).map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
+        Ok(format!("edited '{}'", full.display()))
+    }
+
+    /// `patch`: apply several exact-string edits at once. Every edit is
+    /// validated first; if any fails, nothing is written. Edits to the
+    /// same file apply in order on the accumulated text.
+    fn tool_patch(&self, args: &Json) -> Result<String, String> {
+        let edits = arg_arr(args, "edits")
+            .ok_or("patch needs an 'edits' argument (array of {path, old, new})")?;
+        let mut pending: Vec<(PathBuf, String)> = Vec::new();
+        for edit in edits {
+            let path = edit
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("each patch edit needs a 'path' (string)")?;
+            let old = edit
+                .get("old")
+                .and_then(Json::as_str)
+                .ok_or("each patch edit needs an 'old' (string)")?;
+            let new = edit
+                .get("new")
+                .and_then(Json::as_str)
+                .ok_or("each patch edit needs a 'new' (string)")?;
+            let full = absolutize(path);
+            let idx = pending.iter().position(|(p, _)| *p == full);
+            let current = match idx {
+                Some(i) => pending[i].1.clone(),
+                None => fs::read_to_string(&full)
+                    .map_err(|e| format!("cannot read '{}': {e}", full.display()))?,
+            };
+            if current.matches(old).count() != 1 {
+                return Err(format!(
+                    "'{}': the old text must match exactly once",
+                    full.display()
+                ));
+            }
+            let out = current.replacen(old, new, 1);
+            match idx {
+                Some(i) => pending[i].1 = out,
+                None => pending.push((full, out)),
+            }
+        }
+        for (full, out) in &pending {
+            fs::write(full, out).map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
+        }
+        Ok(format!("patched {} file(s)", pending.len()))
+    }
+
+    /// `glob`: find paths matching a glob pattern (`*`, `?`, `**`),
+    /// relative to `dir` (default: the working directory).
+    fn tool_glob(&self, args: &Json) -> Result<String, String> {
+        let pattern = arg_str(args, "pattern").ok_or("glob needs a 'pattern' argument (string)")?;
+        let dir = arg_str(args, "dir")
+            .map(|d| absolutize(&d))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let mut hits = Vec::new();
+        collect_glob(&dir, &dir, &pattern, &mut hits);
+        hits.sort();
+        Ok(hits.join("\n"))
+    }
+
+    /// `grep`: search files for a literal string (substring, not regex).
+    /// `dir` defaults to the working directory; `glob` limits the files
+    /// (default `**/*`); `case_insensitive` defaults to false. At most
+    /// 200 matches, as `file:line: text`.
+    fn tool_grep(&self, args: &Json) -> Result<String, String> {
+        let needle = arg_str(args, "pattern").ok_or("grep needs a 'pattern' argument (string)")?;
+        let dir = arg_str(args, "dir")
+            .map(|d| absolutize(&d))
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let glob = arg_str(args, "glob").unwrap_or_else(|| "**/*".to_string());
+        let case_insensitive = arg_bool(args, "case_insensitive").unwrap_or(false);
+        let needle_cmp = if case_insensitive {
+            needle.to_lowercase()
+        } else {
+            needle.clone()
+        };
+        let mut files = Vec::new();
+        collect_glob(&dir, &dir, &glob, &mut files);
+        let mut out = Vec::new();
+        for rel in files {
+            if out.len() >= 200 {
+                break;
+            }
+            let full = dir.join(&rel);
+            let Ok(text) = fs::read_to_string(&full) else {
+                continue;
+            };
+            for (i, line) in text.lines().enumerate() {
+                let hay = if case_insensitive {
+                    line.to_lowercase()
+                } else {
+                    line.to_string()
+                };
+                if hay.contains(&needle_cmp) {
+                    out.push(format!("{}:{}: {}", rel, i + 1, line));
+                    if out.len() >= 200 {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out.join("\n"))
+    }
+
+    /// `file-diff`: a line diff between two files (unified-style, with
+    /// `-`/`+` lines). Files over 1000 lines each are refused (the diff
+    /// is quadratic in the line count).
+    fn tool_file_diff(&self, args: &Json) -> Result<String, String> {
+        let a = arg_str(args, "a").ok_or("file-diff needs an 'a' argument (string: first path)")?;
+        let b = arg_str(args, "b").ok_or("file-diff needs a 'b' argument (string: second path)")?;
+        let text_a =
+            fs::read_to_string(absolutize(&a)).map_err(|e| format!("cannot read '{a}': {e}"))?;
+        let text_b =
+            fs::read_to_string(absolutize(&b)).map_err(|e| format!("cannot read '{b}': {e}"))?;
+        let lines_a: Vec<&str> = text_a.lines().collect();
+        let lines_b: Vec<&str> = text_b.lines().collect();
+        if lines_a.len() > 1000 || lines_b.len() > 1000 {
+            return Err("file-diff refuses files over 1000 lines".to_string());
+        }
+        Ok(diff_lines(&lines_a, &lines_b))
+    }
+
+    // -- Shell --------------------------------------------------------------
+
+    /// `shell`: run a command through the local shell (`sh -c`).
+    /// Sync by default: waits up to `timeout` seconds (default 30, max
+    /// 300) and returns stdout, stderr, and the exit code. With
+    /// `async: true` it returns a task id at once; the task runs in the
+    /// background and `session-interrupt` can stop it.
+    fn tool_shell(&self, args: &Json) -> Result<String, String> {
+        let command =
+            arg_str(args, "command").ok_or("shell needs a 'command' argument (string)")?;
+        let timeout = arg_i64(args, "timeout").unwrap_or(30).clamp(1, 300) as u64;
+        if arg_bool(args, "async").unwrap_or(false) {
+            return self.tool_shell_async(&command);
+        }
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(&command)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot run shell: {e}"))?;
+        let start = Instant::now();
+        let status = loop {
+            match child
+                .try_wait()
+                .map_err(|e| format!("shell wait failed: {e}"))?
+            {
+                Some(status) => break status,
+                None => {
+                    if start.elapsed().as_secs() >= timeout {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(format!("shell timed out after {timeout}s: {command}"));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        };
+        let (stdout, stderr) = drain_child(&mut child);
+        Ok(format_shell_result(status.code(), &stdout, &stderr))
+    }
+
+    /// Start an async shell task: spawn the child, record it, and hand
+    /// the wait to a background thread.
+    fn tool_shell_async(&self, command: &str) -> Result<String, String> {
+        let child = Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot start shell: {e}"))?;
+        let id = {
+            let mut locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            let id = locked.next_task;
+            locked.next_task += 1;
+            locked.tasks.insert(id, TaskState::Running(child));
+            id
+        };
+        let state = Arc::clone(&self.state);
+        std::thread::spawn(move || {
+            // Poll until the child exits or the task is taken (interrupted).
+            let status = loop {
+                let step: Option<Result<std::process::ExitStatus, String>> = {
+                    let mut locked = match state.lock() {
+                        Ok(l) => l,
+                        Err(_) => return,
+                    };
+                    match locked.tasks.get_mut(&id) {
+                        Some(TaskState::Running(child)) => match child.try_wait() {
+                            Ok(Some(status)) => Some(Ok(status)),
+                            Ok(None) => None,
+                            Err(e) => Some(Err(e.to_string())),
+                        },
+                        _ => return,
+                    }
+                };
+                match step {
+                    Some(Ok(status)) => break Ok(status),
+                    Some(Err(msg)) => break Err(msg),
+                    None => std::thread::sleep(std::time::Duration::from_millis(50)),
+                }
+            };
+            // Drain the pipes and record the result.
+            let (code, stdout, stderr) = match status {
+                Ok(status) => {
+                    let (stdout, stderr) = {
+                        let mut locked = match state.lock() {
+                            Ok(l) => l,
+                            Err(_) => return,
+                        };
+                        match locked.tasks.get_mut(&id) {
+                            Some(TaskState::Running(child)) => drain_child(child),
+                            _ => return,
+                        }
+                    };
+                    (status.code(), stdout, stderr)
+                }
+                Err(msg) => (None, String::new(), msg),
+            };
+            if let Ok(mut locked) = state.lock() {
+                if let Some(slot) = locked.tasks.get_mut(&id) {
+                    *slot = TaskState::Done {
+                        code,
+                        stdout,
+                        stderr,
+                    };
+                }
+            }
+        });
+        Ok(format!("shell task {id} started (async): {command}"))
+    }
+
+    /// `session-interrupt`: stop a running async shell task by id.
+    fn tool_session_interrupt(&self, args: &Json) -> Result<String, String> {
+        let id = arg_i64(args, "task_id")
+            .ok_or("session-interrupt needs a 'task_id' argument (integer)")?;
+        let key = id as u64;
+        let mut locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        match locked.tasks.get_mut(&key) {
+            Some(TaskState::Running(child)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            Some(TaskState::Done { code, .. }) => {
+                return Ok(format!(
+                    "shell task {id} already finished (exit {})",
+                    code.map(|c| c.to_string())
+                        .unwrap_or_else(|| "signal".to_string())
+                ));
+            }
+            None => return Err(format!("no shell task {id}")),
+        }
+        locked.tasks.remove(&key);
+        Ok(format!("shell task {id} interrupted"))
+    }
+
+    /// `task-status`: the state of an async shell task (running, or
+    /// done with its exit code, stdout, and stderr).
+    fn tool_task_status(&self, args: &Json) -> Result<String, String> {
+        let id =
+            arg_i64(args, "task_id").ok_or("task-status needs a 'task_id' argument (integer)")?;
+        let key = id as u64;
+        let locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        match locked.tasks.get(&key) {
+            Some(TaskState::Running(_)) => Ok(format!("shell task {id} is running")),
+            Some(TaskState::Done {
+                code,
+                stdout,
+                stderr,
+            }) => Ok(format_shell_result(*code, stdout, stderr)),
+            None => Err(format!("no shell task {id}")),
+        }
+    }
+
+    // -- Web tools (through the local `curl` binary) ------------------------
+
+    /// `webfetch`: fetch one URL as text. Only http(s) URLs. The body is
+    /// truncated to `max_chars` (default 20000).
+    fn tool_webfetch(&self, args: &Json) -> Result<String, String> {
+        let url = arg_str(args, "url").ok_or("webfetch needs a 'url' argument (string)")?;
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err("webfetch only fetches http(s) URLs".to_string());
+        }
+        let max_chars = arg_i64(args, "max_chars").unwrap_or(20000).max(0) as usize;
+        let (body, code) = run_curl(&["-L", "--max-filesize", "1000000", &url], 30)?;
+        if code != 0 {
+            return Err(format!("webfetch failed (curl exit {code}): {body}"));
+        }
+        Ok(body.chars().take(max_chars).collect())
+    }
+
+    /// `websearch`: search the web (DuckDuckGo's HTML endpoint). Returns
+    /// up to 10 results as `title — url` lines. Best effort: if the
+    /// endpoint changes shape or the network is blocked, the error says so.
+    fn tool_websearch(&self, args: &Json) -> Result<String, String> {
+        let query = arg_str(args, "query").ok_or("websearch needs a 'query' argument (string)")?;
+        let url = format!("https://html.duckduckgo.com/html/?q={}", url_encode(&query));
+        let (body, code) = run_curl(
+            &[
+                "-L",
+                "-A",
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+                &url,
+            ],
+            30,
+        )?;
+        if code != 0 {
+            return Err(format!("websearch failed (curl exit {code}): {body}"));
+        }
+        let results = parse_ddg_results(&body);
+        if results.is_empty() {
+            return Err("websearch returned no results (the endpoint may have changed shape, or the network is blocked)".to_string());
+        }
+        Ok(results.join("\n"))
+    }
+
+    /// `image-generate`: generate an image from a prompt through an
+    /// OpenAI-compatible images endpoint. Needs `FORGE_IMAGE_API_KEY`
+    /// in the environment (and optionally `FORGE_IMAGE_API_BASE`,
+    /// default `https://api.openai.com/v1`, and `FORGE_IMAGE_MODEL`,
+    /// default `dall-e-3`). The image is saved to `output` (default: a
+    /// temp file) and the path is returned.
+    fn tool_image_generate(&self, args: &Json) -> Result<String, String> {
+        let prompt =
+            arg_str(args, "prompt").ok_or("image-generate needs a 'prompt' argument (string)")?;
+        let key = std::env::var("FORGE_IMAGE_API_KEY").map_err(|_| {
+            "image-generate needs FORGE_IMAGE_API_KEY in the environment".to_string()
+        })?;
+        let base = std::env::var("FORGE_IMAGE_API_BASE")
+            .unwrap_or_else(|_| "https://api.openai.com/v1".to_string());
+        let model = std::env::var("FORGE_IMAGE_MODEL").unwrap_or_else(|_| "dall-e-3".to_string());
+        let size = arg_str(args, "size").unwrap_or_else(|| "1024x1024".to_string());
+        let body = json::obj(vec![
+            ("model", Json::Str(model)),
+            ("prompt", Json::Str(prompt)),
+            ("size", Json::Str(size)),
+            ("response_format", Json::Str("b64_json".to_string())),
+        ])
+        .to_string_compact();
+        let (resp, code) = run_curl_json(&base, "images/generations", &key, &body, 300)?;
+        if code != 200 {
+            return Err(format!("image-generate failed (HTTP {code}): {resp}"));
+        }
+        let parsed =
+            json::parse(&resp).map_err(|e| format!("image-generate: bad API response: {e}"))?;
+        let data = parsed
+            .get("data")
+            .and_then(|d| match d {
+                Json::Arr(a) => a.first(),
+                _ => None,
+            })
+            .ok_or("image-generate: API response has no data[0]")?;
+        let output = arg_str(args, "output")
+            .map(|o| absolutize(&o))
+            .unwrap_or_else(|| temp_file("forge-image", "png"));
+        if let Some(b64) = data.get("b64_json").and_then(Json::as_str) {
+            let bytes = base64_decode(b64)?;
+            fs::write(&output, &bytes)
+                .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
+            return Ok(format!(
+                "saved {} bytes to '{}'",
+                bytes.len(),
+                output.display()
+            ));
+        }
+        if let Some(url) = data.get("url").and_then(Json::as_str) {
+            let (body, code) = run_curl(&["-L", "--max-filesize", "20000000", url], 120)?;
+            if code != 0 {
+                return Err(format!(
+                    "image-generate: failed to download the image (curl exit {code})"
+                ));
+            }
+            fs::write(&output, body.as_bytes())
+                .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
+            return Ok(format!(
+                "saved {} bytes to '{}'",
+                body.len(),
+                output.display()
+            ));
+        }
+        Err("image-generate: API response has neither b64_json nor url".to_string())
+    }
+
+    /// `video-generate`: generate a video from a prompt through an
+    /// OpenAI-compatible videos endpoint. Needs `FORGE_VIDEO_API_KEY`
+    /// (and optionally `FORGE_VIDEO_API_BASE`, default
+    /// `https://api.openai.com/v1`, and `FORGE_VIDEO_MODEL`, default
+    /// `sora-2`). The job is created, polled until it finishes (up to
+    /// 10 minutes), and the video is saved to `output` (default: a temp
+    /// file).
+    fn tool_video_generate(&self, args: &Json) -> Result<String, String> {
+        let prompt =
+            arg_str(args, "prompt").ok_or("video-generate needs a 'prompt' argument (string)")?;
+        let key = std::env::var("FORGE_VIDEO_API_KEY").map_err(|_| {
+            "video-generate needs FORGE_VIDEO_API_KEY in the environment".to_string()
+        })?;
+        let base = std::env::var("FORGE_VIDEO_API_BASE")
+            .unwrap_or_else(|_| "https://api.openai.com/v1".to_string());
+        let model = std::env::var("FORGE_VIDEO_MODEL").unwrap_or_else(|_| "sora-2".to_string());
+        let size = arg_str(args, "size").unwrap_or_else(|| "1280x720".to_string());
+        let body = json::obj(vec![
+            ("model", Json::Str(model)),
+            ("prompt", Json::Str(prompt)),
+            ("size", Json::Str(size)),
+        ])
+        .to_string_compact();
+        let (resp, code) = run_curl_json(&base, "videos", &key, &body, 60)?;
+        if code != 200 {
+            return Err(format!("video-generate failed (HTTP {code}): {resp}"));
+        }
+        let parsed =
+            json::parse(&resp).map_err(|e| format!("video-generate: bad API response: {e}"))?;
+        let job_id = parsed
+            .get("id")
+            .and_then(Json::as_str)
+            .ok_or("video-generate: API response has no job id")?
+            .to_string();
+        let status_url = format!("{}/videos/{job_id}", base.trim_end_matches('/'));
+        let start = Instant::now();
+        loop {
+            if start.elapsed().as_secs() > 600 {
+                return Err(format!(
+                    "video-generate: job {job_id} did not finish in 10 minutes"
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            let (resp, code) = run_curl_get(&status_url, &key, 60)?;
+            if code != 200 {
+                return Err(format!(
+                    "video-generate: status check failed (HTTP {code}): {resp}"
+                ));
+            }
+            let parsed = json::parse(&resp)
+                .map_err(|e| format!("video-generate: bad status response: {e}"))?;
+            let status = parsed.get("status").and_then(Json::as_str).unwrap_or("");
+            match status {
+                "completed" => break,
+                "failed" | "cancelled" => {
+                    return Err(format!(
+                        "video-generate: job {job_id} ended as {status}: {resp}"
+                    ));
+                }
+                _ => continue,
+            }
+        }
+        let content_url = format!("{status_url}/content");
+        let (bytes, code) = run_curl_bytes(&content_url, &key, 300)?;
+        if code != 200 {
+            return Err(format!("video-generate: download failed (HTTP {code})"));
+        }
+        let output = arg_str(args, "output")
+            .map(|o| absolutize(&o))
+            .unwrap_or_else(|| temp_file("forge-video", "mp4"));
+        fs::write(&output, &bytes)
+            .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
+        Ok(format!(
+            "saved {} bytes to '{}'",
+            bytes.len(),
+            output.display()
+        ))
+    }
+
+    // -- Workflow tools -----------------------------------------------------
+
+    /// `skill`: read a skill by name (the OpenCode-named skill tool).
+    /// Returns the skill's name, description, and full SKILL.md text.
+    fn tool_skill(&self, args: &Json) -> Result<String, String> {
+        let name = arg_str(args, "name").ok_or("skill needs a 'name' argument (string)")?;
+        let content = self.read_skill(Some(name.clone()))?;
+        let (fm_name, fm_desc) = parse_frontmatter(&content);
+        Ok(format!(
+            "skill: {}\ndescription: {}\n\n{}",
+            fm_name.unwrap_or(name),
+            fm_desc.unwrap_or_default(),
+            content
+        ))
+    }
+
+    /// `subagent`: resolve an agent to delegate to. Returns the agent's
+    /// SOUL.md and MEMORY.md paths plus the goal, as a delegation packet
+    /// the client uses to spawn the child session.
+    fn tool_subagent(&self, args: &Json) -> Result<String, String> {
+        let agent = arg_str(args, "agent")
+            .ok_or("subagent needs an 'agent' argument (string: the agent slug)")?;
+        let goal = arg_str(args, "goal").ok_or("subagent needs a 'goal' argument (string)")?;
+        let clean = clean_name(&agent, "agent")?;
+        let src = self.require_source()?;
+        let soul = src.join("agents").join(&clean).join("SOUL.md");
+        if !soul.is_file() {
+            return Err(format!(
+                "agent '{clean}' not found. The agents live in '{}'.",
+                src.join("agents").display()
+            ));
+        }
+        let memory = src.join("agents").join(&clean).join("MEMORY.md");
+        let soul_text = fs::read_to_string(&soul)
+            .map_err(|e| format!("cannot read '{}': {e}", soul.display()))?;
+        let memory_text = if memory.is_file() {
+            fs::read_to_string(&memory).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        Ok(format!(
+            "delegate to agent '{clean}' with this goal: {goal}\n\n--- SOUL ({}) ---\n{soul_text}\n\n--- MEMORY ({}) ---\n{memory_text}",
+            soul.display(),
+            memory.display()
+        ))
+    }
+
+    /// `todo`: the server's todo list. `op` is `add` (needs `text`),
+    /// `list`, `complete` (needs `id`), or `clear`.
+    fn tool_todo(&self, args: &Json) -> Result<String, String> {
+        let op = arg_str(args, "op")
+            .ok_or("todo needs an 'op' argument (add, list, complete, clear)")?;
+        let mut locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        match op.as_str() {
+            "add" => {
+                let text =
+                    arg_str(args, "text").ok_or("todo add needs a 'text' argument (string)")?;
+                let id = locked.next_todo;
+                locked.next_todo += 1;
+                locked.todos.push(TodoItem {
+                    id,
+                    text,
+                    done: false,
+                });
+                Ok(format!("todo {id} added"))
+            }
+            "list" => {
+                if locked.todos.is_empty() {
+                    return Ok("no todos".to_string());
+                }
+                let lines: Vec<String> = locked
+                    .todos
+                    .iter()
+                    .map(|t| format!("{} [{}] {}", t.id, if t.done { "x" } else { " " }, t.text))
+                    .collect();
+                Ok(lines.join("\n"))
+            }
+            "complete" => {
+                let id =
+                    arg_i64(args, "id").ok_or("todo complete needs an 'id' argument (integer)")?;
+                let Some(item) = locked.todos.iter_mut().find(|t| t.id == id as u64) else {
+                    return Err(format!("no todo {id}"));
+                };
+                item.done = true;
+                Ok(format!("todo {id} completed"))
+            }
+            "clear" => {
+                let n = locked.todos.len();
+                locked.todos.clear();
+                Ok(format!("cleared {n} todo(s)"))
+            }
+            _ => Err(format!(
+                "unknown todo op '{op}' (add, list, complete, clear)"
+            )),
+        }
+    }
+
+    /// `question`: ask the operator a clarifying question. The server
+    /// cannot prompt the user directly, so it returns the question and
+    /// its options as text for the client to present.
+    fn tool_question(&self, args: &Json) -> Result<String, String> {
+        let question =
+            arg_str(args, "question").ok_or("question needs a 'question' argument (string)")?;
+        let mut out = format!("question: {question}");
+        if let Some(options) = arg_arr(args, "options") {
+            out.push_str("\noptions:");
+            for (i, opt) in options.iter().enumerate() {
+                if let Some(text) = opt.as_str() {
+                    out.push_str(&format!("\n  {}. {}", i + 1, text));
+                } else if let Some(label) = opt.get("label").and_then(Json::as_str) {
+                    out.push_str(&format!("\n  {}. {}", i + 1, label));
+                    if let Some(desc) = opt.get("description").and_then(Json::as_str) {
+                        out.push_str(&format!(" — {desc}"));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// `session-search`: search this server's session history (the
+    /// tool-call event log) for a query string.
+    fn tool_session_search(&self, args: &Json) -> Result<String, String> {
+        let query =
+            arg_str(args, "query").ok_or("session-search needs a 'query' argument (string)")?;
+        let locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        let hits: Vec<&str> = locked
+            .events
+            .iter()
+            .map(String::as_str)
+            .filter(|e| e.contains(query.as_str()))
+            .collect();
+        if hits.is_empty() {
+            return Ok(format!("no session events match '{query}'"));
+        }
+        Ok(hits.join("\n"))
+    }
+
+    /// `opencode`: this server's session info (the Forge equivalent of
+    /// OpenCode's session tool): name, version, working directory,
+    /// source checkout, tool count, and uptime.
+    fn tool_opencode(&self, _args: &Json) -> Result<String, String> {
+        let locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        let uptime = locked.started.elapsed().as_secs();
+        let cwd = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "?".to_string());
+        Ok(format!(
+            "server: {} v{}\nworking directory: {}\nsource: {}\ntools: {}\nuptime: {}s\nevents logged: {}",
+            SERVER_NAME,
+            crate::version::version(),
+            cwd,
+            self.source
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "(none)".to_string()),
+            TOOL_NAMES.len(),
+            uptime,
+            locked.events.len()
+        ))
+    }
+
+    /// `mcp-events`: this server's event log (one line per tool call).
+    fn tool_mcp_events(&self, _args: &Json) -> Result<String, String> {
+        let locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        if locked.events.is_empty() {
+            return Ok("no events yet".to_string());
+        }
+        Ok(locked.events.join("\n"))
+    }
+
+    /// `mcp-resource`: read a Forge resource by URI:
+    /// `forge://skills/<name>`, `forge://commands/<name>`,
+    /// `forge://agents/<slug>` (returns the SOUL.md).
+    fn tool_mcp_resource(&self, args: &Json) -> Result<String, String> {
+        let uri = arg_str(args, "uri").ok_or("mcp-resource needs a 'uri' argument (string)")?;
+        let rest = uri
+            .strip_prefix("forge://")
+            .ok_or("mcp-resource URIs start with 'forge://'")?;
+        let (kind, name) = rest
+            .split_once('/')
+            .ok_or("mcp-resource URI shape: forge://<kind>/<name>")?;
+        let src = self.require_source()?;
+        let path = match kind {
+            "skills" => {
+                let clean = clean_name(name, "skill")?;
+                src.join("skills").join(clean).join("SKILL.md")
+            }
+            "commands" => {
+                let clean = clean_name(name, "command")?;
+                src.join("commands").join(format!("{clean}.md"))
+            }
+            "agents" => {
+                let clean = clean_name(name, "agent")?;
+                src.join("agents").join(clean).join("SOUL.md")
+            }
+            _ => {
+                return Err(format!(
+                    "unknown resource kind '{kind}' (skills, commands, agents)"
+                ));
+            }
+        };
+        read_named_file(&path, "resource", name)
+    }
+
+    /// `artifact`: write a durable output file (a report, a note, a
+    /// generated doc) and return its path. `path` is relative to the
+    /// working directory; `content` is the file text.
+    fn tool_artifact(&self, args: &Json) -> Result<String, String> {
+        let path = arg_str(args, "path").ok_or("artifact needs a 'path' argument (string)")?;
+        let content =
+            arg_str(args, "content").ok_or("artifact needs a 'content' argument (string)")?;
+        self.tool_write(&json::obj(vec![
+            ("path", Json::Str(path)),
+            ("content", Json::Str(content)),
+        ]))
+    }
+
+    /// `automation`: run a script file (a `.sh` in the source checkout
+    /// or an absolute path) through the local shell, with the same
+    /// timeout as `shell` (default 30s, max 300s).
+    fn tool_automation(&self, args: &Json) -> Result<String, String> {
+        let script = arg_str(args, "script")
+            .ok_or("automation needs a 'script' argument (string: the script path)")?;
+        let full = absolutize(&script);
+        if !full.is_file() {
+            return Err(format!("automation script not found: '{}'", full.display()));
+        }
+        let mut call = json::obj(vec![(
+            "command",
+            Json::Str(format!("sh {}", shell_quote(&full))),
+        )]);
+        if let Some(t) = arg_i64(args, "timeout") {
+            if let Json::Obj(pairs) = &mut call {
+                pairs.push(("timeout".to_string(), Json::Num(t as f64)));
+            }
+        }
+        self.tool_shell(&call)
+    }
+
+    /// `machine`: this machine's facts: OS, architecture, working
+    /// directory, CPU count, and the `forge` version.
+    fn tool_machine(&self, _args: &Json) -> Result<String, String> {
+        let cwd = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "?".to_string());
+        let cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        Ok(format!(
+            "os: {}\narch: {}\nworking directory: {}\ncpus: {}\nforge: {}",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            cwd,
+            cpus,
+            crate::version::version()
+        ))
+    }
+
+    /// `lsp`: text-based symbol lookup (no language server; the search
+    /// is grep over the code). `op` is `definition` (find `fn`/`struct`/
+    /// `enum`/`trait`/`class`/`def` declarations of `symbol` under
+    /// `path`), `references` (every line mentioning `symbol`), or
+    /// `symbols` (every declared symbol in the file `path`).
+    fn tool_lsp(&self, args: &Json) -> Result<String, String> {
+        let op = arg_str(args, "op")
+            .ok_or("lsp needs an 'op' argument (definition, references, symbols)")?;
+        let path = arg_str(args, "path").unwrap_or_else(|| ".".to_string());
+        let full = absolutize(&path);
+        match op.as_str() {
+            "symbols" => {
+                let text = fs::read_to_string(&full)
+                    .map_err(|e| format!("cannot read '{}': {e}", full.display()))?;
+                let mut out = Vec::new();
+                for line in text.lines() {
+                    let t = line.trim();
+                    for prefix in [
+                        "fn ", "struct ", "enum ", "trait ", "impl ", "class ", "def ", "const ",
+                        "type ",
+                    ] {
+                        if let Some(rest) = t.strip_prefix(prefix) {
+                            let name: String = rest
+                                .chars()
+                                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                                .collect();
+                            if !name.is_empty() {
+                                out.push(format!("{prefix}{name}"));
+                            }
+                            break;
+                        }
+                    }
+                }
+                Ok(out.join("\n"))
+            }
+            "definition" | "references" => {
+                let symbol = arg_str(args, "symbol")
+                    .ok_or("lsp definition/references need a 'symbol' argument (string)")?;
+                let (dir, single) = if full.is_dir() {
+                    (full.clone(), None)
+                } else {
+                    (
+                        full.parent()
+                            .map(|p| p.to_path_buf())
+                            .unwrap_or_else(|| PathBuf::from(".")),
+                        Some(full.clone()),
+                    )
+                };
+                let mut rels: Vec<String> = match &single {
+                    Some(f) => vec![
+                        f.strip_prefix(&dir)
+                            .unwrap_or(f)
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    ],
+                    None => {
+                        let mut all = Vec::new();
+                        collect_glob(&dir, &dir, "**/*", &mut all);
+                        all
+                    }
+                };
+                rels.retain(|r| {
+                    r.ends_with(".rs")
+                        || r.ends_with(".py")
+                        || r.ends_with(".js")
+                        || r.ends_with(".ts")
+                        || r.ends_with(".md")
+                });
+                let mut out = Vec::new();
+                for rel in rels {
+                    let Ok(text) = fs::read_to_string(dir.join(&rel)) else {
+                        continue;
+                    };
+                    for (i, line) in text.lines().enumerate() {
+                        if op == "references" && line.contains(&symbol) {
+                            out.push(format!("{}:{}: {}", rel, i + 1, line.trim()));
+                        } else if op == "definition" {
+                            let t = line.trim();
+                            let is_decl = ["fn ", "struct ", "enum ", "trait ", "class ", "def "]
+                                .iter()
+                                .any(|p| t.starts_with(p) && t[p.len()..].starts_with(&symbol));
+                            if is_decl {
+                                out.push(format!("{}:{}: {}", rel, i + 1, line.trim()));
+                            }
+                        }
+                        if out.len() >= 100 {
+                            break;
+                        }
+                    }
+                    if out.len() >= 100 {
+                        break;
+                    }
+                }
+                Ok(out.join("\n"))
+            }
+            _ => Err(format!(
+                "unknown lsp op '{op}' (definition, references, symbols)"
+            )),
+        }
+    }
+
+    /// `plan`: write a plan file from a goal (`docs/plans/<name>.md`
+    /// under the source checkout, or `path` when given). `phases` is an
+    /// array of phase names; `tasks` is an array of task lines.
+    fn tool_plan(&self, args: &Json) -> Result<String, String> {
+        let goal = arg_str(args, "goal").ok_or("plan needs a 'goal' argument (string)")?;
+        let name = arg_str(args, "name").unwrap_or_else(|| "plan".to_string());
+        let clean = clean_name(&name, "plan")?;
+        let path = match arg_str(args, "path") {
+            Some(p) => absolutize(&p),
+            None => {
+                let src = self.require_source()?;
+                src.join("docs").join("plans").join(format!("{clean}.md"))
+            }
+        };
+        let mut out = format!("# Plan: {goal}\n\n");
+        if let Some(phases) = arg_arr(args, "phases") {
+            for (i, phase) in phases.iter().enumerate() {
+                if let Some(text) = phase.as_str() {
+                    out.push_str(&format!("## Phase {}: {text}\n\n", i + 1));
+                }
+            }
+        }
+        if let Some(tasks) = arg_arr(args, "tasks") {
+            out.push_str("## Tasks\n\n");
+            for task in tasks {
+                if let Some(text) = task.as_str() {
+                    out.push_str(&format!("- [ ] {text}\n"));
+                }
+            }
+        }
+        if arg_arr(args, "phases").is_none() && arg_arr(args, "tasks").is_none() {
+            out.push_str("- [ ] \n");
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create '{}': {e}", parent.display()))?;
+        }
+        fs::write(&path, &out).map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+        Ok(format!("wrote plan to '{}'", path.display()))
+    }
+
+    /// `execute`: run several tool calls in one request. `calls` is an
+    /// array of `{tool, arguments}`; each runs in order and the results
+    /// come back in order. A nested `execute` is rejected.
+    fn tool_execute(&self, args: &Json) -> Result<String, String> {
+        let calls = arg_arr(args, "calls")
+            .ok_or("execute needs a 'calls' argument (array of {tool, arguments})")?;
+        let mut results = Vec::new();
+        for call in calls {
+            let tool = call
+                .get("tool")
+                .and_then(Json::as_str)
+                .ok_or("each execute call needs a 'tool' (string)")?;
+            if tool == "execute" {
+                return Err("execute cannot nest inside execute".to_string());
+            }
+            let call_args = call.get("arguments").cloned().unwrap_or(Json::Obj(vec![]));
+            match self.call_tool(tool, &call_args) {
+                Ok(text) => results.push(format!("{tool}: ok\n{text}")),
+                Err(msg) => results.push(format!("{tool}: error\n{msg}")),
+            }
+        }
+        Ok(results.join("\n---\n"))
+    }
 }
 
-/// The `tools/list` payload: the four tools with their input schemas.
+/// Quote a path for `sh -c` (single quotes, escaping inner quotes).
+fn shell_quote(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
+/// Run `curl` with the given arguments (plus a max time) and return
+/// (stdout, exit code). `curl` is the only network the server uses:
+/// the server itself never opens a socket.
+fn run_curl(args: &[&str], max_time_secs: u64) -> Result<(String, i32), String> {
+    let mut cmd = Command::new("curl");
+    cmd.arg("-sS")
+        .arg("--max-time")
+        .arg(max_time_secs.to_string());
+    for a in args {
+        cmd.arg(a);
+    }
+    cmd.stdin(Stdio::null());
+    let out = cmd
+        .output()
+        .map_err(|e| format!("curl is not available: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    Ok((stdout, out.status.code().unwrap_or(-1)))
+}
+
+/// Split curl's `-w "\n%{http_code}"` suffix off a response: (body, code).
+fn split_http_code(out: Vec<u8>) -> (Vec<u8>, i32) {
+    match out.iter().rposition(|b| *b == b'\n') {
+        Some(i) => {
+            let code = std::str::from_utf8(&out[i + 1..])
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(-1);
+            (out[..i].to_vec(), code)
+        }
+        None => (out, -1),
+    }
+}
+
+/// POST a JSON body to `<base>/<path>` with a bearer key (through
+/// `curl`), returning (body, HTTP code). The body is written to a temp
+/// file so the shell never sees the prompt or the key.
+fn run_curl_json(
+    base: &str,
+    path: &str,
+    key: &str,
+    body: &str,
+    max_time_secs: u64,
+) -> Result<(String, i32), String> {
+    let tmp = temp_file("forge-mcp-body", "json");
+    fs::write(&tmp, body).map_err(|e| format!("cannot write temp body: {e}"))?;
+    let url = format!("{}/{}", base.trim_end_matches('/'), path);
+    let data_arg = format!("@{}", tmp.display());
+    let auth = format!("Authorization: Bearer {key}");
+    let out = Command::new("curl")
+        .arg("-sS")
+        .arg("--max-time")
+        .arg(max_time_secs.to_string())
+        .arg("-w")
+        .arg("\n%{http_code}")
+        .arg("-H")
+        .arg(auth)
+        .arg("-H")
+        .arg("Content-Type: application/json")
+        .arg("-d")
+        .arg(&data_arg)
+        .arg(&url)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("curl is not available: {e}"))?;
+    let _ = fs::remove_file(&tmp);
+    let (body, code) = split_http_code(out.stdout);
+    Ok((String::from_utf8_lossy(&body).into_owned(), code))
+}
+
+/// GET a URL with a bearer key (through `curl`), returning (body, HTTP code).
+fn run_curl_get(url: &str, key: &str, max_time_secs: u64) -> Result<(String, i32), String> {
+    let auth = format!("Authorization: Bearer {key}");
+    let out = Command::new("curl")
+        .arg("-sS")
+        .arg("--max-time")
+        .arg(max_time_secs.to_string())
+        .arg("-w")
+        .arg("\n%{http_code}")
+        .arg("-H")
+        .arg(auth)
+        .arg(url)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("curl is not available: {e}"))?;
+    let (body, code) = split_http_code(out.stdout);
+    Ok((String::from_utf8_lossy(&body).into_owned(), code))
+}
+
+/// GET a URL with a bearer key (through `curl`), returning raw bytes + HTTP code.
+fn run_curl_bytes(url: &str, key: &str, max_time_secs: u64) -> Result<(Vec<u8>, i32), String> {
+    let auth = format!("Authorization: Bearer {key}");
+    let out = Command::new("curl")
+        .arg("-sS")
+        .arg("--max-time")
+        .arg(max_time_secs.to_string())
+        .arg("-w")
+        .arg("\n%{http_code}")
+        .arg("-H")
+        .arg(auth)
+        .arg(url)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("curl is not available: {e}"))?;
+    Ok(split_http_code(out.stdout))
+}
+
+/// A temp file path under the system temp directory.
+fn temp_file(prefix: &str, ext: &str) -> PathBuf {
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!("{prefix}-{}-{epoch}.{ext}", std::process::id()))
+}
+
+/// Percent-encode a query string value (`+` for spaces).
+fn url_encode(value: &str) -> String {
+    let mut out = String::new();
+    for b in value.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Extract up to 10 results from a DuckDuckGo HTML results page
+/// (`<a class="result__a" href="...">title</a>`).
+fn parse_ddg_results(body: &str) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("result__a\" href=\"") {
+        let after = &rest[start + "result__a\" href=\"".len()..];
+        let Some(end_quote) = after.find('"') else {
+            break;
+        };
+        let href = &after[..end_quote];
+        let after_href = &after[end_quote + 1..];
+        let Some(gt) = after_href.find('>') else {
+            break;
+        };
+        let title_start = &after_href[gt + 1..];
+        let Some(end_a) = title_start.find("</a>") else {
+            break;
+        };
+        let title = html_unescape(title_start[..end_a].trim());
+        results.push(format!("{title} — {href}"));
+        if results.len() >= 10 {
+            break;
+        }
+        rest = &title_start[end_a + 4..];
+    }
+    results
+}
+
+/// Unescape the few HTML entities a search result title can carry.
+fn html_unescape(text: &str) -> String {
+    text.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+}
+
+/// Decode standard base64 (with or without padding) to bytes.
+fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let mut values = Vec::new();
+    for c in input.chars() {
+        if c.is_whitespace() || c == '=' {
+            continue;
+        }
+        let v = match c {
+            'A'..='Z' => c as u8 - b'A',
+            'a'..='z' => c as u8 - b'a' + 26,
+            '0'..='9' => c as u8 - b'0' + 52,
+            '+' => 62,
+            '/' => 63,
+            _ => return Err(format!("invalid base64 character '{c}'")),
+        };
+        values.push(v);
+    }
+    let mut out = Vec::new();
+    for chunk in values.chunks(4) {
+        let n = chunk.len();
+        if n < 2 {
+            break;
+        }
+        out.push((chunk[0] << 2) | (chunk[1] >> 4));
+        if n > 2 {
+            out.push(((chunk[1] & 0x0F) << 4) | (chunk[2] >> 2));
+        }
+        if n > 3 {
+            out.push(((chunk[2] & 0x03) << 6) | chunk[3]);
+        }
+    }
+    Ok(out)
+}
+
+/// Drain a child's stdout/stderr pipes to strings (after it exits).
+fn drain_child(child: &mut Child) -> (String, String) {
+    use std::io::Read;
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_string(&mut stdout);
+    }
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.read_to_string(&mut stderr);
+    }
+    (stdout, stderr)
+}
+
+/// One shell result as text: exit code, stdout, stderr.
+fn format_shell_result(code: Option<i32>, stdout: &str, stderr: &str) -> String {
+    format!(
+        "exit {}:\nstdout:\n{}\nstderr:\n{}",
+        code.map(|c| c.to_string())
+            .unwrap_or_else(|| "signal".to_string()),
+        stdout,
+        stderr
+    )
+}
+
+/// Recursively collect paths under `dir` whose path relative to `base`
+/// matches the glob pattern. Version-control, build, and dependency
+/// directories are never walked.
+fn collect_glob(dir: &Path, base: &Path, pattern: &str, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if entry.path().is_dir() {
+            if name == ".git" || name == "target" || name == "node_modules" {
+                continue;
+            }
+            collect_glob(&entry.path(), base, pattern, out);
+            continue;
+        }
+        let rel = entry
+            .path()
+            .strip_prefix(base)
+            .unwrap_or(&entry.path())
+            .to_string_lossy()
+            .replace('\\', "/");
+        if glob_match(pattern, &rel) {
+            out.push(rel);
+        }
+    }
+}
+
+/// Match a glob pattern against a slash-separated path. `**` crosses
+/// segments; `*` and `?` stay inside one segment.
+fn glob_match(pattern: &str, path: &str) -> bool {
+    let p: Vec<&str> = pattern.split('/').collect();
+    let s: Vec<&str> = path.split('/').collect();
+    glob_segments(&p, &s)
+}
+
+fn glob_segments(p: &[&str], s: &[&str]) -> bool {
+    if p.is_empty() {
+        return s.is_empty();
+    }
+    if p[0] == "**" {
+        // `**` matches zero or more segments.
+        for skip in 0..=s.len() {
+            if glob_segments(&p[1..], &s[skip..]) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if s.is_empty() {
+        return false;
+    }
+    glob_segment(p[0], s[0]) && glob_segments(&p[1..], &s[1..])
+}
+
+/// Match one path segment against a pattern with `*` and `?`.
+fn glob_segment(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    glob_chars(&p, &t)
+}
+
+fn glob_chars(p: &[char], t: &[char]) -> bool {
+    if p.is_empty() {
+        return t.is_empty();
+    }
+    if p[0] == '*' {
+        for skip in 0..=t.len() {
+            if glob_chars(&p[1..], &t[skip..]) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if t.is_empty() {
+        return false;
+    }
+    if p[0] == '?' || p[0] == t[0] {
+        return glob_chars(&p[1..], &t[1..]);
+    }
+    false
+}
+
+/// A line diff between two slices, as unified-style `-`/`+`/` ` lines.
+/// Longest-common-subsequence DP; the caller caps the input size.
+fn diff_lines(a: &[&str], b: &[&str]) -> String {
+    let n = a.len();
+    let m = b.len();
+    let mut dp = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i][j] = if a[i] == b[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+    let mut out = String::new();
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if a[i] == b[j] {
+            out.push_str(&format!("  {}\n", a[i]));
+            i += 1;
+            j += 1;
+        } else if dp[i + 1][j] >= dp[i][j + 1] {
+            out.push_str(&format!("- {}\n", a[i]));
+            i += 1;
+        } else {
+            out.push_str(&format!("+ {}\n", b[j]));
+            j += 1;
+        }
+    }
+    while i < n {
+        out.push_str(&format!("- {}\n", a[i]));
+        i += 1;
+    }
+    while j < m {
+        out.push_str(&format!("+ {}\n", b[j]));
+        j += 1;
+    }
+    out
+}
+
+/// Every tool name, in the order `tools/list` returns them.
+const TOOL_NAMES: &[&str] = &[
+    "list_skills",
+    "read_skill",
+    "read_command",
+    "scaffold",
+    "read",
+    "write",
+    "edit",
+    "patch",
+    "glob",
+    "grep",
+    "file-diff",
+    "shell",
+    "session-interrupt",
+    "task-status",
+    "webfetch",
+    "websearch",
+    "image-generate",
+    "video-generate",
+    "skill",
+    "subagent",
+    "todo",
+    "question",
+    "session-search",
+    "opencode",
+    "mcp-events",
+    "mcp-resource",
+    "artifact",
+    "automation",
+    "machine",
+    "lsp",
+    "plan",
+    "execute",
+];
+
+/// The `tools/list` payload: all 31 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -385,6 +1858,28 @@ fn tools_list() -> Json {
         json::obj(vec![
             ("type", Json::Str("string".to_string())),
             ("description", Json::Str(desc.to_string())),
+        ])
+    };
+    let int_prop = |desc: &str| {
+        json::obj(vec![
+            ("type", Json::Str("integer".to_string())),
+            ("description", Json::Str(desc.to_string())),
+        ])
+    };
+    let bool_prop = |desc: &str| {
+        json::obj(vec![
+            ("type", Json::Str("boolean".to_string())),
+            ("description", Json::Str(desc.to_string())),
+        ])
+    };
+    let arr_prop = |desc: &str, item_type: &str| {
+        json::obj(vec![
+            ("type", Json::Str("array".to_string())),
+            ("description", Json::Str(desc.to_string())),
+            (
+                "items",
+                json::obj(vec![("type", Json::Str(item_type.to_string()))]),
+            ),
         ])
     };
     Json::Arr(vec![
@@ -443,6 +1938,300 @@ fn tools_list() -> Json {
             ],
             vec!["target"],
         ),
+        tool(
+            "read",
+            "Read a file's text, optionally a line range (1-based offset, up to limit lines).",
+            vec![
+                (
+                    "path",
+                    str_prop("The file path (relative to the working directory, or absolute)."),
+                ),
+                (
+                    "offset",
+                    int_prop("First line to return (1-based; default 1)."),
+                ),
+                (
+                    "limit",
+                    int_prop("How many lines to return (0 = to the end)."),
+                ),
+            ],
+            vec!["path"],
+        ),
+        tool(
+            "write",
+            "Create or replace a file with the given text (parent directories are created).",
+            vec![
+                ("path", str_prop("The file path.")),
+                ("content", str_prop("The file text.")),
+            ],
+            vec!["path", "content"],
+        ),
+        tool(
+            "edit",
+            "Replace one exact string in a file (the old text must match exactly once).",
+            vec![
+                ("path", str_prop("The file path.")),
+                ("old", str_prop("The exact text to replace.")),
+                ("new", str_prop("The replacement text.")),
+            ],
+            vec!["path", "old", "new"],
+        ),
+        tool(
+            "patch",
+            "Apply several exact-string edits at once (validated first; nothing is written if any fails).",
+            vec![(
+                "edits",
+                arr_prop("Edits as {path, old, new} objects.", "object"),
+            )],
+            vec!["edits"],
+        ),
+        tool(
+            "glob",
+            "Find paths matching a glob pattern (*, ?, **), relative to dir.",
+            vec![
+                ("pattern", str_prop("The glob pattern, e.g. 'src/**/*.rs'.")),
+                (
+                    "dir",
+                    str_prop("The directory to search (default: the working directory)."),
+                ),
+            ],
+            vec!["pattern"],
+        ),
+        tool(
+            "grep",
+            "Search files for a literal string (substring, not regex). At most 200 matches.",
+            vec![
+                ("pattern", str_prop("The literal string to find.")),
+                (
+                    "dir",
+                    str_prop("The directory to search (default: the working directory)."),
+                ),
+                (
+                    "glob",
+                    str_prop("Limit the files, e.g. '**/*.rs' (default '**/*')."),
+                ),
+                (
+                    "case_insensitive",
+                    bool_prop("Match without case (default false)."),
+                ),
+            ],
+            vec!["pattern"],
+        ),
+        tool(
+            "file-diff",
+            "A line diff between two files (unified-style -/+ lines). Files over 1000 lines are refused.",
+            vec![
+                ("a", str_prop("The first file path.")),
+                ("b", str_prop("The second file path.")),
+            ],
+            vec!["a", "b"],
+        ),
+        tool(
+            "shell",
+            "Run a command through the local shell (sh -c). Sync by default; async returns a task id.",
+            vec![
+                ("command", str_prop("The command to run.")),
+                (
+                    "timeout",
+                    int_prop("Seconds to wait (default 30, max 300)."),
+                ),
+                (
+                    "async",
+                    bool_prop("Run in the background and return a task id (default false)."),
+                ),
+            ],
+            vec!["command"],
+        ),
+        tool(
+            "session-interrupt",
+            "Stop a running async shell task by id.",
+            vec![("task_id", int_prop("The task id from an async shell call."))],
+            vec!["task_id"],
+        ),
+        tool(
+            "task-status",
+            "The state of an async shell task (running, or done with its exit code, stdout, and stderr).",
+            vec![("task_id", int_prop("The task id from an async shell call."))],
+            vec!["task_id"],
+        ),
+        tool(
+            "webfetch",
+            "Fetch one http(s) URL as text (through the local curl binary).",
+            vec![
+                ("url", str_prop("The URL to fetch.")),
+                (
+                    "max_chars",
+                    int_prop("Truncate the body to this many characters (default 20000)."),
+                ),
+            ],
+            vec!["url"],
+        ),
+        tool(
+            "websearch",
+            "Search the web (DuckDuckGo's HTML endpoint, through curl). Up to 10 results.",
+            vec![("query", str_prop("The search query."))],
+            vec!["query"],
+        ),
+        tool(
+            "image-generate",
+            "Generate an image from a prompt (OpenAI-compatible images endpoint). Needs FORGE_IMAGE_API_KEY.",
+            vec![
+                ("prompt", str_prop("The image prompt.")),
+                ("size", str_prop("Image size, e.g. '1024x1024' (default).")),
+                (
+                    "output",
+                    str_prop("Where to save the image (default: a temp file)."),
+                ),
+            ],
+            vec!["prompt"],
+        ),
+        tool(
+            "video-generate",
+            "Generate a video from a prompt (OpenAI-compatible videos endpoint). Needs FORGE_VIDEO_API_KEY.",
+            vec![
+                ("prompt", str_prop("The video prompt.")),
+                ("size", str_prop("Video size, e.g. '1280x720' (default).")),
+                (
+                    "output",
+                    str_prop("Where to save the video (default: a temp file)."),
+                ),
+            ],
+            vec!["prompt"],
+        ),
+        tool(
+            "skill",
+            "Read a skill by name (name, description, and full SKILL.md text).",
+            vec![("name", str_prop("The skill name."))],
+            vec!["name"],
+        ),
+        tool(
+            "subagent",
+            "Resolve an agent to delegate to (returns its SOUL.md + MEMORY.md + the goal).",
+            vec![
+                (
+                    "agent",
+                    str_prop("The agent slug, e.g. 'software-engineer'."),
+                ),
+                ("goal", str_prop("The goal for the agent.")),
+            ],
+            vec!["agent", "goal"],
+        ),
+        tool(
+            "todo",
+            "The server's todo list (add, list, complete, clear).",
+            vec![
+                ("op", str_prop("add, list, complete, or clear.")),
+                ("text", str_prop("The todo text (for add).")),
+                ("id", int_prop("The todo id (for complete).")),
+            ],
+            vec!["op"],
+        ),
+        tool(
+            "question",
+            "Ask the operator a clarifying question (returns the question + options for the client to present).",
+            vec![
+                ("question", str_prop("The question.")),
+                (
+                    "options",
+                    arr_prop(
+                        "Answer options (strings, or {label, description} objects).",
+                        "object",
+                    ),
+                ),
+            ],
+            vec!["question"],
+        ),
+        tool(
+            "session-search",
+            "Search this server's session history (the tool-call event log) for a query string.",
+            vec![("query", str_prop("The string to search for."))],
+            vec!["query"],
+        ),
+        tool(
+            "opencode",
+            "This server's session info (name, version, working directory, source, tool count, uptime).",
+            vec![],
+            vec![],
+        ),
+        tool(
+            "mcp-events",
+            "This server's event log (one line per tool call).",
+            vec![],
+            vec![],
+        ),
+        tool(
+            "mcp-resource",
+            "Read a Forge resource by URI: forge://skills/<name>, forge://commands/<name>, forge://agents/<slug>.",
+            vec![("uri", str_prop("The resource URI."))],
+            vec!["uri"],
+        ),
+        tool(
+            "artifact",
+            "Write a durable output file (a report, a note, a generated doc) and return its path.",
+            vec![
+                ("path", str_prop("The file path.")),
+                ("content", str_prop("The file text.")),
+            ],
+            vec!["path", "content"],
+        ),
+        tool(
+            "automation",
+            "Run a script file through the local shell (same timeout as shell).",
+            vec![
+                ("script", str_prop("The script path.")),
+                (
+                    "timeout",
+                    int_prop("Seconds to wait (default 30, max 300)."),
+                ),
+            ],
+            vec!["script"],
+        ),
+        tool(
+            "machine",
+            "This machine's facts (OS, architecture, working directory, CPU count, forge version).",
+            vec![],
+            vec![],
+        ),
+        tool(
+            "lsp",
+            "Text-based symbol lookup (definition, references, symbols). No language server; grep over the code.",
+            vec![
+                ("op", str_prop("definition, references, or symbols.")),
+                (
+                    "symbol",
+                    str_prop("The symbol name (for definition/references)."),
+                ),
+                (
+                    "path",
+                    str_prop("The file (symbols) or directory (definition/references)."),
+                ),
+            ],
+            vec!["op"],
+        ),
+        tool(
+            "plan",
+            "Write a plan file from a goal (docs/plans/<name>.md under the source checkout, or path when given).",
+            vec![
+                ("goal", str_prop("The goal.")),
+                ("name", str_prop("The plan name (default 'plan').")),
+                (
+                    "path",
+                    str_prop("Where to write the plan (overrides the default location)."),
+                ),
+                ("phases", arr_prop("Phase names.", "string")),
+                ("tasks", arr_prop("Task lines.", "string")),
+            ],
+            vec!["goal"],
+        ),
+        tool(
+            "execute",
+            "Run several tool calls in one request, in order (a nested execute is rejected).",
+            vec![(
+                "calls",
+                arr_prop("Calls as {tool, arguments} objects.", "object"),
+            )],
+            vec!["calls"],
+        ),
     ])
 }
 
@@ -476,6 +2265,27 @@ fn id_of(request: &Json) -> Json {
 /// One string argument from a `tools/call` arguments object.
 fn arg_str(args: &Json, key: &str) -> Option<String> {
     args.get(key).and_then(Json::as_str).map(str::to_string)
+}
+
+/// One boolean argument.
+fn arg_bool(args: &Json, key: &str) -> Option<bool> {
+    args.get(key).and_then(Json::as_bool)
+}
+
+/// One integer argument (a JSON number, truncated toward zero).
+fn arg_i64(args: &Json, key: &str) -> Option<i64> {
+    match args.get(key) {
+        Some(Json::Num(n)) if n.is_finite() => Some(*n as i64),
+        _ => None,
+    }
+}
+
+/// One array argument, as a slice of values.
+fn arg_arr<'a>(args: &'a Json, key: &str) -> Option<&'a [Json]> {
+    match args.get(key) {
+        Some(Json::Arr(items)) => Some(items),
+        _ => None,
+    }
 }
 
 /// Validate a skill/command name: a bare name, never a path, so a
@@ -599,9 +2409,13 @@ const MCP_HELP: &str = "forge mcp: run the Forge Anything MCP server on stdio.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout: initialize,\n\
-     ping, tools/list, tools/call. Tools: list_skills, read_skill,\n\
-     read_command, scaffold. It reads the local source checkout\n\
-     only — no network, no external service.\n";
+     ping, tools/list, tools/call. 32 tools: list_skills, read_skill,\n\
+     read_command, scaffold, read, write, edit, patch, glob, grep,\n\
+     file-diff, shell, session-interrupt, task-status, webfetch, websearch,\n\
+     image-generate, video-generate, skill, subagent, todo, question,\n\
+     session-search, opencode, mcp-events, mcp-resource, artifact,\n\
+     automation, machine, lsp, plan, execute. It reads the local source\n\
+     checkout only; the web tools fetch through the local curl binary.\n";
 
 #[cfg(test)]
 mod tests {
@@ -641,20 +2455,30 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_has_the_four_tools() {
+    fn tools_list_has_all_tools() {
         let list = tools_list();
         let Json::Arr(tools) = &list else {
             panic!("tools/list must be an array");
         };
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), TOOL_NAMES.len());
         let names: Vec<&str> = tools
             .iter()
             .filter_map(|t| t.get("name"))
             .filter_map(Json::as_str)
             .collect();
+        assert_eq!(names.as_slice(), TOOL_NAMES);
+    }
+
+    #[test]
+    fn parses_duckduckgo_results() {
+        let html = r#"<div class="result"><a class="result__a" href="https://example.com/one">First &amp; result</a></div><div class="result"><a class="result__a" href="https://example.com/two">Second result</a></div>"#;
         assert_eq!(
-            names,
-            ["list_skills", "read_skill", "read_command", "scaffold"]
+            parse_ddg_results(html),
+            vec![
+                "First & result — https://example.com/one".to_string(),
+                "Second result — https://example.com/two".to_string(),
+            ]
         );
+        assert!(parse_ddg_results("no results here").is_empty());
     }
 }

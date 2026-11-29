@@ -29,6 +29,10 @@ fn run_session(requests: &[&str]) -> Vec<String> {
     let mut child = Command::new(forge_bin())
         .arg("mcp")
         .current_dir(repo_root())
+        // The image/video error-path tests need the keys absent, whatever
+        // the developer's environment holds.
+        .env_remove("FORGE_IMAGE_API_KEY")
+        .env_remove("FORGE_VIDEO_API_KEY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -103,8 +107,41 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all four tools.
-    for tool in ["list_skills", "read_skill", "read_command", "scaffold"] {
+    // tools/list: all 32 tools.
+    for tool in [
+        "list_skills",
+        "read_skill",
+        "read_command",
+        "scaffold",
+        "read",
+        "write",
+        "edit",
+        "patch",
+        "glob",
+        "grep",
+        "file-diff",
+        "shell",
+        "session-interrupt",
+        "task-status",
+        "webfetch",
+        "websearch",
+        "image-generate",
+        "video-generate",
+        "skill",
+        "subagent",
+        "todo",
+        "question",
+        "session-search",
+        "opencode",
+        "mcp-events",
+        "mcp-resource",
+        "artifact",
+        "automation",
+        "machine",
+        "lsp",
+        "plan",
+        "execute",
+    ] {
         assert!(
             lines[1].contains(&format!("\"name\":\"{tool}\"")),
             "tools/list has {tool}: {}",
@@ -271,4 +308,386 @@ fn mcp_help_lists_the_server() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("forge mcp"));
     assert!(text.contains("list_skills"));
+}
+
+/// The response line for one request id (the session answers in order,
+/// but looking by id keeps the assertions independent of position).
+fn response_for(lines: &[String], id: u32) -> &str {
+    let needle = format!("\"id\":{id}");
+    lines
+        .iter()
+        .find(|l| l.contains(&needle))
+        .map(String::as_str)
+        .unwrap_or_else(|| panic!("no response with id {id}"))
+}
+
+#[test]
+fn mcp_file_and_workflow_tools_work() {
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-tools-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("make temp dir");
+    let note = tmp.join("note.txt");
+    let other = tmp.join("other.txt");
+    let code = tmp.join("code.rs");
+    let plan_path = tmp.join("plan.md");
+    let out_path = tmp.join("out.txt");
+    fs::write(&code, "fn hello() {}\nstruct Thing {}\n").expect("write code.rs");
+
+    let requests = vec![
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        tool_call(2, "write", &format!("{{\"path\":\"{}\",\"content\":\"alpha\\nbeta\\ngamma\\n\"}}", note.display())),
+        tool_call(3, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(4, "read", &format!("{{\"path\":\"{}\",\"offset\":2,\"limit\":1}}", note.display())),
+        tool_call(5, "edit", &format!("{{\"path\":\"{}\",\"old\":\"beta\",\"new\":\"BETA\"}}", note.display())),
+        tool_call(6, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(7, "edit", &format!("{{\"path\":\"{}\",\"old\":\"missing\",\"new\":\"x\"}}", note.display())),
+        tool_call(8, "write", &format!("{{\"path\":\"{}\",\"content\":\"one\\ntwo\\n\"}}", other.display())),
+        tool_call(9, "patch", &format!("{{\"edits\":[{{\"path\":\"{}\",\"old\":\"alpha\",\"new\":\"ALPHA\"}},{{\"path\":\"{}\",\"old\":\"one\",\"new\":\"ONE\"}}]}}", note.display(), other.display())),
+        tool_call(10, "glob", &format!("{{\"pattern\":\"**/*.txt\",\"dir\":\"{}\"}}", tmp.display())),
+        tool_call(11, "grep", &format!("{{\"pattern\":\"ALPHA\",\"dir\":\"{}\"}}", tmp.display())),
+        tool_call(12, "file-diff", &format!("{{\"a\":\"{}\",\"b\":\"{}\"}}", note.display(), other.display())),
+        tool_call(13, "shell", "{\"command\":\"echo hello-mcp\"}"),
+        tool_call(14, "shell", "{\"command\":\"sleep 30\",\"async\":true}"),
+        tool_call(15, "session-interrupt", "{\"task_id\":1}"),
+        tool_call(16, "todo", "{\"op\":\"add\",\"text\":\"first task\"}"),
+        tool_call(17, "todo", "{\"op\":\"add\",\"text\":\"second task\"}"),
+        tool_call(18, "todo", "{\"op\":\"list\"}"),
+        tool_call(19, "todo", "{\"op\":\"complete\",\"id\":1}"),
+        tool_call(20, "todo", "{\"op\":\"list\"}"),
+        tool_call(21, "question", "{\"question\":\"which one?\",\"options\":[\"a\",\"b\"]}"),
+        tool_call(22, "plan", &format!("{{\"goal\":\"test plan\",\"name\":\"mcp-test-plan\",\"path\":\"{}\",\"tasks\":[\"do x\"]}}", plan_path.display())),
+        tool_call(23, "artifact", &format!("{{\"path\":\"{}\",\"content\":\"artifact body\"}}", out_path.display())),
+        tool_call(24, "machine", "{}"),
+        tool_call(25, "lsp", &format!("{{\"op\":\"symbols\",\"path\":\"{}\"}}", code.display())),
+        tool_call(26, "lsp", &format!("{{\"op\":\"references\",\"symbol\":\"hello\",\"path\":\"{}\"}}", tmp.display())),
+        tool_call(27, "session-search", "{\"query\":\"todo\"}"),
+        tool_call(28, "mcp-events", "{}"),
+        tool_call(29, "mcp-resource", "{\"uri\":\"forge://skills/using-forge-anything\"}"),
+        tool_call(30, "subagent", "{\"agent\":\"software-engineer\",\"goal\":\"test goal\"}"),
+        tool_call(31, "skill", "{\"name\":\"using-forge-anything\"}"),
+        tool_call(32, "execute", &format!("{{\"calls\":[{{\"tool\":\"read\",\"arguments\":{{\"path\":\"{}\"}}}},{{\"tool\":\"todo\",\"arguments\":{{\"op\":\"list\"}}}}]}}", note.display())),
+        tool_call(33, "opencode", "{}"),
+        tool_call(34, "image-generate", "{\"prompt\":\"x\"}"),
+        tool_call(35, "video-generate", "{\"prompt\":\"x\"}"),
+        tool_call(36, "webfetch", "{\"url\":\"ftp://example.com/x\"}"),
+        tool_call(37, "read", &format!("{{\"path\":\"{}\"}}", tmp.join("nonexistent.txt").display())),
+        tool_call(38, "no_such_tool", "{}"),
+        tool_call(39, "shell", "{\"command\":\"echo async-done\",\"async\":true}"),
+        tool_call(40, "shell", "{\"command\":\"sleep 1\"}"),
+        tool_call(41, "task-status", "{\"task_id\":2}"),
+        tool_call(42, "task-status", "{\"task_id\":999}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session(&req_refs);
+    assert_eq!(lines.len(), 42, "one response per request");
+
+    assert!(
+        response_for(&lines, 2).contains("wrote 17 bytes"),
+        "write: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 3).contains("alpha"),
+        "read full: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 3).contains("gamma"),
+        "read full: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 4).contains("beta"),
+        "read range: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        !response_for(&lines, 4).contains("alpha"),
+        "read range excludes other lines: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 5).contains("edited"),
+        "edit: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 6).contains("BETA"),
+        "read after edit: {}",
+        response_for(&lines, 6)
+    );
+    assert!(
+        response_for(&lines, 7).contains("\"isError\":true"),
+        "edit miss errors: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 8).contains("wrote 8 bytes"),
+        "write other: {}",
+        response_for(&lines, 8)
+    );
+    assert!(
+        response_for(&lines, 9).contains("patched 2 file(s)"),
+        "patch: {}",
+        response_for(&lines, 9)
+    );
+    assert!(
+        response_for(&lines, 10).contains("note.txt"),
+        "glob note: {}",
+        response_for(&lines, 10)
+    );
+    assert!(
+        response_for(&lines, 10).contains("other.txt"),
+        "glob other: {}",
+        response_for(&lines, 10)
+    );
+    assert!(
+        !response_for(&lines, 10).contains("code.rs"),
+        "glob excludes .rs: {}",
+        response_for(&lines, 10)
+    );
+    assert!(
+        response_for(&lines, 11).contains("note.txt:1: ALPHA"),
+        "grep: {}",
+        response_for(&lines, 11)
+    );
+    assert!(
+        response_for(&lines, 12).contains("- ALPHA"),
+        "diff minus: {}",
+        response_for(&lines, 12)
+    );
+    assert!(
+        response_for(&lines, 12).contains("+ ONE"),
+        "diff plus: {}",
+        response_for(&lines, 12)
+    );
+    assert!(
+        response_for(&lines, 13).contains("hello-mcp"),
+        "shell output: {}",
+        response_for(&lines, 13)
+    );
+    assert!(
+        response_for(&lines, 13).contains("exit 0"),
+        "shell exit: {}",
+        response_for(&lines, 13)
+    );
+    assert!(
+        response_for(&lines, 14).contains("shell task 1 started"),
+        "async shell: {}",
+        response_for(&lines, 14)
+    );
+    assert!(
+        response_for(&lines, 15).contains("interrupted"),
+        "interrupt: {}",
+        response_for(&lines, 15)
+    );
+    assert!(
+        response_for(&lines, 16).contains("todo 1 added"),
+        "todo add 1: {}",
+        response_for(&lines, 16)
+    );
+    assert!(
+        response_for(&lines, 17).contains("todo 2 added"),
+        "todo add 2: {}",
+        response_for(&lines, 17)
+    );
+    assert!(
+        response_for(&lines, 18).contains("1 [ ] first task"),
+        "todo list: {}",
+        response_for(&lines, 18)
+    );
+    assert!(
+        response_for(&lines, 18).contains("2 [ ] second task"),
+        "todo list: {}",
+        response_for(&lines, 18)
+    );
+    assert!(
+        response_for(&lines, 19).contains("todo 1 completed"),
+        "todo complete: {}",
+        response_for(&lines, 19)
+    );
+    assert!(
+        response_for(&lines, 20).contains("1 [x] first task"),
+        "todo list after complete: {}",
+        response_for(&lines, 20)
+    );
+    assert!(
+        response_for(&lines, 21).contains("question: which one?"),
+        "question: {}",
+        response_for(&lines, 21)
+    );
+    assert!(
+        response_for(&lines, 21).contains("1. a"),
+        "question options: {}",
+        response_for(&lines, 21)
+    );
+    assert!(
+        response_for(&lines, 22).contains("wrote plan to"),
+        "plan: {}",
+        response_for(&lines, 22)
+    );
+    assert!(
+        response_for(&lines, 23).contains("wrote 13 bytes"),
+        "artifact: {}",
+        response_for(&lines, 23)
+    );
+    assert!(
+        response_for(&lines, 24).contains("os: linux"),
+        "machine: {}",
+        response_for(&lines, 24)
+    );
+    assert!(
+        response_for(&lines, 25).contains("fn hello"),
+        "lsp symbols fn: {}",
+        response_for(&lines, 25)
+    );
+    assert!(
+        response_for(&lines, 25).contains("struct Thing"),
+        "lsp symbols struct: {}",
+        response_for(&lines, 25)
+    );
+    assert!(
+        response_for(&lines, 26).contains("code.rs:1:"),
+        "lsp references: {}",
+        response_for(&lines, 26)
+    );
+    assert!(
+        response_for(&lines, 27).contains("todo: ok"),
+        "session-search: {}",
+        response_for(&lines, 27)
+    );
+    assert!(
+        response_for(&lines, 28).contains("write: ok"),
+        "mcp-events: {}",
+        response_for(&lines, 28)
+    );
+    assert!(
+        response_for(&lines, 29).contains("Use when starting any conversation"),
+        "mcp-resource: {}",
+        response_for(&lines, 29)
+    );
+    assert!(
+        response_for(&lines, 30).contains("delegate to agent 'software-engineer'"),
+        "subagent: {}",
+        response_for(&lines, 30)
+    );
+    assert!(
+        response_for(&lines, 30).contains("test goal"),
+        "subagent goal: {}",
+        response_for(&lines, 30)
+    );
+    assert!(
+        response_for(&lines, 31).contains("skill: using-forge-anything"),
+        "skill: {}",
+        response_for(&lines, 31)
+    );
+    assert!(
+        response_for(&lines, 32).contains("read: ok"),
+        "execute read: {}",
+        response_for(&lines, 32)
+    );
+    assert!(
+        response_for(&lines, 32).contains("todo: ok"),
+        "execute todo: {}",
+        response_for(&lines, 32)
+    );
+    assert!(
+        response_for(&lines, 33).contains("server: forge-anything"),
+        "opencode: {}",
+        response_for(&lines, 33)
+    );
+    assert!(
+        response_for(&lines, 33).contains("tools: 32"),
+        "opencode tool count: {}",
+        response_for(&lines, 33)
+    );
+    assert!(
+        response_for(&lines, 34).contains("\"isError\":true"),
+        "image-generate needs a key: {}",
+        response_for(&lines, 34)
+    );
+    assert!(
+        response_for(&lines, 34).contains("FORGE_IMAGE_API_KEY"),
+        "image-generate key message: {}",
+        response_for(&lines, 34)
+    );
+    assert!(
+        response_for(&lines, 35).contains("\"isError\":true"),
+        "video-generate needs a key: {}",
+        response_for(&lines, 35)
+    );
+    assert!(
+        response_for(&lines, 35).contains("FORGE_VIDEO_API_KEY"),
+        "video-generate key message: {}",
+        response_for(&lines, 35)
+    );
+    assert!(
+        response_for(&lines, 36).contains("\"isError\":true"),
+        "webfetch scheme error: {}",
+        response_for(&lines, 36)
+    );
+    assert!(
+        response_for(&lines, 36).contains("only fetches http(s)"),
+        "webfetch scheme message: {}",
+        response_for(&lines, 36)
+    );
+    assert!(
+        response_for(&lines, 37).contains("\"isError\":true"),
+        "read missing errors: {}",
+        response_for(&lines, 37)
+    );
+    assert!(
+        response_for(&lines, 38).contains("\"isError\":true"),
+        "unknown tool errors: {}",
+        response_for(&lines, 38)
+    );
+    assert!(
+        response_for(&lines, 38).contains("unknown tool"),
+        "unknown tool message: {}",
+        response_for(&lines, 38)
+    );
+    assert!(
+        response_for(&lines, 39).contains("shell task 2 started"),
+        "async shell 2: {}",
+        response_for(&lines, 39)
+    );
+    assert!(
+        response_for(&lines, 40).contains("exit 0"),
+        "sync sleep: {}",
+        response_for(&lines, 40)
+    );
+    assert!(
+        response_for(&lines, 41).contains("async-done"),
+        "task-status output: {}",
+        response_for(&lines, 41)
+    );
+    assert!(
+        response_for(&lines, 41).contains("exit 0"),
+        "task-status exit: {}",
+        response_for(&lines, 41)
+    );
+    assert!(
+        response_for(&lines, 42).contains("\"isError\":true"),
+        "task-status missing errors: {}",
+        response_for(&lines, 42)
+    );
+    assert!(
+        response_for(&lines, 42).contains("no shell task 999"),
+        "task-status missing message: {}",
+        response_for(&lines, 42)
+    );
+
+    // The plan and artifact files actually landed on disk.
+    let plan_text = fs::read_to_string(&plan_path).expect("read plan file");
+    assert!(
+        plan_text.contains("# Plan: test plan"),
+        "plan file: {plan_text}"
+    );
+    assert!(plan_text.contains("- [ ] do x"), "plan task: {plan_text}");
+    assert_eq!(
+        fs::read_to_string(&out_path).expect("read artifact file"),
+        "artifact body"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
 }
