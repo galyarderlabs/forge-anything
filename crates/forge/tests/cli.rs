@@ -381,6 +381,33 @@ fn version_matches_package_json() {
 }
 
 #[test]
+fn version_ignores_stray_package_json_in_the_environment() {
+    // A released 3.1.0 binary reported v0.4.37 on a machine with an old
+    // checkout around: --version read a package.json from the working
+    // directory and FORGE_SOURCE instead of its own build version. The
+    // version must come from the checkout the binary was built in (or its
+    // built-in crate version), never from the environment.
+    let tmp = company_tmp("stale-version");
+    fs::write(
+        tmp.join("package.json"),
+        "{\"name\": \"something-else\", \"version\": \"9.9.9\"}",
+    )
+    .expect("write stale package.json");
+    let out = Command::new(forge_bin())
+        .args(["--version"])
+        .current_dir(&tmp)
+        .env("FORGE_SOURCE", &tmp)
+        .output()
+        .expect("run forge");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        text.trim(),
+        format!("Forge Anything v{}", package_version())
+    );
+}
+
+#[test]
 fn no_args_shows_help() {
     let out = run_forge(&[]);
     assert!(out.status.success());

@@ -1,39 +1,41 @@
 //! The Forge Anything version the CLI reports.
 //!
-//! The source of truth is the `package.json` in the Forge Anything source
-//! checkout. The CLI resolves the source the same way the scaffold does,
-//! and falls back to the crate version when no `package.json` can be found,
-//! so `--help` and `--version` still work for a standalone binary.
+//! The version a binary reports is the version it was built from.
+//! A development binary built inside a checkout reports that checkout's
+//! `package.json` version (package.json is the version source of truth,
+//! and the crate version is kept in sync with it). An installed binary
+//! reports the crate version it was built with, and never trusts a
+//! `package.json` it happens to find in the environment: a released 3.1.0
+//! binary reported v0.4.37 on a machine with an old checkout around,
+//! because the old lookup walked up from the working directory and the
+//! install directory.
 
 use forge_scaffold::source;
 use std::env;
 use std::fs;
 use std::path::Path;
 
-/// The version to report (e.g. "3.0.2").
+/// The version to report (e.g. "3.1.0").
 pub fn version() -> String {
-    // 1. The source checkout's package.json.
-    if let Ok(src) = source::resolve(None) {
-        if let Some(v) = read_package_version(&src.join("package.json")) {
-            return v;
-        }
-    }
-
-    // 2. Next to the executable (installed layouts).
+    // Development builds run from inside a checkout: report the checkout's
+    // package.json version. Only the executable's own ancestors count: the
+    // working directory and FORGE_SOURCE are the scaffold's business, and
+    // letting them pick the version lets any stray checkout lie about it.
     if let Ok(exe) = env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            for candidate in [
-                exe_dir.join("../package.json"),
-                exe_dir.join("../../package.json"),
-            ] {
-                if let Some(v) = read_package_version(&candidate) {
+        let mut dir = exe.parent().map(|p| p.to_path_buf());
+        while let Some(d) = dir {
+            if source::is_source(&d) {
+                if let Some(v) = read_package_version(&d.join("package.json")) {
                     return v;
                 }
+                break;
             }
+            dir = d.parent().map(|p| p.to_path_buf());
         }
     }
 
-    // 3. Fallback: the crate version (kept in sync with package.json).
+    // Installed binaries (and anything else): the version this binary was
+    // built from.
     env!("CARGO_PKG_VERSION").to_string()
 }
 
