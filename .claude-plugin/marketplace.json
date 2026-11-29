@@ -14,7 +14,7 @@
         {
             "category": "framework",
             "description": "Complete Forge Anything runtime using canonical agents/, skills/, and commands/ directories.",
-            "name": "@galyarderlabs/forge-anything",
+            "name": "forge-anything",
             "source": ".",
             "version": "3.0.2"
         }
