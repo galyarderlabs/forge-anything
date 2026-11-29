@@ -52,8 +52,11 @@ What is not there yet:
 - **No docs site.** The old docs site was removed; the old site URL is
   404. The docs live in `docs/` in the repo. A plain landing page is
   future work, not live.
-- **CHANGELOG.md is stale.** It stops at 2.0.0 and does not cover the
-  rebrand, the license change, or anything since.
+- **CHANGELOG.md now covers the rebrand.** The full `[3.0.2]` entry
+  was written 29 Nov 2026 (rebrand, license change, Rust scaffold and
+  CLI, plugin surface, Hermes hook, integrations removal, distribution
+  plus MCP build). The `[3.0.0]` entry is still the thin one from
+  23 Nov 2026.
 
 ## Now
 
@@ -77,10 +80,10 @@ What is not there yet:
   only, after everything is tidy. The scaffold already ships the curated
   set; the rest of the repo is the work. The standard was the Essential
   Skill Registry (v20 research input); its docs were removed once curation finished.
-- **CHANGELOG and release notes for 3.0.0 and 3.0.2.** The changelog
-  stops at 2.0.0. It needs entries for the rebrand, the GPL-3.0 license,
-  the Rust scaffold and CLI, the plugin surface, the Hermes hook, the
-  integrations removal, and the distribution plus MCP build.
+- **CHANGELOG and release notes for 3.0.0 and 3.0.2.** The `[3.0.2]`
+  entry is now complete (29 Nov 2026). Release notes for the tag still
+  need to come from the changelog entry: 0 merge commits since v3.0.0
+  leave `--generate-notes` empty.
 - **Open issues.** #205 (a worked end-to-end mission example) and #19 (listing in
   awesome-codex-plugins). #206 and #207 closed 25 Nov 2026.
 - **Open items.** The full list of everything not done yet, in one

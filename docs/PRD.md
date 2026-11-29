@@ -70,8 +70,8 @@ The missing piece is not another coding agent or a prompt pack. It is the operat
 - **R11 - Skills-only install.** Users who only want the skills should be able to install them without a harness plugin. `[implemented]` - `npx skills add galyarderlabs/forge-anything`.
 - **R12 - Prebuilt CLI install.** Users should be able to install the prebuilt `forge` CLI binary without a Rust toolchain. `[partial]` - the install script exists (`install.sh`, tested locally) but no release ships a binary yet, so the curl path is unproven; the working path today is `cargo install --path crates/forge` from source. The first binary release needs a version tag push.
 - **R13 - Per-project scaffold.** A user should be able to scaffold an operating structure into a project. `[implemented]` - `forge scaffold` (Rust, `crates/forge-scaffold`).
-- **R14 - MCP distribution.** The MCP server should expose the skills, agents, commands, and scaffold over stdio, local only, no network. `[implemented]` - `forge mcp` (`list_skills`, `read_skill`, `read_command`, `scaffold`).
-- **R15 - A single version authority.** The package metadata, the changelog, git tags, and GitHub releases should agree on one version. `[partial]` - version 3.0.2 across `package.json` and the manifests; `CHANGELOG.md` stops at 2.0.0 and no v3.0.2 tag exists yet.
+- **R14 - MCP distribution.** The MCP server should expose the skills, commands, and scaffold over stdio, local only, no network. `[implemented]` - `forge mcp` (`list_skills`, `read_skill`, `read_command`, `scaffold`). Agents are not exposed as a tool (the `read_agent` tool was removed on Galih's order, 26 Nov 2026); they reach the MCP through the scaffold output.
+- **R15 - A single version authority.** The package metadata, the changelog, git tags, and GitHub releases should agree on one version. `[partial]` - version 3.0.2 across `package.json` and the manifests; `CHANGELOG.md` now has entries through 3.0.2 (full entry written 29 Nov 2026). No v3.0.2 tag exists yet and the latest release is v3.0.0 with no assets.
 
 ### Verification and release
 

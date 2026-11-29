@@ -41,11 +41,11 @@ extension is needed; Hermes has no agent registry, so the plugin's
 subagent mechanism.
 
 Gaps, stated plainly: Codex hooks ship in `.codex/hooks.json`
-(SessionStart runs `hooks/session-start codex`), but firing them live
-is still unproven: no Codex credentials on this machine, so the canary
-run needs the operator's login (or `--dangerously-bypass-hook-trust`
-for a one-off). The hook file is repo content; the login is only the
-test, not the wiring. Antigravity agents ship at workspace scope only
+(SessionStart runs `hooks/session-start codex`) and firing them live
+is proven: 29 Nov 2026 the TUI canary answered FORGE-BOOTSTRAP-SEEN
+after the `hooks.json` contract fix. Note that `codex exec` never
+fires SessionStart hooks, so canary runs must use the interactive TUI.
+Antigravity agents ship at workspace scope only
 (`.agents/agents/` in scaffolded projects): the plugin manifest has no
 agents path field, and the only plugin-root agents dir collides with
 the agent folders. Copilot plugin-scope agents are unverified (the SDK
@@ -118,7 +118,7 @@ Or search for "forge-anything" in the plugin marketplace. Delivers the skills, t
 agy plugin install https://github.com/galyarderlabs/forge-anything
 ```
 
-Delivers the skills, the agents (`.codex/agents/*.toml`), the MCP server, and the SessionStart hook (`.codex/hooks.json` runs `hooks/session-start codex` at session start). Commands reach Codex through the MCP (`read_command`) and the skills, since Codex has no slash-command system.
+Delivers the skills, the agents (`.agents/agents/*.md`, workspace scope only), the commands (`commands/*.toml`), the MCP server (`.antigravity-plugin/mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start).
 
 ### OpenCode
 

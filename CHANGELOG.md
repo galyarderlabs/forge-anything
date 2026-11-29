@@ -3,9 +3,50 @@
 All notable changes to Forge Anything will be documented in this file.
 
 ## [3.0.2] - 2026-11-23
+### Breaking Changes
+- **MCP `read_agent` tool removed.** Agents are not exposed as an MCP tool; they reach the MCP through the scaffold output and the harness agent renders.
+- **`/graph`, `/incident`, and `/experiment` deleted.** There are no workflow modes; the flow is Ideas to Give Back.
+- **`integrations/` deleted.** No manual integrations; everything installs through the harness plugins.
+- **Old JavaScript CLI and shell scaffold deleted.** `bin/forge.js` and `scripts/scaffold-company.sh` are gone; the Rust CLI replaces them.
+- **All 18 skill bundles deleted.** Skills ship as individual directories only.
+- **Gemini CLI removed as a harness.** It is not a supported install target.
+- **npm dropped as a CLI distribution channel.** npm is skills-only; the CLI ships via the curl `install.sh` and GitHub Releases.
+### Added
+- **`forge mcp`: stdio MCP server, 4 tools.** `list_skills`, `read_skill`, `read_command`, `scaffold`. Local only, no network.
+- **curl `install.sh` and the GitHub release workflow.** Builds the `forge` binary for Linux, macOS, and Windows with SHA256SUMS.
+- **`forge company import`.** Validates a company package and copies it self-contained into `company/<slug>/`.
+- **Portable plugin manifests and native manifests for all 7 harnesses plus Hermes.** Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, Hermes.
+- **Hermes hook.** The plugin registers all skills and injects the `using-forge-anything` bootstrap on the first turn via `pre_llm_call`.
+- **71 new Forge-native skills in waves 1-4** (17 + 21 + 23 + 10), plus 41 department drafts applied, and **7 new departments** (10 to 17).
+- **54 agent folders**, each `SOUL.md` + `MEMORY.md` + `README.md`, with Composition blocks and a soul-fidelity pass against the skill sources.
+- **29 commands on every harness natively**, including the 5 first commands (`/research`, `/trade`, `/analyze-video`, `/design`, `/automate`) and `/log` for decision logging.
+- **Subagent-spawn primitives.** Pi `/agent`, Hermes `/agent`, Codex `.codex/hooks.json`, `.omp/agents/` project files.
+- **SessionStart hooks.** Codex (fire-proven 29 Nov 2026), Copilot CLI, Antigravity, and the OpenCode bootstrap transform.
+- **`/ship` command.** End-to-end release via release-manager and `release.sh`.
+- **`docs/how-it-works.md` and `docs/commands.md`.** ORG_CHART, Department Map, and Agent-to-Skill Mapping regenerated from the live repo.
+- **Essential Skill Registry v13-v20** as the curation standard (v20, 121 rows); the registry docs were removed once curation finished.
+- **Release and release-changelog skills rewritten from the real flow.**
+- **Test suites ported from superpowers** (19 files: plugin infrastructure, structural skill validators, hooks/version/shell-lint, skill behavior).
 ### Changed
-- **Distribution is plugin-only.** The package-registry distribution is dropped. Install the prebuilt `forge` CLI with the curl `install.sh` script, build it from source with cargo, or install just the skills with `npx skills add galyarderlabs/forge-anything`.
-- **Core docs rewritten to the current direction.** `AGENTS.md`, `WORKFLOW.md`, `ROADMAP.md`, and `docs/comparison.md` now describe Forge Anything as one system for AI agents, for work and for life, with the Goal to Ship loop ending at distribution.
+- **Distribution is plugin-only.** Skills via `npx skills add galyarderlabs/forge-anything`; the CLI via `install.sh` or a source build.
+- **Lifecycle: Ideas to Goal to Ship to Earn to Give back**, a cycle; Plan, Build, Verify is the inner goal-to-ship loop.
+- **The Forge value is mandatory on every skill.** The value is carried in substance on all 176 skills; the `## The Forge Mark` heading is on 167, the 9 wave-1 skills carry it under `## How this skill carries the Forge value`.
+- **Souls restructured per agent** (16 section patterns); identity lives inside `SOUL.md`; Receive first dropped.
+- **README rewritten.** No counts as value, no em dashes; docs cleanup 963 to 48 files.
+- **Commands dispatch agents as subagents.** No 1:1 command per agent is needed.
+- **Scaffold curated lists: 32 skills, 17 agents** (from issue #212, pre-registry).
+### Fixed
+- **YAML frontmatter: descriptions with colons quoted** (41 skills).
+- **Persona lines: "at Galyarder Labs" stripped** (153 files).
+- **Ghost dispatch repoints.** `/clean` to software-engineer, `/video` to videomaker, `/cybersecurity` to perseus.
+- **Marketplace plugin name.** `@galyarderlabs/forge-anything` to `forge-anything`, fixing the Claude Code install.
+- **Codex SessionStart hook output contract.** Nested `hookSpecificOutput` (the flat form was silently dropped).
+- **Stale agent names in WORKFLOW.md; README "dispatches agents" (plural).**
+### Migration
+- Install the CLI from the first binary release (once a version tag is pushed) or build from source: `cargo install --path crates/forge`.
+- Skills: `npx skills add galyarderlabs/forge-anything`.
+- MCP: install the harness plugin; it declares the `forge` server, so bare `forge` must be on PATH.
+- Removed paths: `bin/forge.js`, `scripts/scaffold-company.sh`, `integrations/`, skill bundles, the Gemini harness.
 
 ## [3.0.1] - 2026-11-23
 ### Changed
