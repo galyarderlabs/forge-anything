@@ -132,73 +132,73 @@ fn scaffold_produces_a_ready_repo() {
     };
     assert_eq!(
         count_ext(&target.join("commands"), "md"),
-        29,
-        "all 29 commands copied"
+        30,
+        "all 30 commands copied"
     );
     assert_eq!(
         count_ext(&target.join("commands"), "toml"),
-        29,
-        "all 29 Antigravity renders copied"
+        30,
+        "all 30 Antigravity renders copied"
     );
     assert_file(&target.join("commands/rendered.json"));
     assert_eq!(
         fs::read_dir(target.join(".opencode/commands"))
             .expect("read opencode commands")
             .count(),
-        29,
-        "all 29 OpenCode commands copied"
+        30,
+        "all 30 OpenCode commands copied"
     );
     assert_eq!(
         fs::read_dir(target.join(".cursor/commands"))
             .expect("read cursor commands")
             .count(),
-        29,
-        "all 29 Cursor commands copied"
+        30,
+        "all 30 Cursor commands copied"
     );
     assert_file(&target.join(".github/extensions/forge-anything/extension.mjs"));
 
     // Curated agents, in every harness's native form.
     assert_eq!(
         count_ext(&target.join(".claude/agents"), "md"),
-        17,
-        "all 17 curated Claude agents copied"
+        24,
+        "all 24 curated Claude agents copied"
     );
     assert_eq!(
         count_ext(&target.join(".cursor/agents"), "md"),
-        17,
-        "all 17 curated Cursor agents copied"
+        24,
+        "all 24 curated Cursor agents copied"
     );
     assert_eq!(
         count_ext(&target.join(".opencode/agents"), "md"),
-        17,
-        "all 17 curated OpenCode agents copied"
+        24,
+        "all 24 curated OpenCode agents copied"
     );
     assert_eq!(
         count_ext(&target.join(".codex/agents"), "toml"),
-        17,
-        "all 17 curated Codex agents copied"
+        24,
+        "all 24 curated Codex agents copied"
     );
     assert_eq!(
         count_ext(&target.join(".pi/agents"), "md"),
-        17,
-        "all 17 curated Pi agents copied"
+        24,
+        "all 24 curated Pi agents copied"
     );
     assert_eq!(
         count_ext(&target.join(".omp/agents"), "md"),
-        17,
-        "all 17 curated Pi-core agents copied"
+        24,
+        "all 24 curated Pi-core agents copied"
     );
     assert_eq!(
         fs::read_dir(target.join(".github/agents"))
             .expect("read copilot agents")
             .count(),
-        17,
-        "all 17 curated Copilot agents copied"
+        24,
+        "all 24 curated Copilot agents copied"
     );
     assert_eq!(
         count_ext(&target.join(".agents/agents"), "md"),
-        17,
-        "all 17 curated Antigravity workspace agents copied"
+        24,
+        "all 24 curated Antigravity workspace agents copied"
     );
 
     // Project MCP configs for every harness that reads them.

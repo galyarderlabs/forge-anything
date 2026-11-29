@@ -69,23 +69,23 @@ jobs:
         run: |
           set -euo pipefail
           OUT=/tmp/forge-scaffold-proof
-          test "$(ls "$OUT/skills" | wc -l)" -eq 32
-          test "$(ls "$OUT/agents" | wc -l)" -eq 17
-          test "$(ls "$OUT/commands"/*.md | wc -l)" -eq 29
-          test "$(ls "$OUT/commands"/*.toml | wc -l)" -eq 29
+          test "$(ls "$OUT/skills" | wc -l)" -eq 37
+          test "$(ls "$OUT/agents" | wc -l)" -eq 24
+          test "$(ls "$OUT/commands"/*.md | wc -l)" -eq 30
+          test "$(ls "$OUT/commands"/*.toml | wc -l)" -eq 30
           test -f "$OUT/commands/rendered.json"
-          test "$(ls "$OUT/.opencode/commands"/*.md | wc -l)" -eq 29
-          test "$(ls "$OUT/.cursor/commands"/*.md | wc -l)" -eq 29
+          test "$(ls "$OUT/.opencode/commands"/*.md | wc -l)" -eq 30
+          test "$(ls "$OUT/.cursor/commands"/*.md | wc -l)" -eq 30
           test -f "$OUT/.github/extensions/forge-anything/extension.mjs"
           # Curated agents in every harness's native form.
-          test "$(ls "$OUT/.claude/agents"/*.md | wc -l)" -eq 17
-          test "$(ls "$OUT/.cursor/agents"/*.md | wc -l)" -eq 17
-          test "$(ls "$OUT/.opencode/agents"/*.md | wc -l)" -eq 17
-          test "$(ls "$OUT/.codex/agents"/*.toml | wc -l)" -eq 17
-          test "$(ls "$OUT/.pi/agents"/*.md | wc -l)" -eq 17
-          test "$(ls "$OUT/.omp/agents"/*.md | wc -l)" -eq 17
-          test "$(ls "$OUT/.github/agents"/*.agent.md | wc -l)" -eq 17
-          test "$(ls "$OUT/.agents/agents"/*.md | wc -l)" -eq 17
+          test "$(ls "$OUT/.claude/agents"/*.md | wc -l)" -eq 24
+          test "$(ls "$OUT/.cursor/agents"/*.md | wc -l)" -eq 24
+          test "$(ls "$OUT/.opencode/agents"/*.md | wc -l)" -eq 24
+          test "$(ls "$OUT/.codex/agents"/*.toml | wc -l)" -eq 24
+          test "$(ls "$OUT/.pi/agents"/*.md | wc -l)" -eq 24
+          test "$(ls "$OUT/.omp/agents"/*.md | wc -l)" -eq 24
+          test "$(ls "$OUT/.github/agents"/*.agent.md | wc -l)" -eq 24
+          test "$(ls "$OUT/.agents/agents"/*.md | wc -l)" -eq 24
           # Project MCP configs for every harness that reads them.
           test -f "$OUT/.mcp.json"
           test -f "$OUT/mcp.json"
@@ -145,23 +145,23 @@ jobs:
         run: |
           set -euo pipefail
           ./crates/forge/target/release/forge scaffold --name ci-proof /tmp/forge-cli-proof
-          test "$(ls /tmp/forge-cli-proof/skills | wc -l)" -eq 32
-          test "$(ls /tmp/forge-cli-proof/agents | wc -l)" -eq 17
-          test "$(ls /tmp/forge-cli-proof/commands/*.md | wc -l)" -eq 29
-          test "$(ls /tmp/forge-cli-proof/commands/*.toml | wc -l)" -eq 29
+          test "$(ls /tmp/forge-cli-proof/skills | wc -l)" -eq 37
+          test "$(ls /tmp/forge-cli-proof/agents | wc -l)" -eq 24
+          test "$(ls /tmp/forge-cli-proof/commands/*.md | wc -l)" -eq 30
+          test "$(ls /tmp/forge-cli-proof/commands/*.toml | wc -l)" -eq 30
           test -f /tmp/forge-cli-proof/commands/rendered.json
-          test "$(ls /tmp/forge-cli-proof/.opencode/commands/*.md | wc -l)" -eq 29
-          test "$(ls /tmp/forge-cli-proof/.cursor/commands/*.md | wc -l)" -eq 29
+          test "$(ls /tmp/forge-cli-proof/.opencode/commands/*.md | wc -l)" -eq 30
+          test "$(ls /tmp/forge-cli-proof/.cursor/commands/*.md | wc -l)" -eq 30
           test -f /tmp/forge-cli-proof/.github/extensions/forge-anything/extension.mjs
           # Curated agents in every harness's native form.
-          test "$(ls /tmp/forge-cli-proof/.claude/agents/*.md | wc -l)" -eq 17
-          test "$(ls /tmp/forge-cli-proof/.cursor/agents/*.md | wc -l)" -eq 17
-          test "$(ls /tmp/forge-cli-proof/.opencode/agents/*.md | wc -l)" -eq 17
-          test "$(ls /tmp/forge-cli-proof/.codex/agents/*.toml | wc -l)" -eq 17
-          test "$(ls /tmp/forge-cli-proof/.pi/agents/*.md | wc -l)" -eq 17
-          test "$(ls /tmp/forge-cli-proof/.omp/agents/*.md | wc -l)" -eq 17
-          test "$(ls /tmp/forge-cli-proof/.github/agents/*.agent.md | wc -l)" -eq 17
-          test "$(ls /tmp/forge-cli-proof/.agents/agents/*.md | wc -l)" -eq 17
+          test "$(ls /tmp/forge-cli-proof/.claude/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-cli-proof/.cursor/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-cli-proof/.opencode/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-cli-proof/.codex/agents/*.toml | wc -l)" -eq 24
+          test "$(ls /tmp/forge-cli-proof/.pi/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-cli-proof/.omp/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-cli-proof/.github/agents/*.agent.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-cli-proof/.agents/agents/*.md | wc -l)" -eq 24
           # Project MCP configs for every harness that reads them.
           test -f /tmp/forge-cli-proof/.mcp.json
           test -f /tmp/forge-cli-proof/mcp.json

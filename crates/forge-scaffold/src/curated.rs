@@ -17,7 +17,7 @@
 //! lists below; the tests assert every entry exists in the source repo.
 
 /// Curated skills, copied from `<source>/skills/<name>/` into the new repo.
-/// 32 skills: the Forge entry point, the core loop, and 1-6 per department.
+/// 37 skills: the Forge entry point, the core loop, and 1-6 per department.
 pub const CURATED_SKILLS: &[&str] = &[
     // Core: the Forge Anything loop itself.
     "using-forge-anything",
@@ -60,14 +60,25 @@ pub const CURATED_SKILLS: &[&str] = &[
     "obsidian-markdown",
     "obsidian-cli",
     "defuddle",
+    // Creative.
+    "design-tools",
+    // Operations.
+    "workflow-automation",
+    // Data.
+    "sql-queries",
+    // Customer Success.
+    "cs-lifecycle",
+    // People.
+    "hr-generalist",
 ];
 
 /// Curated agents, copied from `<source>/agents/<name>/` into the new repo.
-/// The five Forge agents plus the lead role agent(s) per department.
+/// The six Forge agents plus the lead role agent(s) per department.
 pub const CURATED_AGENTS: &[&str] = &[
     // Forge core agents.
     "forge-ceo",
     "forge-cfo",
+    "forge-coo",
     "forge-cmo",
     "forge-cto",
     "forge-specialist",
@@ -77,7 +88,8 @@ pub const CURATED_AGENTS: &[&str] = &[
     "product-manager",
     // Engineering.
     "software-engineer",
-    "super-architect",
+    // Creative.
+    "ui-ux-designer",
     // Growth.
     "growth-strategist",
     // Security.
@@ -85,6 +97,7 @@ pub const CURATED_AGENTS: &[&str] = &[
     // Infrastructure / Operations.
     "devops-engineer",
     "release-manager",
+    "automation",
     // Finance.
     "finops-manager",
     // Legal.
@@ -92,6 +105,16 @@ pub const CURATED_AGENTS: &[&str] = &[
     // Knowledge / Documentation.
     "doc-updater",
     "obsidian-architect",
+    // Customer Success.
+    "cs-manager",
+    // People.
+    "people-ops",
+    // Data.
+    "data-engineer",
+    // Trading.
+    "trading-quant",
+    // Life.
+    "personal-assistant",
 ];
 
 /// The 17 departments, in the order the shell scaffold used.

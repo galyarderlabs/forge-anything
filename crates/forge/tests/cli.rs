@@ -442,8 +442,8 @@ fn scaffold_through_cli_produces_a_ready_repo() {
             .join("docs/departments/Executive/README.md")
             .is_file()
     );
-    assert_eq!(fs::read_dir(target.join("skills")).unwrap().count(), 32);
-    assert_eq!(fs::read_dir(target.join("agents")).unwrap().count(), 17);
+    assert_eq!(fs::read_dir(target.join("skills")).unwrap().count(), 37);
+    assert_eq!(fs::read_dir(target.join("agents")).unwrap().count(), 24);
     let count_ext = |dir: &Path, ext: &str| {
         fs::read_dir(dir)
             .unwrap()
@@ -453,20 +453,20 @@ fn scaffold_through_cli_produces_a_ready_repo() {
             })
             .count()
     };
-    assert_eq!(count_ext(&target.join("commands"), "md"), 29);
-    assert_eq!(count_ext(&target.join("commands"), "toml"), 29);
+    assert_eq!(count_ext(&target.join("commands"), "md"), 30);
+    assert_eq!(count_ext(&target.join("commands"), "toml"), 30);
     assert!(target.join("commands/rendered.json").is_file());
     assert_eq!(
         fs::read_dir(target.join(".opencode/commands"))
             .unwrap()
             .count(),
-        29
+        30
     );
     assert_eq!(
         fs::read_dir(target.join(".cursor/commands"))
             .unwrap()
             .count(),
-        29
+        30
     );
     assert!(
         target
@@ -474,17 +474,17 @@ fn scaffold_through_cli_produces_a_ready_repo() {
             .is_file()
     );
     // Curated agents in every harness's native form.
-    assert_eq!(count_ext(&target.join(".claude/agents"), "md"), 17);
-    assert_eq!(count_ext(&target.join(".cursor/agents"), "md"), 17);
-    assert_eq!(count_ext(&target.join(".opencode/agents"), "md"), 17);
-    assert_eq!(count_ext(&target.join(".codex/agents"), "toml"), 17);
-    assert_eq!(count_ext(&target.join(".pi/agents"), "md"), 17);
-    assert_eq!(count_ext(&target.join(".omp/agents"), "md"), 17);
+    assert_eq!(count_ext(&target.join(".claude/agents"), "md"), 24);
+    assert_eq!(count_ext(&target.join(".cursor/agents"), "md"), 24);
+    assert_eq!(count_ext(&target.join(".opencode/agents"), "md"), 24);
+    assert_eq!(count_ext(&target.join(".codex/agents"), "toml"), 24);
+    assert_eq!(count_ext(&target.join(".pi/agents"), "md"), 24);
+    assert_eq!(count_ext(&target.join(".omp/agents"), "md"), 24);
     assert_eq!(
         fs::read_dir(target.join(".github/agents")).unwrap().count(),
-        17
+        24
     );
-    assert_eq!(count_ext(&target.join(".agents/agents"), "md"), 17);
+    assert_eq!(count_ext(&target.join(".agents/agents"), "md"), 24);
     // Project MCP configs for every harness that reads them.
     assert!(target.join(".mcp.json").is_file());
     assert!(target.join("mcp.json").is_file());
