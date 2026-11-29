@@ -57,7 +57,7 @@ Install Forge Anything into your harness through its own plugin manager, not thr
 ## How the pieces connect
 
 1. **Forge Anything** provides the agents, skills, commands, and workflow.
-2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server (`forge-anything mcp`).
+2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server (`forge-anything mcp`). The MCP server reads the skills and agents from a Forge Anything source checkout, so run it from inside a checkout or a scaffolded project, or point it at one with `--source <dir>` (or the `FORGE_SOURCE` environment variable).
 3. **Your harness plugin** loads the skills, commands, and MCP server into the agent you already use.
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.
@@ -71,3 +71,7 @@ Ensure `~/.local/bin` (or `~/.cargo/bin` if you built from source) is in your PA
 ### No agents detected
 
 Run `forge-anything scaffold` inside the project directory, then install your harness's native plugin (see [docs/INTEGRATION.md](INTEGRATION.md)).
+
+### MCP reports no source checkout
+
+`forge-anything mcp` prints `no Forge Anything source found` when it is run from a directory that is not a Forge Anything checkout (or a scaffolded project) and no source is given. Run it from inside the checkout or the scaffolded project, pass `--source <dir>`, or set `FORGE_SOURCE` to the checkout directory. A checkout contains `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`.
