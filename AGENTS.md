@@ -166,6 +166,6 @@ Health, mind, relationships, learning, money, and home.
 
 ## Where it is going
 
-The direction is curation to essential only. The scaffold already ships the curated set; the full repo is long-term curation work. The curation standard was the Essential Skill Registry (v20 research input, best-in-class per slot value from real research, cross-industry (APQC) and life (WHOQOL/PERMA)); its docs were removed once curation finished. The MCP carries the full coding-agent tool set (32 tools). The first release that ships the prebuilt `forge` binary still needs a version tag push. The plain landing page is live at `landing/index.html`, linked from the README. See `ROADMAP.md`.
+The direction is curation to essential only. The scaffold already ships the curated set; the full repo is long-term curation work. The curation standard was the Essential Skill Registry (v20 research input, best-in-class per slot value from real research, cross-industry (APQC) and life (WHOQOL/PERMA)); its docs were removed once curation finished. The MCP carries the full coding-agent tool set (32 tools). The first release that ships the prebuilt `forge` binary is v3.1.0 (29 Nov 2026), live with 5 archives plus SHA256SUMS. The plain landing page is live at `landing/index.html`, linked from the README. See `ROADMAP.md`.
 
 Copyright 2026 Galyarder Labs. Forge Anything.

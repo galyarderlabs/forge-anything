@@ -48,10 +48,10 @@ What ships today:
 
 What is not there yet:
 
-- **No release ships the prebuilt `forge` binary.** GitHub release
-  v3.0.0 exists, but it predates the release workflow and ships no
-  binary. The first release that ships the binary needs a version tag
-  push.
+- **The first release ships the prebuilt `forge` binary.** v3.1.0
+  (29 Nov 2026) ships 5 targets plus SHA256SUMS, verified by a pinned
+  install, a plain latest install, and the onboard smoke test from
+  the release.
 - **No docs site.** The old docs site was removed; the old site URL is
   404. The docs live in `docs/` in the repo. A plain landing page is
   live at `landing/index.html`, linked from the README.
@@ -65,11 +65,6 @@ What is not there yet:
 
 ## Now
 
-- **Cut the first release with prebuilt binaries.** Push a version tag,
-  which triggers the release workflow to build the `forge` binary for
-  Linux, macOS, and Windows and attach it to a GitHub Release with
-  SHA256SUMS. This is the live proof that the curl install path works.
-  The tag being cut is v3.1.0.
 - **Verify the three install references that are not yet proven against
   a live install.** OMP: whether the install ref wants the short name
   `forge-anything` or the scoped name `@galyarderlabs/forge-anything`.

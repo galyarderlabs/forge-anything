@@ -140,15 +140,15 @@ GitHub issues, and Galih's calls.
 
 ## Release
 
-- [ ] First public release tag. Contents verified against code
-  29 Nov 2026 (176 skills, 54 agents, 30 commands, 37/24 curated,
-  MCP 32 tools, CI green, `release.sh --check` pass). Everything that
-  was open against the release is now closed: the Forge Mark heading
-  is on 176/176, banned terms are cleaned, curated lists are applied,
-  the MCP is the full 32-tool set, and the version is decided
-  (3.1.0, a minor bump for the new MCP functionality). The tag itself
-  is being cut now.
-- [ ] `--from-release` untestable until the first binary release.
+- [x] First public release tag. DONE 29 Nov 2026: v3.1.0, tag pushed,
+  release workflow success, GitHub release live with 5 archives plus
+  SHA256SUMS and notes from the CHANGELOG entry. Install verified
+  (pinned 3.1.0 and plain latest both print v3.1.0); the released
+  binary serves all 32 MCP tools.
+- [x] `--from-release` untestable until the first binary release.
+  DONE 29 Nov 2026: `docker-onboard-smoke.sh --from-release 3.1.0`
+  passed (install + version + smoke + scaffold, 37 skills, 24 agents,
+  30 commands, 537 files).
 
 ## Hooks + issues
 
