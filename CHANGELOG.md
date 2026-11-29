@@ -2,6 +2,10 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [3.1.1] - 2026-11-29
+### Fixed
+- **`forge --version` reported the wrong version on machines with an old checkout around.** The version lookup walked up from the working directory and `FORGE_SOURCE` and read whatever `package.json` it found there, so a released 3.1.0 binary reported v0.4.37 on the maintainer's laptop. An installed binary now reports the version it was built with; only a development binary running from inside a checkout reads that checkout's `package.json`. Regression test added: `--version` run from a directory holding a stale 9.9.9 `package.json` with `FORGE_SOURCE` pointed at it still reports the checkout version.
+
 ## [3.1.0] - 2026-11-29
 ### Added
 - **MCP: 32 tools.** The Forge 4 (`list_skills`, `read_skill`, `read_command`, `scaffold`) plus the OpenCode set of 24 (file, shell, web, workflow tools) plus `lsp`, `plan`, `execute`, and `task-status`. Std-only, local-only, no new dependencies. The server opens no socket; web tools run through the local shell and curl on the operator's own network. Live-verified: `tools/list` returns all 32, `webfetch` works against the real network, the `websearch` parser is unit-tested (it returns a clean error when the endpoint blocks the network).

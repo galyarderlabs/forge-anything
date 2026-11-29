@@ -1,6 +1,6 @@
 {
   "name": "forge-anything",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "Forge anything with AI agents.",
   "bin": {
     "f-smoke": "scripts/smoke.sh"
