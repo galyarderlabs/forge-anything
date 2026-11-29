@@ -47,10 +47,10 @@ fi
 
 # 2. Path & Script Awareness
 echo "[2/8] Verifying CLI Accessibility..."
-if command -v forge >/dev/null 2>&1; then
+if command -v forge-anything >/dev/null 2>&1; then
     echo "✅ CLI command is reachable."
 else
-    echo "⚠️ Warning: 'forge' not in PATH."
+    echo "⚠️ Warning: 'forge-anything' not in PATH."
 fi
 
 # 3. Documentation/HQ Readiness
@@ -58,7 +58,7 @@ echo "[3/8] Checking Workspace Maturity..."
 if [ -d "docs/departments" ]; then
     echo "✅ Department structure exists."
 else
-    echo "⚠️ Warning: Department structure not initialized. Run 'forge scaffold'."
+    echo "⚠️ Warning: Department structure not initialized. Run 'forge-anything scaffold'.."
 fi
 
 # 4. Framework Source specific checks
@@ -118,8 +118,8 @@ PY
     if grep -R -n -E --exclude='graph.json' --exclude='smoke.sh' \
         'Check the Map First|God Nodes|MUST read `docs/graph\.json`' \
         agents skills commands scripts docs \
-        >/tmp/forge-mandatory-graph.txt; then
-        sed -n '1,40p' /tmp/forge-mandatory-graph.txt
+        >/tmp/forge-anything-mandatory-graph.txt; then
+        sed -n '1,40p' /tmp/forge-anything-mandatory-graph.txt
         echo "❌ Error: Neural Link/World-Map access must be lazy, not mandatory for normal execution."
         exit 1
     fi

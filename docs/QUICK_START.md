@@ -7,11 +7,11 @@ Get Forge Anything running in a project.
 - A project where you want to deploy the operating structure, such as `~/projects/my-startup`
 - Node.js 20+ for the skills install (`npx skills add`)
 - Git installed
-- Rust 1.85+ only if you build the Forge Anything CLI (`forge`) from source; the prebuilt install below needs no Rust toolchain
+- Rust 1.85+ only if you build the Forge Anything CLI ( `forge-anything` ) from source; the prebuilt install below needs no Rust toolchain
 
 ## Phase 1: Install the CLI
 
-Install the prebuilt `forge` CLI binary (Linux, macOS, Windows), no Rust
+Install the prebuilt `forge-anything` CLI binary (Linux, macOS, Windows), no Rust
 toolchain needed:
 
 ```bash
@@ -49,7 +49,7 @@ Create the project operating structure, then install the framework into the tool
 cd ~/projects/my-startup
 
 # Create department/report/planning structure
-forge scaffold
+forge-anything scaffold
 ```
 
 Install Forge Anything into your harness through its own plugin manager, not through the CLI. See [docs/INTEGRATION.md](INTEGRATION.md) for the per-harness install commands.
@@ -57,7 +57,7 @@ Install Forge Anything into your harness through its own plugin manager, not thr
 ## How the pieces connect
 
 1. **Forge Anything** provides the agents, skills, commands, and workflow.
-2. **The `forge` CLI** scaffolds the project structure (`forge scaffold`), imports company packages ([`forge company import`](company-import.md)), and serves the MCP server (`forge mcp`).
+2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server (`forge-anything mcp`).
 3. **Your harness plugin** loads the skills, commands, and MCP server into the agent you already use.
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.
@@ -70,4 +70,4 @@ Ensure `~/.local/bin` (or `~/.cargo/bin` if you built from source) is in your PA
 
 ### No agents detected
 
-Run `forge scaffold` inside the project directory, then install your harness's native plugin (see [docs/INTEGRATION.md](INTEGRATION.md)).
+Run `forge-anything scaffold` inside the project directory, then install your harness's native plugin (see [docs/INTEGRATION.md](INTEGRATION.md)).

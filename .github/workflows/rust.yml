@@ -115,7 +115,7 @@ jobs:
           fi
           echo "scaffold e2e: OK ($(find "$OUT" -type f | wc -l) files)"
 
-  forge-e2e:
+  forge-anything-e2e:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -125,56 +125,56 @@ jobs:
         with:
           toolchain: "1.85"
 
-      - name: Build the forge CLI (release)
+      - name: Build the forge-anything CLI (release)
         run: cargo build --release --locked
         working-directory: crates/forge
 
       - name: Help lists the commands; version matches package.json
         run: |
           set -euo pipefail
-          FORGE=./crates/forge/target/release/forge
+          FORGE=./crates/forge/target/release/forge-anything
           "$FORGE" --help | grep -q "Forge Anything CLI"
           for cmd in scaffold smoke version help; do
             "$FORGE" --help | grep -q "  $cmd"
           done
           PKG_VERSION=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
           test "$("$FORGE" --version)" = "Forge Anything v$PKG_VERSION"
-          echo "forge help/version: OK"
+          echo "forge-anything help/version: OK"
 
-      - name: Scaffold through the forge CLI
+      - name: Scaffold through the forge-anything CLI
         run: |
           set -euo pipefail
-          ./crates/forge/target/release/forge scaffold --name ci-proof /tmp/forge-cli-proof
-          test "$(ls /tmp/forge-cli-proof/skills | wc -l)" -eq 37
-          test "$(ls /tmp/forge-cli-proof/agents | wc -l)" -eq 24
-          test "$(ls /tmp/forge-cli-proof/commands/*.md | wc -l)" -eq 30
-          test "$(ls /tmp/forge-cli-proof/commands/*.toml | wc -l)" -eq 30
-          test -f /tmp/forge-cli-proof/commands/rendered.json
-          test "$(ls /tmp/forge-cli-proof/.opencode/commands/*.md | wc -l)" -eq 30
-          test "$(ls /tmp/forge-cli-proof/.cursor/commands/*.md | wc -l)" -eq 30
-          test -f /tmp/forge-cli-proof/.github/extensions/forge-anything/extension.mjs
+          ./crates/forge/target/release/forge-anything scaffold --name ci-proof /tmp/forge-anything-cli-proof
+          test "$(ls /tmp/forge-anything-cli-proof/skills | wc -l)" -eq 37
+          test "$(ls /tmp/forge-anything-cli-proof/agents | wc -l)" -eq 24
+          test "$(ls /tmp/forge-anything-cli-proof/commands/*.md | wc -l)" -eq 30
+          test "$(ls /tmp/forge-anything-cli-proof/commands/*.toml | wc -l)" -eq 30
+          test -f /tmp/forge-anything-cli-proof/commands/rendered.json
+          test "$(ls /tmp/forge-anything-cli-proof/.opencode/commands/*.md | wc -l)" -eq 30
+          test "$(ls /tmp/forge-anything-cli-proof/.cursor/commands/*.md | wc -l)" -eq 30
+          test -f /tmp/forge-anything-cli-proof/.github/extensions/forge-anything/extension.mjs
           # Curated agents in every harness's native form.
-          test "$(ls /tmp/forge-cli-proof/.claude/agents/*.md | wc -l)" -eq 24
-          test "$(ls /tmp/forge-cli-proof/.cursor/agents/*.md | wc -l)" -eq 24
-          test "$(ls /tmp/forge-cli-proof/.opencode/agents/*.md | wc -l)" -eq 24
-          test "$(ls /tmp/forge-cli-proof/.codex/agents/*.toml | wc -l)" -eq 24
-          test "$(ls /tmp/forge-cli-proof/.pi/agents/*.md | wc -l)" -eq 24
-          test "$(ls /tmp/forge-cli-proof/.omp/agents/*.md | wc -l)" -eq 24
-          test "$(ls /tmp/forge-cli-proof/.github/agents/*.agent.md | wc -l)" -eq 24
-          test "$(ls /tmp/forge-cli-proof/.agents/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-anything-cli-proof/.claude/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-anything-cli-proof/.cursor/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-anything-cli-proof/.opencode/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-anything-cli-proof/.codex/agents/*.toml | wc -l)" -eq 24
+          test "$(ls /tmp/forge-anything-cli-proof/.pi/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-anything-cli-proof/.omp/agents/*.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-anything-cli-proof/.github/agents/*.agent.md | wc -l)" -eq 24
+          test "$(ls /tmp/forge-anything-cli-proof/.agents/agents/*.md | wc -l)" -eq 24
           # Project MCP configs for every harness that reads them.
-          test -f /tmp/forge-cli-proof/.mcp.json
-          test -f /tmp/forge-cli-proof/mcp.json
-          test -f /tmp/forge-cli-proof/.cursor/mcp.json
-          test -f /tmp/forge-cli-proof/.codex/config.toml
-          test -f /tmp/forge-cli-proof/.opencode/opencode.json
+          test -f /tmp/forge-anything-cli-proof/.mcp.json
+          test -f /tmp/forge-anything-cli-proof/mcp.json
+          test -f /tmp/forge-anything-cli-proof/.cursor/mcp.json
+          test -f /tmp/forge-anything-cli-proof/.codex/config.toml
+          test -f /tmp/forge-anything-cli-proof/.opencode/opencode.json
           # Codex SessionStart hook: the hook file plus the script it calls.
-          test -f /tmp/forge-cli-proof/.codex/hooks.json
-          test -f /tmp/forge-cli-proof/hooks/session-start
-          test -f /tmp/forge-cli-proof/README.md
-          echo "forge scaffold: OK"
+          test -f /tmp/forge-anything-cli-proof/.codex/hooks.json
+          test -f /tmp/forge-anything-cli-proof/hooks/session-start
+          test -f /tmp/forge-anything-cli-proof/README.md
+          echo "forge-anything scaffold: OK"
 
-      - name: Smoke through the forge CLI
+      - name: Smoke through the forge-anything CLI
         run: |
-          ./crates/forge/target/release/forge smoke | tee /tmp/forge-smoke.txt
-          grep -q "SMOKE TEST PASSED" /tmp/forge-smoke.txt
+          ./crates/forge/target/release/forge-anything smoke | tee /tmp/forge-anything-smoke.txt
+          grep -q "SMOKE TEST PASSED" /tmp/forge-anything-smoke.txt

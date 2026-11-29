@@ -13,7 +13,7 @@
 //!   `.agents/agents/`
 //!   - the curated agents in each harness's native form
 //! - `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.codex/config.toml`,
-//!   `.opencode/opencode.json` - the project MCP configs, so the `forge`
+//!   `.opencode/opencode.json` - the project MCP configs, so the `forge-anything`
 //!   MCP server works in every harness that reads project config
 //! - `.codex/hooks.json` and `hooks/session-start` - the Codex SessionStart
 //!   hook, so a Codex session in the new project loads the Forge bootstrap
@@ -250,10 +250,10 @@ pub fn scaffold(
     }
 
     // --- Project MCP configs --------------------------------------------
-    // The `forge` MCP server, in every harness's project config form, so a
+    // The `forge-anything` MCP server, in every harness's project config form, so a
     // new project gets the MCP in Claude Code, OMP, Cursor, Codex, and
     // OpenCode without installing anything else first. The CLI itself is
-    // still a prerequisite: these configs call bare `forge`, so the
+    // still a prerequisite: these configs call bare `forge-anything`, so the
     // operator runs install.sh before the server can start.
     for (src_file, dst_file) in [
         (source.join(".mcp.json"), target.join(".mcp.json")),
@@ -369,7 +369,7 @@ fn readme(project_name: &str) -> String {
          can delegate to the agents directly instead of only through\n\
          commands.\n\
          - `.mcp.json`, `mcp.json`, `.cursor/mcp.json`,\n\
-         `.codex/config.toml`, `.opencode/opencode.json` - the `forge` MCP\n\
+         `.codex/config.toml`, `.opencode/opencode.json` - the `forge-anything` MCP\n\
          server in each harness's project config form. These call bare\n\
          `forge`, so run the Forge Anything `install.sh` first.\n\
          - `.codex/hooks.json` and `hooks/session-start` - the Codex\n\

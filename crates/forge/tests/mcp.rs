@@ -1,4 +1,4 @@
-//! End-to-end tests for the `forge mcp` stdio server.
+//! End-to-end tests for the `forge-anything mcp` stdio server.
 //!
 //! Drives the real binary over stdin/stdout with a full MCP session:
 //! initialize, tools/list, tools/call for every tool, ping, an unknown
@@ -20,7 +20,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn forge_bin() -> String {
-    env!("CARGO_BIN_EXE_forge").to_string()
+    env!("CARGO_BIN_EXE_forge-anything").to_string()
 }
 
 /// Run one MCP session: write each request line, close stdin, collect the
@@ -306,7 +306,7 @@ fn mcp_help_lists_the_server() {
         .expect("run forge mcp --help");
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("forge mcp"));
+    assert!(text.contains("forge-anything mcp"));
     assert!(text.contains("list_skills"));
 }
 

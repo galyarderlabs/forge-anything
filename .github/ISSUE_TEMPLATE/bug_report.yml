@@ -68,7 +68,7 @@ body:
   - type: textarea
     id: smoke
     attributes:
-      label: Output of `forge smoke`
+      label: Output of `forge-anything smoke`
       render: text
   - type: textarea
     id: logs

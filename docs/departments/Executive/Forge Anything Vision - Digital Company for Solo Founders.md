@@ -21,7 +21,7 @@ The full workflow is in `WORKFLOW.md`.
 - **Agents**: the agents that do the work, with coordinators and department leads.
 - **Commands**: shortcuts for common workflows.
 - **Hooks**: small checks that run at the right moment in the loop.
-- **The `forge` CLI**: scaffolds a project (`forge scaffold`) and serves the MCP server (`forge mcp`).
+- **The `forge-anything` CLI**: scaffolds a project (`forge-anything scaffold`) and serves the MCP server (`forge-anything mcp`).
 - **The MCP server**: the distribution. Install the MCP and a chatbot or an agent gets the tools plus the workflow, over stdio, local only, no network.
 - **Harness plugins**: Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes. Everything installs via plugin, no manual setup. See `docs/INTEGRATION.md`.
 

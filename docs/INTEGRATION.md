@@ -29,7 +29,7 @@ Nothing is silently missing.
 | Commands | `commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | `commands/*.toml` | `.opencode/commands/` | extension `joinSession` | `ctx.register_command` |
 | Hooks | `hooks/hooks.json` | extension lifecycle | `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
 | MCP | `.mcp.json` | root `mcp.json` | inline in plugin | `mcp.json` via manifest | `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
-| CLI | `forge` on PATH (install.sh) | same | same | same | same | same | same | same |
+| CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same |
 
 The rule behind the table: where a harness has no native place for
 agents, a command or hook spawns a subagent that reads the project's
@@ -53,9 +53,9 @@ shape is not confirmed), so Copilot agents ship as project files.
 
 ## Install
 
-The MCP server in every harness calls the `forge` CLI (bare `forge` on
+The MCP server in every harness calls the `forge-anything` CLI (bare `forge-anything` on
 PATH), so install it first. Without it the MCP configs fail and the
-commands that shell out to `forge` do nothing.
+commands that shell out to `forge-anything` do nothing.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
@@ -72,7 +72,7 @@ Then install the plugin for your harness.
 
 Delivers the skills, the agents (`.claude/agents/`, listed explicitly in
 the plugin manifest), the commands, and the Forge Anything MCP server
-(`forge mcp`).
+(`forge-anything mcp`).
 
 ### OMP / Pi
 
@@ -100,7 +100,7 @@ codex plugin add forge-anything@forge-anything
 ```
 
 Delivers the skills (Codex reads the root `skills/` directly), the agents
-(`.codex/agents/*.toml`), and the Forge Anything MCP server (`forge mcp`). Codex has no slash-command system (custom prompts are deprecated and local-only), so Forge commands reach Codex through the MCP (`read_command`) and the skills, not as `/commands`.
+(`.codex/agents/*.toml`), and the Forge Anything MCP server (`forge-anything mcp`). Codex has no slash-command system (custom prompts are deprecated and local-only), so Forge commands reach Codex through the MCP (`read_command`) and the skills, not as `/commands`.
 
 ### Cursor
 
@@ -166,7 +166,7 @@ This installs the skills into the harness of your choice (project or global scop
 To bring an existing agent-company package into a project:
 
 ```bash
-forge company import --from <path> [dir]
+forge-anything company import --from <path> [dir]
 ```
 
 This validates the package (`COMPANY.md` with `agentcompanies/v1` frontmatter) and copies it self-contained into `company/<slug>/`. See [company-import.md](company-import.md) for the full reference.
@@ -201,7 +201,7 @@ Agents start from one source, `agents/<slug>/SOUL.md`, and `scripts/sync-agents.
 
 ## MCP server
 
-One server, declared everywhere in the same shape: the `forge` CLI over stdio, local only, command `forge`, args `["mcp"]`. `scripts/sync-agents.py` owns the declarations and `--check` verifies the ones that live elsewhere name the same server.
+One server, declared everywhere in the same shape: the `forge-anything` CLI over stdio, local only, command `forge-anything`, args `["mcp"]`. `scripts/sync-agents.py` owns the declarations and `--check` verifies the ones that live elsewhere name the same server.
 
 The server carries 32 tools: the Forge 4 (`list_skills`, `read_skill`, `read_command`, `scaffold`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, and `task-status`. The server opens no socket; the web tools run through the local shell and curl on the operator's own network. There is no HTTP transport and no auth server.
 
@@ -214,7 +214,7 @@ The server carries 32 tools: the Forge 4 (`list_skills`, `read_skill`, `read_com
 - **Copilot CLI:** root `mcp.json` under the Agent Plugins 1.0.0 schema.
 - **Hermes:** n/a, native plugin.
 
-Scaffolded projects get the project configs (`.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.codex/config.toml`, `.opencode/opencode.json`) so the MCP works in every harness that reads project config. All of them call bare `forge`, so the CLI prerequisite at the top of Install applies to projects too.
+Scaffolded projects get the project configs (`.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.codex/config.toml`, `.opencode/opencode.json`) so the MCP works in every harness that reads project config. All of them call bare `forge-anything`, so the CLI prerequisite at the top of Install applies to projects too.
 
 ```text
 Silo/

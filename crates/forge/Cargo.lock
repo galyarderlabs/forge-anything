@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "forge"
+name = "forge-anything"
 version = "3.1.1"
 dependencies = [
  "forge-scaffold",

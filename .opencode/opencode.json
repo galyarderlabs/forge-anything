@@ -7,7 +7,7 @@
     "forge-anything": {
       "type": "local",
       "command": [
-        "forge",
+        "forge-anything",
         "mcp"
       ],
       "enabled": true

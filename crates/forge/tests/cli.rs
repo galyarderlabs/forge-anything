@@ -1,4 +1,4 @@
-//! Behavior tests for the Rust `forge` CLI.
+//! Behavior tests for the Rust `forge-anything` CLI.
 //!
 //! The help text, version output, no-args behavior and unknown-command
 //! handling are asserted directly. `scaffold` must produce a ready repo
@@ -17,7 +17,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn forge_bin() -> String {
-    env!("CARGO_BIN_EXE_forge").to_string()
+    env!("CARGO_BIN_EXE_forge-anything").to_string()
 }
 
 /// The version in the source checkout's package.json.
@@ -112,9 +112,9 @@ fn company_help_lists_the_actions() {
     let out = run_forge(&["company", "--help"]);
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("forge company"));
+    assert!(text.contains("forge-anything company"));
     assert!(text.contains("import"));
-    assert!(text.contains("forge company import --from"));
+    assert!(text.contains("forge-anything company import --from"));
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn company_no_action_shows_help() {
     let out = run_forge(&["company"]);
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("forge company"));
+    assert!(text.contains("forge-anything company"));
     assert!(text.contains("import"));
 }
 
@@ -142,7 +142,7 @@ fn company_unknown_action_exits_1() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("[ERR] Unknown company action: bogus"));
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("forge company"));
+    assert!(text.contains("forge-anything company"));
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn company_import_succeeds() {
     ]);
     assert!(
         out.status.success(),
-        "forge company import failed: {}",
+        "forge-anything company import failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let dest = target.join("company/lean-dev-shop");
@@ -197,7 +197,7 @@ fn company_import_defaults_to_current_directory() {
     );
     assert!(
         out.status.success(),
-        "forge company import failed: {}",
+        "forge-anything company import failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(target.join("company/lean-dev-shop/COMPANY.md").is_file());
@@ -360,13 +360,13 @@ fn help_lists_the_commands() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.starts_with("\nForge Anything CLI v"));
     assert!(text.contains("Forge anything with AI agents."));
-    assert!(text.contains("forge <command> [options]"));
+    assert!(text.contains("forge-anything <command> [options]"));
     for cmd in ["scaffold", "company", "smoke", "version", "help"] {
         assert!(text.contains(cmd), "help lists {cmd}");
     }
-    assert!(text.contains("forge scaffold"));
-    assert!(text.contains("forge company import --from ./my-company"));
-    assert!(text.contains("forge smoke"));
+    assert!(text.contains("forge-anything scaffold"));
+    assert!(text.contains("forge-anything company import --from ./my-company"));
+    assert!(text.contains("forge-anything smoke"));
 }
 
 #[test]
@@ -413,7 +413,7 @@ fn no_args_shows_help() {
     assert!(out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("Forge Anything CLI"));
-    assert!(text.contains("forge <command> [options]"));
+    assert!(text.contains("forge-anything <command> [options]"));
 }
 
 #[test]
@@ -453,7 +453,7 @@ fn scaffold_through_cli_produces_a_ready_repo() {
         .expect("run forge scaffold");
     assert!(
         out.status.success(),
-        "forge scaffold failed: {}",
+        "forge-anything scaffold failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(target.join("README.md").is_file());
@@ -534,7 +534,7 @@ fn smoke_through_cli_succeeds() {
     let out = run_forge(&["smoke"]);
     assert!(
         out.status.success(),
-        "forge smoke failed: {}",
+        "forge-anything smoke failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let text = String::from_utf8_lossy(&out.stdout);

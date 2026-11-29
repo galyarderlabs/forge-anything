@@ -1,5 +1,5 @@
 #!/bin/sh
-# Forge Anything — install the prebuilt `forge` CLI binary.
+# Forge Anything — install the prebuilt `forge-anything` CLI binary.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
@@ -83,8 +83,8 @@ done
 # Strip a leading "v" so both "3.0.2" and "v3.0.2" work.
 VERSION="${VERSION#v}"
 
-say() { printf '%s\n' "forge-install: $*"; }
-die() { printf '%s\n' "forge-install: error: $*" >&2; exit 1; }
+say() { printf '%s\n' "forge-anything-install: $*"; }
+die() { printf '%s\n' "forge-anything-install: error: $*" >&2; exit 1; }
 
 command -v curl >/dev/null 2>&1 || die "curl is required (https://curl.se)"
 
@@ -105,19 +105,19 @@ esac
 
 if [ "$OS_ID" = "windows" ]; then
     TARGET="x86_64-pc-windows-msvc"
-    ARCHIVE="forge-$TARGET.zip"
-    BINARY="forge.exe"
-    command -v unzip >/dev/null 2>&1 || die "unzip is required to install forge on Windows"
+    ARCHIVE="forge-anything-$TARGET.zip"
+    BINARY="forge-anything.exe"
+    command -v unzip >/dev/null 2>&1 || die "unzip is required to install forge-anything on Windows"
 elif [ "$OS_ID" = "linux" ]; then
     TARGET="$ARCH_ID-unknown-linux-gnu"
-    ARCHIVE="forge-$TARGET.tar.gz"
-    BINARY="forge"
-    command -v tar >/dev/null 2>&1 || die "tar is required to install forge"
+    ARCHIVE="forge-anything-$TARGET.tar.gz"
+    BINARY="forge-anything"
+    command -v tar >/dev/null 2>&1 || die "tar is required to install forge-anything"
 else
     TARGET="$ARCH_ID-apple-darwin"
-    ARCHIVE="forge-$TARGET.tar.gz"
-    BINARY="forge"
-    command -v tar >/dev/null 2>&1 || die "tar is required to install forge"
+    ARCHIVE="forge-anything-$TARGET.tar.gz"
+    BINARY="forge-anything"
+    command -v tar >/dev/null 2>&1 || die "tar is required to install forge-anything"
 fi
 
 # --- Resolve the download base URL ------------------------------------------
@@ -129,7 +129,7 @@ else
     BASE_URL="https://github.com/$REPO/releases/download/v$VERSION"
 fi
 
-say "Installing forge ($VERSION) for $TARGET into $PREFIX"
+say "Installing forge-anything ($VERSION) for $TARGET into $PREFIX"
 
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT INT TERM
@@ -193,9 +193,9 @@ esac
 cat <<EOF
 
 Next steps:
-  forge --help        Show the available commands
-  forge scaffold      Initialize a new Forge Anything project
-  forge --version     Show the installed version
+  forge-anything --help        Show the available commands
+  forge-anything scaffold      Initialize a new Forge Anything project
+  forge-anything --version     Show the installed version
 
 Skills for your AI harness are installed separately:
   npx skills add galyarderlabs/forge-anything

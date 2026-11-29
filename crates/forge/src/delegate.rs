@@ -24,7 +24,10 @@ pub fn run_script(script: &Path, args: &[String]) -> ExitCode {
     {
         Ok(status) => ExitCode::from(status.code().unwrap_or(1) as u8),
         Err(e) => {
-            eprintln!("forge: cannot run {program} '{}': {e}", script.display());
+            eprintln!(
+                "forge-anything: cannot run {program} '{}': {e}",
+                script.display()
+            );
             ExitCode::from(2)
         }
     }

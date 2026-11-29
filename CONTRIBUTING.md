@@ -95,5 +95,5 @@ a generated file to make it pass.
    of the version).
 2. Commit, then tag and push: `git tag -a v3.0.3 -m "Forge Anything
    3.0.3"` and `git push origin main v3.0.3`.
-3. The release workflow builds the prebuilt `forge` binaries for Linux,
+3. The release workflow builds the prebuilt `forge-anything` binaries for Linux,
    macOS, and Windows and attaches them to the GitHub Release.

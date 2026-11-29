@@ -22,11 +22,11 @@ to essential only. The scaffold already ships the curated set (37 skills,
 
 What ships today:
 
-- **The `forge` CLI** (`crates/forge`, Rust). Subcommands: `scaffold`,
-  `company`, `mcp`, `smoke`, `version`, `help`. `forge scaffold` drops a tidy repo
-  into a folder. `forge company import` copies an agent-company package into
-  a project. `forge mcp` runs the MCP server.
-- **The MCP** (`forge mcp`). 32 tools: the Forge 4 (`list_skills`,
+- **The `forge-anything` CLI** (`crates/forge`, Rust). Subcommands: `scaffold`,
+  `company`, `mcp`, `smoke`, `version`, `help`. `forge-anything scaffold` drops a tidy repo
+  into a folder. `forge-anything company import` copies an agent-company package into
+  a project. `forge-anything mcp` runs the MCP server.
+- **The MCP** (`forge-anything mcp`). 32 tools: the Forge 4 (`list_skills`,
   `read_skill`, `read_command`, `scaffold`), the OpenCode set of 24
   (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`,
   and `task-status`. Stdio, local only. The server opens no socket;
@@ -37,7 +37,7 @@ What ships today:
   Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes.
   Everything installs via plugin, no manual setup. See
   `docs/INTEGRATION.md`.
-- **The install script.** `install.sh` downloads the prebuilt `forge`
+- **The install script.** `install.sh` downloads the prebuilt `forge-anything`
   binary from GitHub Releases and verifies its SHA256 checksum.
 - **Skills via skills.sh.** `npx skills add
   galyarderlabs/forge-anything` installs the skills from GitHub. npm is

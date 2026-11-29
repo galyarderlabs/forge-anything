@@ -28,7 +28,7 @@ Each release is published by GitHub Actions from the tagged source.
 The version in `package.json` is the single source of the version; the tag
 and the published package carry the same number.
 
-The `forge` CLI is distributed as a prebuilt binary through GitHub
+The `forge-anything` CLI is distributed as a prebuilt binary through GitHub
 Releases. Each release ships a `SHA256SUMS` file; the install script
 verifies the downloaded binary against it before installing. You can
 verify a binary yourself by comparing its SHA256 hash with the matching
@@ -40,19 +40,19 @@ or through a harness plugin. They are not distributed as an npm package.
 ## What leaves your computer
 
 Forge Anything has no server of its own and no telemetry. The CLI is a
-Rust binary that runs locally. The MCP server (`forge mcp`) runs locally
+Rust binary that runs locally. The MCP server (`forge-anything mcp`) runs locally
 over stdio and sends nothing over the network. It connects to the network
 only for these:
 
 | What | Where to | What is sent |
 |---|---|---|
-| Install the CLI | GitHub Releases (`github.com`, `objects.githubusercontent.com`) | A plain download of the prebuilt `forge` binary, when you run `install.sh`, with its SHA256 checked against the release's `SHA256SUMS` |
+| Install the CLI | GitHub Releases (`github.com`, `objects.githubusercontent.com`) | A plain download of the prebuilt `forge-anything` binary, when you run `install.sh`, with its SHA256 checked against the release's `SHA256SUMS` |
 | Install skills via skills.sh | The skills.sh service | A plain download of the skills you pick, when you run `npx skills add` |
 | Install a harness plugin | The harness plugin marketplace, or GitHub | A plain download of the plugin, when you run the harness install command in `docs/INTEGRATION.md` |
 
 The skills, when run by an agent, may call the services they describe.
 Each skill says so in its own file, and the agent runs them only under
-your approval. The CLI (`forge`) never sends anything anywhere on its own.
+your approval. The CLI (`forge-anything`) never sends anything anywhere on its own.
 
 ## What stays on your computer
 
@@ -69,9 +69,9 @@ Areas where a report is especially welcome:
 
 - A skill, agent, or command that exfiltrates data or runs hidden
   commands.
-- The MCP server (`forge mcp`) doing something unexpected: reading files
+- The MCP server (`forge-anything mcp`) doing something unexpected: reading files
   outside the source repo, sending data over the network, or writing files.
-- The CLI (`forge`) running something unexpected, or writing outside the
+- The CLI (`forge-anything`) running something unexpected, or writing outside the
   project you pointed it at.
 - The install script (`install.sh`) writing outside the install directory,
   or installing a binary whose SHA256 does not match the release's

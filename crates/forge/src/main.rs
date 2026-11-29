@@ -1,9 +1,9 @@
-//! `forge`: the Forge Anything CLI, in Rust.
+//! `forge-anything`: the Forge Anything CLI, in Rust.
 //!
 //! The interface, help text and exit codes:
 //!
 //! ```text
-//! forge <command> [options]
+//! forge-anything <command> [options]
 //!
 //! scaffold  Initialize a new Forge Anything project (native Rust)
 //! company   Import an agent-company package into a project
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
         Err((code, message)) => {
-            eprintln!("forge: {message}");
+            eprintln!("forge-anything: {message}");
             ExitCode::from(code)
         }
     }
@@ -81,7 +81,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
     }
 }
 
-/// `forge scaffold [dir] [--name <name>] [--force] [--source <dir>]`.
+/// `forge-anything scaffold [dir] [--name <name>] [--force] [--source <dir>]`.
 /// No dir means the current directory; a dir argument is honored.
 fn run_scaffold(args: &[String]) -> Result<ExitCode, (u8, String)> {
     let mut target: Option<PathBuf> = None;
@@ -162,7 +162,7 @@ fn run_scaffold(args: &[String]) -> Result<ExitCode, (u8, String)> {
     Ok(ExitCode::from(0))
 }
 
-/// `forge smoke [args...]`: run the repo's smoke-test script.
+/// `forge-anything smoke [args...]`: run the repo's smoke-test script.
 fn run_script_command(command: &str, args: &[String]) -> Result<ExitCode, (u8, String)> {
     let script_name = match command {
         "smoke" => "smoke.sh",
@@ -196,7 +196,7 @@ fn help_text() -> String {
          Forge anything with AI agents.\n\
          \n\
          Usage:\n\
-         \x20 forge <command> [options]\n\
+         \x20 forge-anything <command> [options]\n\
          \n\
          Commands:\n\
          \x20 scaffold  Initialize a new Forge Anything project\n\
@@ -207,17 +207,17 @@ fn help_text() -> String {
          \x20 help      Show this help message\n\
          \n\
          Examples:\n\
-         \x20 forge scaffold\n\
-         \x20 forge company import --from ./my-company\n\
-         \x20 forge mcp\n\
-         \x20 forge smoke\n\
+         \x20 forge-anything scaffold\n\
+         \x20 forge-anything company import --from ./my-company\n\
+         \x20 forge-anything mcp\n\
+         \x20 forge-anything smoke\n\
          \x20   \n"
     )
 }
 
-const SCAFFOLD_HELP: &str = "forge scaffold: initialize a new Forge Anything project.\n\
+const SCAFFOLD_HELP: &str = "forge-anything scaffold: initialize a new Forge Anything project.\n\
      \n\
-     Usage: forge scaffold [OPTIONS] [dir]\n\
+     Usage: forge-anything scaffold [OPTIONS] [dir]\n\
      \n\
      Options:\n\
        --source <dir>   Forge Anything checkout to copy from\n\

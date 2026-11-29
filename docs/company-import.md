@@ -1,6 +1,6 @@
 # Import a company package
 
-`forge company import` copies an agent-company package into a project, so the company runs in Forge Anything.
+`forge-anything company import` copies an agent-company package into a project, so the company runs in Forge Anything.
 
 ## What a company package is
 
@@ -48,7 +48,7 @@ Each agent (`agents/<slug>/AGENTS.md`) has a name, a title, who it reports to, a
 ## The command
 
 ```
-forge company import --from <path> [dir] [--force]
+forge-anything company import --from <path> [dir] [--force]
 ```
 
 - `--from <path>` (required): the company package directory to import. `--from=<path>` works too.
@@ -57,7 +57,7 @@ forge company import --from <path> [dir] [--force]
 
 The package lands in `<dir>/company/<slug>/`, self-contained. Its skills are not copied into the project's root `skills/` and its agents are not copied into the project's root `agents/`. That is deliberate: the package stays whole under `company/<slug>/`, so the company is one unit you can read, update, or remove.
 
-`forge company` with no action, `forge company help`, and `forge company import --help` print help. An unknown action prints an error and the help, and exits 1.
+`forge-anything company` with no action, `forge-anything company help`, and `forge-anything company import --help` print help. An unknown action prints an error and the help, and exits 1.
 
 ## Validation
 
@@ -76,7 +76,7 @@ Any failed check stops the import with an error that names the problem, and exit
 If the company is already imported at `<dir>/company/<slug>/`, a second import without `--force` fails:
 
 ```
-forge: company import: company 'lean-dev-shop' is already imported at /projects/my-project/company/lean-dev-shop (use --force to overwrite)
+forge-anything: company import: company 'lean-dev-shop' is already imported at /projects/my-project/company/lean-dev-shop (use --force to overwrite)
 ```
 
 With `--force`, the previous import is removed first, then the package is copied again.
@@ -86,7 +86,7 @@ With `--force`, the previous import is removed first, then the package is copied
 Import the Lean Dev Shop example (slug `lean-dev-shop`: 3 agents, 1 team, 1 project, 1 task, 1 skill). The example package is in `skills/company-creator/references/example-company.md`.
 
 ```bash
-forge company import --from ./lean-dev-shop /projects/my-project
+forge-anything company import --from ./lean-dev-shop /projects/my-project
 ```
 
 Output:
@@ -119,4 +119,4 @@ my-project/
 
 ## How it relates to the company-creator skill
 
-The company-creator skill creates the package. `forge company import` brings it into a project. The skill does not import, and the CLI does not create: the skill writes the package, the CLI copies it into `company/<slug>/`. If you have a package already (made by the skill or by hand, following the spec), import it with this command. To make a new company, use the skill first.
+The company-creator skill creates the package. `forge-anything company import` brings it into a project. The skill does not import, and the CLI does not create: the skill writes the package, the CLI copies it into `company/<slug>/`. If you have a package already (made by the skill or by hand, following the spec), import it with this command. To make a new company, use the skill first.

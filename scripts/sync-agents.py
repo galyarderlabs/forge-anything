@@ -34,7 +34,7 @@ The skills roster comes from the trailing Skills: line; an agent with no
 skills (six coordinators) gets no skills field in the Claude render.
 
 This script also owns the MCP server declarations, so every harness points
-at the same server (the `forge` CLI, stdio, local only):
+at the same server (the `forge-anything` CLI, stdio, local only):
 
   .mcp.json                      Claude Code (.mcp.json at the plugin root)
   mcp.json                       Agent Plugins 1.0.0 schema (OMP, Cursor)
@@ -194,7 +194,7 @@ def render_codex(agent: dict) -> str:
 def mcp_server_entry() -> dict:
     return {
         "args": ["mcp"],
-        "command": "forge",
+        "command": "forge-anything",
         "description": MCP_DESCRIPTION,
         "type": "stdio",
     }
@@ -223,7 +223,7 @@ def render_mcp_cursor() -> str:
 def render_mcp_codex() -> str:
     return (
         "[mcp_servers.forge-anything]\n"
-        "command = \"forge\"\n"
+        "command = \"forge-anything\"\n"
         "args = [\"mcp\"]\n"
         f"description = \"{MCP_DESCRIPTION}\"\n"
     )
@@ -276,7 +276,7 @@ def claude_manifest_agents(agents: list[dict]) -> list[str]:
 
 
 def check_external_mcp() -> list[str]:
-    """Every MCP declaration elsewhere must name the same forge server."""
+    """Every MCP declaration elsewhere must name the same forge-anything server."""
     problems = []
     for path in EXTERNAL_MCP:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -286,10 +286,10 @@ def check_external_mcp() -> list[str]:
         else:
             server = data["mcpServers"]["forge-anything"]
             command, args = server["command"], server["args"]
-        if command != "forge" or args != ["mcp"]:
+        if command != "forge-anything" or args != ["mcp"]:
             problems.append(
                 f"{path.relative_to(REPO_ROOT)}: MCP server is not "
-                f"`forge mcp` ({command} {args})"
+                f"`forge-anything mcp` ({command} {args})"
             )
     return problems
 

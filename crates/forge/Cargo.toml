@@ -1,13 +1,13 @@
 [package]
-name = "forge"
+name = "forge-anything"
 version = "3.1.1"
 edition = "2024"
 rust-version = "1.85"
-description = "Forge Anything CLI: the forge command, in Rust."
+description = "Forge Anything CLI: the forge-anything command, in Rust."
 license = "GPL-3.0-or-later"
 
 [[bin]]
-name = "forge"
+name = "forge-anything"
 path = "src/main.rs"
 
 [dependencies]

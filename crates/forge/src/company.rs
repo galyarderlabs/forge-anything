@@ -1,8 +1,8 @@
-//! `forge company`: work with agent-company packages.
+//! `forge-anything company`: work with agent-company packages.
 //!
 //! An agent-company package is a directory built by the company-creator
 //! skill, conforming to the Agent Companies specification
-//! (agentcompanies/v1). `forge company import` copies a package into a
+//! (agentcompanies/v1). `forge-anything company import` copies a package into a
 //! project under `company/<slug>/`, so the company runs in Forge Anything.
 //! The package stays self-contained there; its skills are not copied into
 //! the project's root `skills/` and its agents are not copied into the
@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 const EXPECTED_SCHEMA: &str = "agentcompanies/v1";
 
-/// Dispatch `forge company <action> ...`.
+/// Dispatch `forge-anything company <action> ...`.
 pub fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
     let action = args.first().cloned();
     let rest: Vec<String> = args.iter().skip(1).cloned().collect();
@@ -33,7 +33,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
     }
 }
 
-/// `forge company import --from <path> [dir] [--force]`.
+/// `forge-anything company import --from <path> [dir] [--force]`.
 /// No dir means the current directory; a dir argument is honored.
 fn run_import(args: &[String]) -> Result<ExitCode, (u8, String)> {
     let mut from: Option<PathBuf> = None;
@@ -216,7 +216,7 @@ fn absolute(path: &Path) -> Result<PathBuf, (u8, String)> {
     }
 }
 
-/// The fields `forge company import` reads from a package's COMPANY.md.
+/// The fields `forge-anything company import` reads from a package's COMPANY.md.
 /// The description is validated (it must be non-empty) but not stored,
 /// because the import summary reports the name and the slug.
 #[derive(Debug)]
@@ -358,23 +358,23 @@ fn count_in(dir: &Path, counts: &mut (usize, usize, usize, usize, usize)) {
     }
 }
 
-const COMPANY_HELP: &str = "forge company: work with agent-company packages.\n\
+const COMPANY_HELP: &str = "forge-anything company: work with agent-company packages.\n\
      \n\
-     Usage: forge company <action> [options]\n\
+     Usage: forge-anything company <action> [options]\n\
      \n\
      Actions:\n\
      \x20 import   Import an agent-company package into a project\n\
      \x20 help     Show this help message\n\
      \n\
      Examples:\n\
-     \x20 forge company import --from ./my-company\n\
-     \x20 forge company import --from ./my-company ./my-project --force\n\
+     \x20 forge-anything company import --from ./my-company\n\
+     \x20 forge-anything company import --from ./my-company ./my-project --force\n\
      \n\
-     Run 'forge company import --help' for the import options.\n";
+     Run 'forge-anything company import --help' for the import options. for the import options.\n";
 
-const IMPORT_HELP: &str = "forge company import: import an agent-company package into a project.\n\
+const IMPORT_HELP: &str = "forge-anything company import: import an agent-company package into a project.\n\
      \n\
-     Usage: forge company import --from <path> [OPTIONS] [dir]\n\
+     Usage: forge-anything company import --from <path> [OPTIONS] [dir]\n\
      \n\
      Options:\n\
      \x20 --from <path>  Company package directory to import (required)\n\

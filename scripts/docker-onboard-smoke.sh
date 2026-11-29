@@ -5,13 +5,13 @@
 # The release skill describes this as a Docker onboarding smoke test
 # (install succeeds, onboarding completes, server boots, UI loads, company
 # creation works). This repo has no server, UI, or onboarding flow: Forge
-# Anything is distributed as skills plus a prebuilt `forge` CLI plus an MCP
+# Anything is distributed as skills plus a prebuilt `forge-anything` CLI plus an MCP
 # server. The equivalent end-to-end user journey, and what this script
 # checks, is:
 #   1. install succeeds (install.sh, from a release archive)
-#   2. forge --version reports the version under test
-#   3. forge smoke passes (the 8 system integrity checks)
-#   4. forge scaffold creates a project with the expected structure
+#   2. forge-anything --version reports the version under test
+#   3. forge-anything smoke passes (the 8 system integrity checks)
+#   4. forge-anything scaffold creates a project with the expected structure
 #      (37 skills, 24 agents, 30 commands)
 #
 # Usage:
@@ -63,8 +63,8 @@ Smoke-test the Forge Anything distribution end to end.
   --host               Run on the host in a temp dir (no docker needed).
   --help               Show this help and exit.
 
-Checks: install succeeds, forge --version matches, forge smoke passes,
-forge scaffold creates a project with 37 skills, 24 agents, 30 commands.
+Checks: install succeeds, forge-anything --version matches, forge-anything smoke passes,
+forge-anything scaffold creates a project with 37 skills, 24 agents, 30 commands.
 HOST_PORT and DATA_DIR are accepted for compatibility but unused (this
 repo has no server). FORGEAI_VERSION=canary is treated as the local build.
 EOF
@@ -136,31 +136,31 @@ case "$ARCH" in
 esac
 TARGET="$ARCH_ID-unknown-linux-gnu"
 [[ "$OS_ID" == "darwin" ]] && TARGET="$ARCH_ID-apple-darwin"
-ARCHIVE="forge-$TARGET.tar.gz"
+ARCHIVE="forge-anything-$TARGET.tar.gz"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 # --- the checks, as a script the host or the container runs ------------------
 # $1 = install prefix, $2 = source checkout dir, $3 = project dir.
-# Expects the forge binary already installed at $1/forge.
+# Expects the forge-anything binary already installed at $1/forge-anything.
 write_check_script() {
     cat > "$TMP/check.sh" <<EOF
 set -euo pipefail
-BIN="\$1/forge"
+BIN="\$1/forge-anything"
 SRC="\$2"
 PROJ="\$3"
 say() { printf '%s\n' "onboard-smoke: \$*"; }
 say "[1/4] install check: binary exists and is executable"
 test -x "\$BIN" || { echo "binary missing: \$BIN" >&2; exit 1; }
-say "[2/4] forge --version"
+say "[2/4] forge-anything --version"
 OUT="\$("\$BIN" --version)"
 echo "  \$OUT"
 echo "\$OUT" | grep -q "Forge Anything v$VERSION" || { echo "version mismatch: expected Forge Anything v$VERSION" >&2; exit 1; }
-say "[3/4] forge smoke (FORGE_SOURCE=\$SRC)"
+say "[3/4] forge-anything smoke (FORGE_SOURCE=\$SRC)"
 FORGE_SOURCE="\$SRC" "\$BIN" smoke | tail -3
 FORGE_SOURCE="\$SRC" "\$BIN" smoke | grep -q "SMOKE TEST PASSED"
-say "[4/4] forge scaffold"
+say "[4/4] forge-anything scaffold"
 "\$BIN" scaffold --source "\$SRC" --name smoke-test "\$PROJ" | tail -2
 test "\$(ls "\$PROJ/skills" | wc -l)" -eq 37
 test "\$(ls "\$PROJ/agents" | wc -l)" -eq 24
@@ -205,8 +205,8 @@ if [[ -n "$FROM_RELEASE" ]]; then
             ubuntu:24.04 bash -c '
                 set -euo pipefail
                 apt-get update -qq && apt-get install -y -qq curl ca-certificates tar >/dev/null
-                FORGE_INSTALL_DIR=/tmp/forge-bin bash /test/install.sh --version "'"$VERSION"'"
-                bash /test/check.sh /tmp/forge-bin /repo /tmp/forge-project
+                FORGE_INSTALL_DIR=/tmp/forge-anything-bin bash /test/install.sh --version "'"$VERSION"'"
+                bash /test/check.sh /tmp/forge-anything-bin /repo /tmp/forge-anything-project
             '
     else
         "$REPO_ROOT/install.sh" --version "$VERSION" --prefix "$TMP/bin"
@@ -215,12 +215,12 @@ if [[ -n "$FROM_RELEASE" ]]; then
     fi
 else
     # --- local-build path: package the binary like release.yml does --------
-    say "Building forge from source (cargo build --release --locked)..."
+    say "Building forge-anything from source (cargo build --release --locked)..."
     (cd crates/forge && cargo build --release --locked)
     mkdir -p "$TMP/archive"
     STAGE="$(mktemp -d)"
-    cp "crates/forge/target/release/forge" "$STAGE/forge"
-    tar -czf "$TMP/archive/$ARCHIVE" -C "$STAGE" forge
+    cp "crates/forge/target/release/forge-anything" "$STAGE/forge-anything"
+    tar -czf "$TMP/archive/$ARCHIVE" -C "$STAGE" forge-anything
     (cd "$TMP/archive" && sha256sum "$ARCHIVE" > SHA256SUMS)
     rm -rf "$STAGE"
     cp "$REPO_ROOT/install.sh" "$TMP/install.sh"
@@ -233,8 +233,8 @@ else
             ubuntu:24.04 bash -c '
                 set -euo pipefail
                 apt-get update -qq && apt-get install -y -qq curl ca-certificates tar >/dev/null
-                FORGE_RELEASE_BASE_URL=file:///test/archive FORGE_INSTALL_DIR=/tmp/forge-bin bash /test/install.sh --version "'"$VERSION"'"
-                bash /test/check.sh /tmp/forge-bin /repo /tmp/forge-project
+                FORGE_RELEASE_BASE_URL=file:///test/archive FORGE_INSTALL_DIR=/tmp/forge-anything-bin bash /test/install.sh --version "'"$VERSION"'"
+                bash /test/check.sh /tmp/forge-anything-bin /repo /tmp/forge-anything-project
             '
     else
         FORGE_RELEASE_BASE_URL="file://$TMP/archive" \

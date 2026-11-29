@@ -17,7 +17,7 @@ bash scripts/smoke.sh
 It runs 8 checks:
 
 1. Runtime integrity: the canonical `agents/`, `skills/`, and `commands/` directories and the root `AGENTS.md` are present.
-2. CLI accessibility: the `forge` binary is reachable in PATH.
+2. CLI accessibility: the `forge-anything` binary is reachable in PATH.
 3. Workspace maturity: the department structure exists in a scaffolded project.
 4. Manifest parity: the plugin manifests agree with the canonical runtime.
 5. Monolith-free boot: no monolithic CONVENTIONS artifacts in the runtime surface.
@@ -25,7 +25,7 @@ It runs 8 checks:
 7. Broken symlinks: no broken symlinks in the runtime.
 8. Marketplace manifest: the canonical marketplace manifest points at the root runtime.
 
-In a scaffolded target project the same script runs the 4 project checks instead. `forge smoke` runs the same test through the CLI.
+In a scaffolded target project the same script runs the 4 project checks instead. `forge-anything smoke` runs the same test through the CLI.
 
 ### 2. Rust tests: `cargo test`
 
@@ -47,7 +47,7 @@ cargo clippy --all-targets -- -D warnings
 Three workflows run on pull requests (see `.github/workflows/`):
 
 - `smoke-test.yml`: runs `bash scripts/smoke.sh` and checks plugin manifest versions.
-- `rust.yml`: installs Rust 1.85, checks formatting, runs clippy with warnings as errors, builds, runs `cargo test`, then builds the scaffold and the CLI in release mode and verifies them end to end (`forge help` / `forge version`, scaffold through the CLI, smoke through the CLI).
+- `rust.yml`: installs Rust 1.85, checks formatting, runs clippy with warnings as errors, builds, runs `cargo test`, then builds the scaffold and the CLI in release mode and verifies them end to end (`forge-anything help` / `forge-anything version`, scaffold through the CLI, smoke through the CLI).
 - `repo-hygiene.yml`: checks that every tracked path is Windows-safe, plus the other hygiene checks.
 
 ## Skill tests: `tests/claude-code/`

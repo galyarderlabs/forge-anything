@@ -3,7 +3,7 @@
 #
 # This repo releases with semver; package.json is the version source.
 # Pushing a v<version> tag triggers .github/workflows/release.yml, which
-# builds the prebuilt `forge` binaries for 5 targets and creates the GitHub
+# builds the prebuilt `forge-anything` binaries for 5 targets and creates the GitHub
 # Release (notes generated from merged PRs). There is no npm publish, no
 # canary, no Docker image, and no `releases/` directory; the changelog is
 # the root CHANGELOG.md.
@@ -67,11 +67,11 @@ version() {
 failures=0
 step() {
     local name="$1"; shift
-    if "$@" >/tmp/forge-release-step.log 2>&1; then
+    if "$@" >/tmp/forge-anything-release-step.log 2>&1; then
         echo "  [PASS] $name"
     else
         echo "  [FAIL] $name"
-        sed 's/^/    /' /tmp/forge-release-step.log | tail -5
+        sed 's/^/    /' /tmp/forge-anything-release-step.log | tail -5
         failures=$((failures + 1))
     fi
 }
@@ -129,11 +129,11 @@ cmd_plan() {
     echo "  1. Tag:   git tag -a v$ver -m \"Forge Anything $ver\"  (local only)"
     echo "  2. Push:  git push origin v$ver"
     echo "     Pushing the tag triggers .github/workflows/release.yml, which"
-    echo "     builds the forge binary for 5 targets and creates the GitHub"
+    echo "     builds the forge-anything binary for 5 targets and creates the GitHub"
     echo "     Release with SHA256SUMS (notes generated from merged PRs)."
     echo "  3. Verify: curl the install script and check the new version:"
-    echo "     FORGE_VERSION=$ver ./install.sh --prefix /tmp/forge-$ver-check"
-    echo "     /tmp/forge-$ver-check/forge --version"
+    echo "     FORGE_VERSION=$ver ./install.sh --prefix /tmp/forge-anything-$ver-check"
+    echo "     /tmp/forge-anything-$ver-check/forge-anything --version"
     echo "  The GitHub Release is created by the workflow; use"
     echo "  scripts/create-github-release.sh only for the manual path."
 }

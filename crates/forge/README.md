@@ -1,9 +1,9 @@
-# forge
+# forge-anything
 
 The Forge Anything CLI, in Rust.
 
 ```sh
-forge <command> [options]
+forge-anything <command> [options]
 ```
 
 | Command | What it does |
@@ -25,9 +25,9 @@ cargo install --path crates/forge
 means the current directory; a dir argument is honored.
 
 ```sh
-forge scaffold                 # scaffold into the current directory
-forge scaffold my-project      # scaffold into ./my-project
-forge scaffold --name acme --force my-project
+forge-anything scaffold                 # scaffold into the current directory
+forge-anything scaffold my-project      # scaffold into ./my-project
+forge-anything scaffold --name acme --force my-project
 ```
 
 ## The other command

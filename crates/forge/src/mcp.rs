@@ -1,4 +1,4 @@
-//! `forge mcp`: the Forge Anything MCP server, on stdio.
+//! `forge-anything mcp`: the Forge Anything MCP server, on stdio.
 //!
 //! One MCP server carrying the Forge Anything workflow, so any MCP client
 //! (including a free-tier chatbot) can read the skills, agents, and
@@ -27,7 +27,7 @@
 //! `FORGE_VIDEO_API_KEY`); without one they return a clear error naming
 //! what is missing.
 //!
-//! The source checkout is resolved exactly like `forge scaffold` does
+//! The source checkout is resolved exactly like `forge-anything scaffold` does
 //! (`forge-scaffold::source::resolve`: explicit `--source`, `FORGE_SOURCE`,
 //! walk up from the cwd, walk up from the executable directory; a source
 //! has `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`). When no source
@@ -65,7 +65,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 match args.get(i) {
                     Some(v) => source_arg = Some(PathBuf::from(v)),
                     None => {
-                        eprintln!("forge mcp: --source needs a value (see --help)");
+                        eprintln!("forge-anything mcp: --source needs a value (see --help)");
                         return ExitCode::from(1);
                     }
                 }
@@ -74,7 +74,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 source_arg = Some(PathBuf::from(arg.trim_start_matches("--source=")));
             }
             _ => {
-                eprintln!("forge mcp: unknown option '{arg}' (see --help)");
+                eprintln!("forge-anything mcp: unknown option '{arg}' (see --help)");
                 return ExitCode::from(1);
             }
         }
@@ -86,7 +86,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let source = match rs_source::resolve(source_arg.as_deref()) {
         Ok(src) => Some(src),
         Err(e) => {
-            eprintln!("forge mcp: no Forge Anything source found: {e}");
+            eprintln!("forge-anything mcp: no Forge Anything source found: {e}");
             None
         }
     };
@@ -157,7 +157,7 @@ impl Server {
                 Ok(0) => break, // EOF: the client went away.
                 Ok(_) => {}
                 Err(e) => {
-                    eprintln!("forge mcp: error reading stdin: {e}");
+                    eprintln!("forge-anything mcp: error reading stdin: {e}");
                     break;
                 }
             }
@@ -345,7 +345,7 @@ impl Server {
     fn require_source(&self) -> Result<&Path, String> {
         self.source.as_deref().ok_or_else(|| {
             "no Forge Anything source checkout found. Run this from inside a \
-             forge-anything checkout, pass --source <dir> to `forge mcp`, or set \
+             forge-anything checkout, pass --source <dir> to `forge-anything mcp`, or set \
              FORGE_SOURCE to the checkout directory. A source checkout contains \
              skills/using-forge-anything/SKILL.md and agents/forge-ceo/SOUL.md."
                 .to_string()
@@ -1244,7 +1244,7 @@ impl Server {
     }
 
     /// `machine`: this machine's facts: OS, architecture, working
-    /// directory, CPU count, and the `forge` version.
+    /// directory, CPU count, and the `forge-anything` version.
     fn tool_machine(&self, _args: &Json) -> Result<String, String> {
         let cwd = std::env::current_dir()
             .map(|p| p.display().to_string())
@@ -1253,7 +1253,7 @@ impl Server {
             .map(|n| n.get())
             .unwrap_or(1);
         Ok(format!(
-            "os: {}\narch: {}\nworking directory: {}\ncpus: {}\nforge: {}",
+            "os: {}\narch: {}\nworking directory: {}\ncpus: {}\nforge-anything: {}",
             std::env::consts::OS,
             std::env::consts::ARCH,
             cwd,
@@ -2188,7 +2188,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "machine",
-            "This machine's facts (OS, architecture, working directory, CPU count, forge version).",
+            "This machine's facts (OS, architecture, working directory, CPU count, forge-anything version).",
             vec![],
             vec![],
         ),
@@ -2399,9 +2399,9 @@ fn absolutize(path: &str) -> PathBuf {
     }
 }
 
-const MCP_HELP: &str = "forge mcp: run the Forge Anything MCP server on stdio.\n\
+const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server on stdio.\n\
      \n\
-     Usage: forge mcp [OPTIONS]\n\
+     Usage: forge-anything mcp [OPTIONS]\n\
      \n\
      Options:\n\
        --source <dir>   Forge Anything checkout to read skills from\n\

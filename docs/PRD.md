@@ -13,7 +13,7 @@ The system has four parts that fit together:
 - **Skills**: the rules the agents follow, kept as a curated essential set.
 - **Agents**: the agents that do the work, with coordinators and department leads.
 - **Commands**: shortcuts for common workflows.
-- **The `forge` CLI and the MCP server**: the CLI scaffolds a project and serves the MCP server, which is how a chatbot or an agent gets the tools plus the workflow.
+- **The `forge-anything` CLI and the MCP server**: the CLI scaffolds a project and serves the MCP server, which is how a chatbot or an agent gets the tools plus the workflow.
 
 Everything installs through the harness plugin, with no manual setup. The supported harnesses are Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes. See `docs/INTEGRATION.md`.
 
@@ -68,14 +68,14 @@ The missing piece is not another coding agent or a prompt pack. It is the operat
 
 - **R10 - Plugin-only install.** Users install through their harness plugin manager, with no manual setup and no scripts. `[implemented]` - `docs/INTEGRATION.md`.
 - **R11 - Skills-only install.** Users who only want the skills should be able to install them without a harness plugin. `[implemented]` - `npx skills add galyarderlabs/forge-anything`.
-- **R12 - Prebuilt CLI install.** Users should be able to install the prebuilt `forge` CLI binary without a Rust toolchain. `[implemented]` - v3.1.0 ships prebuilt binaries for 5 targets (Linux x86_64 + aarch64, macOS x86_64 + aarch64, Windows x86_64) with SHA256SUMS; the curl path is verified by a pinned install and the onboard smoke test from the release. Source build (`cargo install --path crates/forge`) still works.
-- **R13 - Per-project scaffold.** A user should be able to scaffold an operating structure into a project. `[implemented]` - `forge scaffold` (Rust, `crates/forge-scaffold`).
-- **R14 - MCP distribution.** The MCP server should expose the skills, commands, and scaffold over stdio, local only, no network. `[implemented]` - `forge mcp`, 32 tools: the Forge 4 (`list_skills`, `read_skill`, `read_command`, `scaffold`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, and `task-status`. The server opens no socket; web tools run through the local shell and curl on the operator's own network. Agents are not exposed as a tool (the `read_agent` tool was removed on Galih's order, 26 Nov 2026); they reach the MCP through the scaffold output.
+- **R12 - Prebuilt CLI install.** Users should be able to install the prebuilt `forge-anything` CLI binary without a Rust toolchain. `[implemented]` - v3.1.0 ships prebuilt binaries for 5 targets (Linux x86_64 + aarch64, macOS x86_64 + aarch64, Windows x86_64) with SHA256SUMS; the curl path is verified by a pinned install and the onboard smoke test from the release. Source build (`cargo install --path crates/forge`) still works.
+- **R13 - Per-project scaffold.** A user should be able to scaffold an operating structure into a project. `[implemented]` - `forge-anything scaffold` (Rust, `crates/forge-scaffold`).
+- **R14 - MCP distribution.** The MCP server should expose the skills, commands, and scaffold over stdio, local only, no network. `[implemented]` - `forge-anything mcp`, 32 tools: the Forge 4 (`list_skills`, `read_skill`, `read_command`, `scaffold`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, and `task-status`. The server opens no socket; web tools run through the local shell and curl on the operator's own network. Agents are not exposed as a tool (the `read_agent` tool was removed on Galih's order, 26 Nov 2026); they reach the MCP through the scaffold output.
 - **R15 - A single version authority.** The package metadata, the changelog, git tags, and GitHub releases should agree on one version. `[implemented]` - 3.1.0 across `package.json`, the forge crate, and the plugin manifests; `CHANGELOG.md` has the full [3.1.0] entry; tag v3.1.0 is pushed and the GitHub release v3.1.0 ships the binaries with notes from the changelog entry.
 
 ### Verification and release
 
-- **R16 - Automated integrity check.** There should be a repeatable check for runtime integrity and manifest parity. `[implemented]` - `scripts/smoke.sh` (8 checks) and `forge smoke`.
+- **R16 - Automated integrity check.** There should be a repeatable check for runtime integrity and manifest parity. `[implemented]` - `scripts/smoke.sh` (8 checks) and `forge-anything smoke`.
 - **R17 - Continuous integration on pull requests.** The integrity check and the Rust tests should run on every PR. `[implemented]` - `.github/workflows/smoke-test.yml`, `rust.yml`, and `repo-hygiene.yml`.
 - **R18 - Cross-platform paths.** Tracked filenames should be valid on Windows. `[implemented]` - `scripts/check-windows-paths.py`, enforced by the repo-hygiene workflow.
 
@@ -87,7 +87,7 @@ The missing piece is not another coding agent or a prompt pack. It is the operat
 
 ### Company packages
 
-- **R22 - Company import.** A user should be able to import an agent-company package into a project, copying it self-contained into `company/<slug>/` with validation of the package format before copying. `[implemented]` - `forge company import` (Rust, `crates/forge`), see `docs/company-import.md`.
+- **R22 - Company import.** A user should be able to import an agent-company package into a project, copying it self-contained into `company/<slug>/` with validation of the package format before copying. `[implemented]` - `forge-anything company import` (Rust, `crates/forge`), see `docs/company-import.md`.
 
 ## Success signals
 

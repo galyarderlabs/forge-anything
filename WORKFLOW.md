@@ -10,9 +10,9 @@ skills, agents, and commands are installed into the harness the agent
 already uses (Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode,
 Copilot CLI, Hermes; see `docs/INTEGRATION.md`). Through the MCP, any
 agent or chatbot that can add an MCP server gets the tools plus the
-workflow: `forge mcp` exposes `list_skills`, `read_skill`, `read_command`,
+workflow: `forge-anything mcp` exposes `list_skills`, `read_skill`, `read_command`,
 and `scaffold` over stdio, local only, no network. The
-scaffold (`forge scaffold`) drops a tidy repo that already follows this
+scaffold (`forge-anything scaffold`) drops a tidy repo that already follows this
 workflow. The commands are documented in [docs/commands.md](docs/commands.md): when to use each one, the agent and skill behind it, an example, and the expected output.
 
 ## Operational sequence
@@ -25,7 +25,7 @@ executes through tools, and the result returns as reviewable evidence.
 sequenceDiagram
     participant F as Founder / Operator
     participant CEO as forge-ceo (Router)
-    participant MCP as forge mcp
+    participant MCP as forge-anything mcp
     participant Agent as Specialist Agent
     participant Tools
     participant Evidence as Artifact / Evidence
