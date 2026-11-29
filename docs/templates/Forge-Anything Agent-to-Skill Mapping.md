@@ -79,6 +79,7 @@ Primary skills:
 Primary skills:
 - `release`
 - `release-changelog`
+- `finishing-a-development-branch`
 
 ### `software-engineer`
 Primary skills:
