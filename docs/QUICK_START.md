@@ -45,13 +45,14 @@ npx skills add galyarderlabs/forge-anything
 
 ## Phase 2: Deploy the Framework into a project
 
-Create the project operating structure, then install the framework into the tool you use.
+Create the project operating structure, then install the framework into the tool you use. `forge-anything scaffold` reads the skills and agents from a Forge Anything checkout, so clone the repo first (once, anywhere on your machine) and point the scaffold at it:
 
 ```bash
+git clone https://github.com/galyarderlabs/forge-anything.git
 cd ~/projects/my-startup
 
 # Create department/report/planning structure
-forge-anything scaffold
+forge-anything scaffold --source ~/forge-anything
 ```
 
 Install Forge Anything into your harness through its own plugin manager, not through the CLI. See [docs/INTEGRATION.md](INTEGRATION.md) for the per-harness install commands.

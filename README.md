@@ -72,6 +72,12 @@ toolchain needed:
 curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
 ```
 
+Clone the repo too. `forge-anything scaffold` and `forge-anything mcp` read the skills and agents from this checkout, so those commands do not work without it:
+
+```sh
+git clone https://github.com/galyarderlabs/forge-anything.git
+```
+
 Or get just the skills, without the CLI:
 
 ```sh

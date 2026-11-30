@@ -44,6 +44,12 @@ forge-anything mcp
 
 A checkout is a directory that contains
 `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`.
+Get one with:
+
+```bash
+git clone https://github.com/galyarderlabs/forge-anything.git
+```
+
 A scaffolded project counts too: `forge-anything scaffold` copies the
 skills and agents into the project, so running the server from inside
 that project works.
