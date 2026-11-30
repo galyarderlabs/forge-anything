@@ -1821,7 +1821,7 @@ const TOOL_NAMES: &[&str] = &[
     "execute",
 ];
 
-/// The `tools/list` payload: all 31 tools with their input schemas.
+/// The `tools/list` payload: all 32 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {

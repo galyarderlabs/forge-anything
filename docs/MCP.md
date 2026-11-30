@@ -1,0 +1,199 @@
+# The Forge Anything MCP server
+
+One server that holds all the tools plus the Forge workflow. It is the
+distribution: install the MCP, and a chatbot or an agent connected to it
+gets the tools plus the workflow, and works to the best standard. You do
+not install the skills one by one for this; the server reads them from
+the source checkout.
+
+The server speaks MCP over standard input/output (stdio). It is local
+only: it opens no socket and serves no HTTP. It waits for JSON-RPC
+requests on stdin, answers one JSON object per line on stdout, and exits
+with code 0 when stdin closes.
+
+## Install, step by step
+
+1. Install the `forge-anything` CLI (Linux, macOS, Windows), no Rust
+   toolchain needed:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
+   ```
+
+   The script downloads the binary for your platform from the latest
+   GitHub Release, verifies its SHA256 checksum, and installs it to
+   `~/.local/bin`.
+
+2. Make sure `~/.local/bin` is in your PATH, then check the install:
+
+   ```bash
+   forge-anything --version
+   ```
+
+   It prints `Forge Anything v4.0.0` (or newer).
+
+## Run it, step by step
+
+The server reads the skills and agents from a Forge Anything source
+checkout, so start it from inside one:
+
+```bash
+cd forge-anything
+forge-anything mcp
+```
+
+A checkout is a directory that contains
+`skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`.
+A scaffolded project counts too: `forge-anything scaffold` copies the
+skills and agents into the project, so running the server from inside
+that project works.
+
+From anywhere else, point the server at a checkout instead:
+
+```bash
+forge-anything mcp --source /path/to/forge-anything
+```
+
+or set the environment variable:
+
+```bash
+FORGE_SOURCE=/path/to/forge-anything forge-anything mcp
+```
+
+The server looks for the source in this order: the working directory
+(and its parents), `FORGE_SOURCE`, `--source`, then next to the
+`forge-anything` binary itself.
+
+If no source is found, the server still starts and answers
+`initialize`, `ping`, and `tools/list`, but the tools that need the
+source report the missing source on each call, and it prints this
+warning:
+
+```text
+forge-anything mcp: no Forge Anything source found: could not find a Forge Anything source checkout.
+Run this from inside a forge-anything checkout, pass --source <dir>, or set FORGE_SOURCE to the checkout directory.
+```
+
+## Connect it to a harness
+
+The harness plugins connect the server for you; install the plugin for
+your harness and it runs `forge-anything mcp` itself. See
+[docs/INTEGRATION.md](INTEGRATION.md) for the per-harness install
+commands.
+
+For any MCP client that takes a raw server config, this is the whole
+config:
+
+```json
+{
+  "command": "forge-anything",
+  "args": ["mcp"],
+  "cwd": "/path/to/forge-anything"
+}
+```
+
+`cwd` must be a checkout or a scaffolded project, or add
+`"args": ["mcp", "--source", "/path/to/forge-anything"]` instead.
+
+## The tools (32)
+
+Four groups. The Forge tools read the repo itself; the OpenCode tools
+are the general coding-agent set; the last four are the Forge additions
+on top of that set.
+
+### Forge (4)
+
+| Tool | What it does |
+| --- | --- |
+| `list_skills` | List all Forge Anything skills (name + description). Read one with `read_skill`. |
+| `read_skill` | Read a skill by name. Returns its SKILL.md content, plus the files in its `references/` directory when it has one. Needs `name`. |
+| `read_command` | Read a slash command by name. Returns the command's `.md` file content. Needs `name`. |
+| `scaffold` | Scaffold a new Forge Anything project into a target directory (the curated skills, agents, commands, docs structure, and department folders). Needs `target`. |
+
+### Files, shell, and search (OpenCode set)
+
+| Tool | What it does |
+| --- | --- |
+| `read` | Read a file's text, optionally a line range (1-based offset, up to limit lines). Needs `path`. |
+| `write` | Create or replace a file with the given text (parent directories are created). Needs `path`, `content`. |
+| `edit` | Replace one exact string in a file (the old text must match exactly once). Needs `path`, `old`, `new`. |
+| `patch` | Apply several exact-string edits at once (validated first; nothing is written if any fails). Needs `edits`. |
+| `glob` | Find paths matching a glob pattern (`*`, `?`, `**`), relative to a directory. Needs `pattern`. |
+| `grep` | Search files for a literal string (substring, not regex). At most 200 matches. Needs `pattern`. |
+| `file-diff` | A line diff between two files (unified-style `-`/`+` lines). Files over 1000 lines are refused. Needs `a`, `b`. |
+| `shell` | Run a command through the local shell (`sh -c`). Sync by default; async returns a task id. Needs `command`. |
+| `session-interrupt` | Stop a running async shell task by id. Needs `task_id`. |
+
+### Web and media (OpenCode set)
+
+| Tool | What it does |
+| --- | --- |
+| `webfetch` | Fetch one http(s) URL as text (through the local `curl` binary). Needs `url`. |
+| `websearch` | Search the web (DuckDuckGo's HTML endpoint, through `curl`). Up to 10 results. Needs `query`. |
+| `image-generate` | Generate an image from a prompt (OpenAI-compatible images endpoint). Needs `prompt` and `FORGE_IMAGE_API_KEY`. |
+| `video-generate` | Generate a video from a prompt (OpenAI-compatible videos endpoint). Needs `prompt` and `FORGE_VIDEO_API_KEY`. |
+
+### Agents, session, and workflow (OpenCode set)
+
+| Tool | What it does |
+| --- | --- |
+| `skill` | Read a skill by name (name, description, and full SKILL.md text). Needs `name`. |
+| `subagent` | Resolve an agent to delegate to (returns its SOUL.md + MEMORY.md + the goal). Needs `agent`, `goal`. |
+| `todo` | The server's todo list (add, list, complete, clear). Needs `op`. |
+| `question` | Ask the operator a clarifying question (returns the question + options for the client to present). Needs `question`. |
+| `session-search` | Search this server's session history (the tool-call event log) for a query string. Needs `query`. |
+| `opencode` | This server's session info (name, version, working directory, source, tool count, uptime). |
+| `mcp-events` | This server's event log (one line per tool call). |
+| `mcp-resource` | Read a Forge resource by URI: `forge://skills/<name>`, `forge://commands/<name>`, `forge://agents/<slug>`. Needs `uri`. |
+| `artifact` | Write a durable output file (a report, a note, a generated doc) and return its path. Needs `path`, `content`. |
+| `automation` | Run a script file through the local shell (same timeout as `shell`). Needs `script`. |
+| `machine` | This machine's facts (OS, architecture, working directory, CPU count, `forge-anything` version). |
+
+### Forge additions (4)
+
+| Tool | What it does |
+| --- | --- |
+| `lsp` | Text-based symbol lookup (definition, references, symbols). No language server; grep over the code. Needs `op`. |
+| `plan` | Write a plan file from a goal (`docs/plans/<name>.md` under the source checkout, or `path` when given). Needs `goal`. |
+| `execute` | Run several tool calls in one request, in order (a nested `execute` is rejected). Needs `calls`. |
+| `task-status` | The state of an async shell task (running, or done with its exit code, stdout, and stderr). The companion to `shell` and `session-interrupt`. Needs `task_id`. |
+
+## How the server behaves
+
+- **State lives in memory:** the todo list, the async shell tasks, and
+  the event log (capped at 500 entries) all live in the running server
+  and reset when it stops.
+- **Web tools use your own network:** `webfetch` and `websearch` shell
+  out to the local `curl` binary. `websearch` uses DuckDuckGo's HTML
+  endpoint, which some networks block with a bot challenge; when that
+  happens the tool returns a clean error saying so.
+- **Image and video need keys:** `image-generate` and `video-generate`
+  call an OpenAI-compatible endpoint. Set `FORGE_IMAGE_API_KEY` /
+  `FORGE_VIDEO_API_KEY` (with optional `_BASE` / `_MODEL` for each);
+  without the key the tool reports that it is not configured.
+- **Resources:** besides the tools, the server serves
+  `forge://skills/<name>`, `forge://commands/<name>`, and
+  `forge://agents/<slug>` through `mcp-resource`.
+
+## Verify it yourself
+
+Ask the running server what it offers. From inside a checkout:
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | forge-anything mcp
+```
+
+The reply to id 2 carries a `tools` array. Count the `"name"` entries
+in it: **32**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+drive the same session (initialize, tools/list, a call for every tool,
+ping, an unknown method, a notification) and must pass with 0 failures:
+
+```bash
+cargo test --test mcp
+```
+
+MCP protocol version: `2025-06-18`.
