@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.1.0] - 2026-11-30
+### Changed
+- **The MCP server and the scaffold no longer need a Forge Anything checkout.** The binary now carries the skills, agents, commands, harness renders, MCP configs, hooks, and top-level docs inside it (built by a build script from the checkout at compile time), and extracts that copy once to a hash-keyed cache dir when no checkout is found. `forge-anything mcp` and `forge-anything scaffold` work from any working directory: the plugin's `list_skills` and `read_skill` no longer fail in a user's own project. A real checkout still wins when one is found (`--source`, `FORGE_SOURCE`, working directory, next to the binary), so hacking on Forge itself is unchanged. The `plan` tool writes to the working directory's `docs/plans/` when the server runs on the built-in copy, so plans land in the operator's project instead of the cache. The binary grows from ~1 MB to ~6.5 MB. Tests first: a new MCP test and a new CLI test copy the binary outside the checkout and run it from an empty dir with no `FORGE_SOURCE`, asserting `list_skills` returns all 176 skills, `read_skill` returns the full skill text, and the scaffold reports 37 skills, 24 agents, 30 commands.
+### Docs
+- **Cloning is now optional.** The README, Quick Start, MCP reference, and Integration docs said scaffold and MCP need a checkout; they now say the binary carries the source and a checkout is only needed to hack on Forge itself or serve a different set of skills. The MCP reference also corrects the resolution order (explicit `--source`, `FORGE_SOURCE`, working directory, next to the binary, then the built-in copy) and drops the `cwd` requirement from the raw client config.
+
 ## [4.0.1] - 2026-11-30
 ### Fixed
 - **Missing-source errors now tell the user to clone the repo.** `forge-anything scaffold` and `forge-anything mcp` both need a Forge Anything checkout, but every error only said how to point at one, never how to get one. All four messages (the shared resolve error, its `--source` and `FORGE_SOURCE` branches, and the MCP per-call error) now print `git clone https://github.com/galyarderlabs/forge-anything.git`. Tests first: the MCP no-source test asserts the clone command in the tool error and the startup warning, and a new CLI test asserts it in the scaffold error.

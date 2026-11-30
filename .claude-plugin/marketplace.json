@@ -3,7 +3,7 @@
     "homepage": "https://github.com/galyarderlabs/forge-anything",
     "metadata": {
         "description": "Forge anything with AI agents, kept inspectable, testable, and human-directed.",
-        "version": "4.0.1"
+        "version": "4.1.0"
     },
     "name": "forge-anything-marketplace",
     "owner": {
@@ -16,7 +16,7 @@
             "description": "Complete Forge Anything runtime using canonical agents/, skills/, and commands/ directories.",
             "name": "forge-anything",
             "source": ".",
-            "version": "4.0.1"
+            "version": "4.1.0"
         }
     ],
     "repository": "https://github.com/galyarderlabs/forge-anything"
