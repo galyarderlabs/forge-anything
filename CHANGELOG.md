@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.0.1] - 2026-11-30
+### Fixed
+- **Missing-source errors now tell the user to clone the repo.** `forge-anything scaffold` and `forge-anything mcp` both need a Forge Anything checkout, but every error only said how to point at one, never how to get one. All four messages (the shared resolve error, its `--source` and `FORGE_SOURCE` branches, and the MCP per-call error) now print `git clone https://github.com/galyarderlabs/forge-anything.git`. Tests first: the MCP no-source test asserts the clone command in the tool error and the startup warning, and a new CLI test asserts it in the scaffold error.
+### Docs
+- **The clone step is in the README and Quick Start.** The README had no `git clone` command even though cloning is required for scaffold and MCP. The clone command is now in the README Install section, in Quick Start Phase 2 (`scaffold --source ~/forge-anything`), and in docs/MCP.md, which also now documents all 32 MCP tools with step-by-step install and run instructions. The documented flow was verified end to end with the binary outside any checkout.
+
 ## [4.0.0] - 2026-11-29
 ### Changed
 - **The CLI binary is renamed from `forge` to `forge-anything`.** The name `forge` collides with other tools that install the same command: Foundry's `forge` (Solidity testing) and ForgeCode's `forge` (the `forgecode` npm package). On a machine where the install directory was not on PATH, the shell fell back to offering the unrelated `forgecode` package. The project is Forge Anything, so the command is now `forge-anything`: `forge-anything scaffold`, `forge-anything mcp`, `forge-anything smoke`, `forge-anything --version`. The MCP server is declared as `forge-anything` in every harness config and plugin manifest, and the release archives are renamed to `forge-anything-<target>.tar.gz` / `.zip`. All gates green after the rename (47 forge-anything tests, 5 scaffold tests, skill-structure 419/0, smoke passed, sync checks pass).
