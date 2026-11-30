@@ -7,7 +7,7 @@
 //! return that skill's real SKILL.md text).
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -272,11 +272,16 @@ fn mcp_without_a_source_reports_it_instead_of_crashing() {
         writeln!(stdin, "{}", tool_call(2, "list_skills", "{}")).expect("write list_skills");
     }
     let stdout = child.stdout.take().expect("child stdout");
+    let mut stderr = child.stderr.take().expect("child stderr");
     let lines: Vec<String> = BufReader::new(stdout)
         .lines()
         .map(|l| l.expect("read response line"))
         .collect();
     let status = child.wait().expect("wait for forge mcp");
+    let mut stderr_text = String::new();
+    stderr
+        .read_to_string(&mut stderr_text)
+        .expect("read stderr");
     assert!(status.success(), "server exits 0 even without a source");
     assert_eq!(lines.len(), 2, "both requests answered");
     assert!(
@@ -293,6 +298,15 @@ fn mcp_without_a_source_reports_it_instead_of_crashing() {
         lines[1].contains("no Forge Anything source checkout found"),
         "missing-source message: {}",
         lines[1]
+    );
+    assert!(
+        lines[1].contains("git clone https://github.com/galyarderlabs/forge-anything.git"),
+        "tool error must tell the user to clone: {}",
+        lines[1]
+    );
+    assert!(
+        stderr_text.contains("git clone https://github.com/galyarderlabs/forge-anything.git"),
+        "startup warning must tell the user to clone: {stderr_text}"
     );
     let _ = fs::remove_dir_all(&empty);
 }

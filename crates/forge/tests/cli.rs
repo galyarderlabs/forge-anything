@@ -540,3 +540,25 @@ fn smoke_through_cli_succeeds() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("SMOKE TEST PASSED"));
 }
+
+#[test]
+fn scaffold_without_a_source_tells_the_user_to_clone() {
+    // FORGE_SOURCE to a dir with no checkout markers makes resolve() fail
+    // fast, so the exe-dir walk-up is not consulted.
+    let empty = std::env::temp_dir().join(format!("forge-cli-nosrc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&empty);
+    fs::create_dir_all(&empty).expect("make empty dir");
+    let out = Command::new(forge_bin())
+        .args(["scaffold"])
+        .current_dir(&empty)
+        .env("FORGE_SOURCE", &empty)
+        .output()
+        .expect("run forge scaffold");
+    assert!(!out.status.success(), "scaffold without a source must fail");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("git clone https://github.com/galyarderlabs/forge-anything.git"),
+        "scaffold error must tell the user to clone: {text}"
+    );
+    let _ = fs::remove_dir_all(&empty);
+}

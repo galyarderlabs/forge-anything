@@ -78,6 +78,8 @@ warning:
 ```text
 forge-anything mcp: no Forge Anything source found: could not find a Forge Anything source checkout.
 Run this from inside a forge-anything checkout, pass --source <dir>, or set FORGE_SOURCE to the checkout directory.
+Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git
+A source checkout contains skills/using-forge-anything/SKILL.md and agents/forge-ceo/SOUL.md.
 ```
 
 ## Connect it to a harness

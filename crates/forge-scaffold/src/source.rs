@@ -39,7 +39,8 @@ pub fn resolve(explicit: Option<&Path>) -> Result<PathBuf, String> {
             return Ok(dir);
         }
         return Err(format!(
-            "--source '{}' is not a Forge Anything checkout (missing {})",
+            "--source '{}' is not a Forge Anything checkout (missing {}). \
+             Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git",
             dir.display(),
             MARKERS.join(" and ")
         ));
@@ -53,7 +54,8 @@ pub fn resolve(explicit: Option<&Path>) -> Result<PathBuf, String> {
                 return Ok(dir);
             }
             return Err(format!(
-                "FORGE_SOURCE '{}' is not a Forge Anything checkout (missing {})",
+                "FORGE_SOURCE '{}' is not a Forge Anything checkout (missing {}). \
+                 Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git",
                 dir.display(),
                 MARKERS.join(" and ")
             ));
@@ -88,6 +90,7 @@ pub fn resolve(explicit: Option<&Path>) -> Result<PathBuf, String> {
     Err("could not find a Forge Anything source checkout.\n\
          Run this from inside a forge-anything checkout, pass --source <dir>, \
          or set FORGE_SOURCE to the checkout directory.\n\
+         Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git\n\
          A source checkout contains skills/using-forge-anything/SKILL.md and agents/forge-ceo/SOUL.md."
         .to_string())
 }

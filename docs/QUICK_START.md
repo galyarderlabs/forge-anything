@@ -77,4 +77,4 @@ Run `forge-anything scaffold` inside the project directory, then install your ha
 
 ### MCP reports no source checkout
 
-`forge-anything mcp` prints `no Forge Anything source found` when it is run from a directory that is not a Forge Anything checkout (or a scaffolded project) and no source is given. Run it from inside the checkout or the scaffolded project, pass `--source <dir>`, or set `FORGE_SOURCE` to the checkout directory. A checkout contains `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`.
+`forge-anything mcp` prints `no Forge Anything source found` when it is run from a directory that is not a Forge Anything checkout (or a scaffolded project) and no source is given. Run it from inside the checkout or the scaffolded project, pass `--source <dir>`, or set `FORGE_SOURCE` to the checkout directory. Get a checkout with `git clone https://github.com/galyarderlabs/forge-anything.git`. A checkout contains `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`.

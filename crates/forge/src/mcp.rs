@@ -346,7 +346,8 @@ impl Server {
         self.source.as_deref().ok_or_else(|| {
             "no Forge Anything source checkout found. Run this from inside a \
              forge-anything checkout, pass --source <dir> to `forge-anything mcp`, or set \
-             FORGE_SOURCE to the checkout directory. A source checkout contains \
+             FORGE_SOURCE to the checkout directory. Get a checkout with: git clone \
+             https://github.com/galyarderlabs/forge-anything.git. A source checkout contains \
              skills/using-forge-anything/SKILL.md and agents/forge-ceo/SOUL.md."
                 .to_string()
         })
