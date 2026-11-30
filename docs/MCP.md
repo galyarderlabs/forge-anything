@@ -4,7 +4,8 @@ One server that holds all the tools plus the Forge workflow. It is the
 distribution: install the MCP, and a chatbot or an agent connected to it
 gets the tools plus the workflow, and works to the best standard. You do
 not install the skills one by one for this; the server reads them from
-the source checkout.
+a Forge Anything source checkout when one is found, otherwise from the
+copy built into the binary, so it works from any working directory.
 
 The server speaks MCP over standard input/output (stdio). It is local
 only: it opens no socket and serves no HTTP. It waits for JSON-RPC
@@ -30,31 +31,27 @@ with code 0 when stdin closes.
    forge-anything --version
    ```
 
-   It prints `Forge Anything v4.0.0` (or newer).
+   It prints `Forge Anything v4.1.0` (or newer).
 
 ## Run it, step by step
 
-The server reads the skills and agents from a Forge Anything source
-checkout, so start it from inside one:
+The server works from any working directory: it reads the skills and
+agents from a Forge Anything source checkout when one is found,
+otherwise from the copy built into the binary (extracted once to a
+cache dir under your home directory). No clone is needed to use it.
 
 ```bash
-cd forge-anything
 forge-anything mcp
 ```
 
 A checkout is a directory that contains
 `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`.
-Get one with:
-
-```bash
-git clone https://github.com/galyarderlabs/forge-anything.git
-```
-
 A scaffolded project counts too: `forge-anything scaffold` copies the
 skills and agents into the project, so running the server from inside
-that project works.
+that project reads the project's own copy.
 
-From anywhere else, point the server at a checkout instead:
+To serve a different checkout than the one the server would find (for
+example your own edited copy), point it at one instead:
 
 ```bash
 forge-anything mcp --source /path/to/forge-anything
@@ -66,21 +63,22 @@ or set the environment variable:
 FORGE_SOURCE=/path/to/forge-anything forge-anything mcp
 ```
 
-The server looks for the source in this order: the working directory
-(and its parents), `FORGE_SOURCE`, `--source`, then next to the
-`forge-anything` binary itself.
+The server looks for the source in this order: explicit `--source`,
+`FORGE_SOURCE`, the working directory (and its parents), next to the
+`forge-anything` binary itself, then the copy built into the binary.
+A checkout is only needed to hack on Forge Anything itself, or to
+serve a different set of skills than the release ships; get one with:
 
-If no source is found, the server still starts and answers
-`initialize`, `ping`, and `tools/list`, but the tools that need the
-source report the missing source on each call, and it prints this
-warning:
-
-```text
-forge-anything mcp: no Forge Anything source found: could not find a Forge Anything source checkout.
-Run this from inside a forge-anything checkout, pass --source <dir>, or set FORGE_SOURCE to the checkout directory.
-Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git
-A source checkout contains skills/using-forge-anything/SKILL.md and agents/forge-ceo/SOUL.md.
+```bash
+git clone https://github.com/galyarderlabs/forge-anything.git
 ```
+
+If the built-in copy cannot be extracted (for example no writable home
+directory), the server still starts and answers `initialize`, `ping`,
+and `tools/list`, but the tools that need the source report the missing
+source on each call, and it prints a warning naming the problem. The
+same warning appears when an explicit `--source` or `FORGE_SOURCE`
+points at a directory that is not a checkout.
 
 ## Connect it to a harness
 
@@ -95,13 +93,13 @@ config:
 ```json
 {
   "command": "forge-anything",
-  "args": ["mcp"],
-  "cwd": "/path/to/forge-anything"
+  "args": ["mcp"]
 }
 ```
 
-`cwd` must be a checkout or a scaffolded project, or add
-`"args": ["mcp", "--source", "/path/to/forge-anything"]` instead.
+No working directory is needed: the server uses the copy built into
+the binary. Add `"args": ["mcp", "--source", "/path/to/forge-anything"]`
+only to serve a different checkout.
 
 ## The tools (32)
 
@@ -162,7 +160,7 @@ on top of that set.
 | Tool | What it does |
 | --- | --- |
 | `lsp` | Text-based symbol lookup (definition, references, symbols). No language server; grep over the code. Needs `op`. |
-| `plan` | Write a plan file from a goal (`docs/plans/<name>.md` under the source checkout, or `path` when given). Needs `goal`. |
+| `plan` | Write a plan file from a goal (`docs/plans/<name>.md` under the source, or `path` when given; the working directory when the server runs on its built-in copy). Needs `goal`. |
 | `execute` | Run several tool calls in one request, in order (a nested `execute` is rejected). Needs `calls`. |
 | `task-status` | The state of an async shell task (running, or done with its exit code, stdout, and stderr). The companion to `shell` and `session-interrupt`. Needs `task_id`. |
 
@@ -185,7 +183,7 @@ on top of that set.
 
 ## Verify it yourself
 
-Ask the running server what it offers. From inside a checkout:
+Ask the running server what it offers. From any directory:
 
 ```bash
 printf '%s\n' \

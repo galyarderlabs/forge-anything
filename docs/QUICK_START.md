@@ -45,22 +45,23 @@ npx skills add galyarderlabs/forge-anything
 
 ## Phase 2: Deploy the Framework into a project
 
-Create the project operating structure, then install the framework into the tool you use. `forge-anything scaffold` reads the skills and agents from a Forge Anything checkout, so clone the repo first (once, anywhere on your machine) and point the scaffold at it:
+Create the project operating structure, then install the framework into the tool you use. `forge-anything scaffold` carries the skills and agents inside the binary, so no clone is needed; run it from inside the project:
 
 ```bash
-git clone https://github.com/galyarderlabs/forge-anything.git
 cd ~/projects/my-startup
 
 # Create department/report/planning structure
-forge-anything scaffold --source ~/forge-anything
+forge-anything scaffold
 ```
+
+To scaffold from a different checkout than the one the binary carries (for example your own edited copy), clone the repo once and pass `--source ~/forge-anything`.
 
 Install Forge Anything into your harness through its own plugin manager, not through the CLI. See [docs/INTEGRATION.md](INTEGRATION.md) for the per-harness install commands.
 
 ## How the pieces connect
 
 1. **Forge Anything** provides the agents, skills, commands, and workflow.
-2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server (`forge-anything mcp`). The MCP server reads the skills and agents from a Forge Anything source checkout, so run it from inside a checkout or a scaffolded project, or point it at one with `--source <dir>` (or the `FORGE_SOURCE` environment variable). The full MCP reference, with all 32 tools and step-by-step install, is in [docs/MCP.md](MCP.md).
+2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server (`forge-anything mcp`). The MCP server reads the skills and agents from a Forge Anything source checkout when one is found, otherwise from the copy built into the binary, so it works from any working directory; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only points it at a different checkout. The full MCP reference, with all 32 tools and step-by-step install, is in [docs/MCP.md](MCP.md).
 3. **Your harness plugin** loads the skills, commands, and MCP server into the agent you already use.
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.
@@ -77,4 +78,4 @@ Run `forge-anything scaffold` inside the project directory, then install your ha
 
 ### MCP reports no source checkout
 
-`forge-anything mcp` prints `no Forge Anything source found` when it is run from a directory that is not a Forge Anything checkout (or a scaffolded project) and no source is given. Run it from inside the checkout or the scaffolded project, pass `--source <dir>`, or set `FORGE_SOURCE` to the checkout directory. Get a checkout with `git clone https://github.com/galyarderlabs/forge-anything.git`. A checkout contains `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`.
+`forge-anything mcp` no longer needs a checkout: it uses the copy built into the binary. The `no Forge Anything source found` warning now appears only when that copy cannot be extracted (for example no writable home directory), or when an explicit `--source` or `FORGE_SOURCE` points at a directory that is not a checkout. A checkout contains `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`; get one with `git clone https://github.com/galyarderlabs/forge-anything.git`.

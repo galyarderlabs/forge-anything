@@ -3,7 +3,8 @@
 //! One MCP server carrying the Forge Anything workflow, so any MCP client
 //! (including a free-tier chatbot) can read the skills, agents, and
 //! commands, and scaffold a new project. No network, no external service:
-//! everything is read from the local Forge Anything source checkout.
+//! everything is read from the local Forge Anything source: a checkout when
+//! one is found, otherwise the copy built into the binary.
 //!
 //! Transport is newline-delimited JSON-RPC 2.0 over stdin/stdout, per the
 //! MCP stdio transport. Handled methods: `initialize`,
@@ -30,10 +31,12 @@
 //! The source checkout is resolved exactly like `forge-anything scaffold` does
 //! (`forge-scaffold::source::resolve`: explicit `--source`, `FORGE_SOURCE`,
 //! walk up from the cwd, walk up from the executable directory; a source
-//! has `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`). When no source
-//! is found the server still answers `initialize`/`ping`/`tools/list`, and
-//! every tool that needs the source returns a clear error instead of
-//! crashing or inventing a source.
+//! has `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`).
+//! When no checkout is found the server uses the copy built into the binary
+//! (extracted once to a cache dir), so it serves skills from any working
+//! directory. Only when that extraction fails does the server still answer
+//! `initialize`/`ping`/`tools/list` with every tool that needs the source
+//! returning a clear error instead of crashing or inventing a source.
 
 use crate::json::{self, Json};
 use forge_scaffold::{scaffold as rs_scaffold, source as rs_source};
@@ -1375,7 +1378,18 @@ impl Server {
             Some(p) => absolutize(&p),
             None => {
                 let src = self.require_source()?;
-                src.join("docs").join("plans").join(format!("{clean}.md"))
+                if rs_source::is_embedded_cache(src) {
+                    // The embedded source lives in a cache dir, not in the
+                    // operator's project: plans belong in the working
+                    // directory, where the operator can see them.
+                    std::env::current_dir()
+                        .map_err(|e| format!("cannot read current directory: {e}"))?
+                        .join("docs")
+                        .join("plans")
+                        .join(format!("{clean}.md"))
+                } else {
+                    src.join("docs").join("plans").join(format!("{clean}.md"))
+                }
             }
         };
         let mut out = format!("# Plan: {goal}\n\n");
@@ -2406,7 +2420,8 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server on
      \n\
      Options:\n\
        --source <dir>   Forge Anything checkout to read skills from\n\
-                        (default: auto-detect; see FORGE_SOURCE)\n\
+                        (default: auto-detect, else the built-in copy;\n\
+                        see FORGE_SOURCE)\n\
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout: initialize,\n\
@@ -2416,7 +2431,8 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server on
      image-generate, video-generate, skill, subagent, todo, question,\n\
      session-search, opencode, mcp-events, mcp-resource, artifact,\n\
      automation, machine, lsp, plan, execute. It reads the local source\n\
-     checkout only; the web tools fetch through the local curl binary.\n";
+     (a checkout when one is found, otherwise the copy built into the\n\
+     binary); the web tools fetch through the local curl binary.\n";
 
 #[cfg(test)]
 mod tests {

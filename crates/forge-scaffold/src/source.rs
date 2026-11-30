@@ -2,21 +2,33 @@
 //!
 //! The scaffold copies from a Forge Anything checkout (the repo that ships
 //! `skills/`, `agents/`, `commands/`, `docs/templates/` and the host
-//! manifests). It does not embed that content, so the binary stays small and
-//! the scaffolded repo always matches the source it was built from.
+//! manifests). The binary also carries an embedded copy of that source
+//! (built by `build.rs` from the checkout at compile time), so the scaffold
+//! and the MCP server work from any working directory with no checkout on
+//! disk: a real checkout always wins, and the embedded copy is the last
+//! fallback. The scaffolded repo always matches the source the binary was
+//! built from, whether that source is a checkout or the embedded copy.
 //!
 //! Resolution order:
 //! 1. `--source <dir>` on the command line.
 //! 2. `FORGE_SOURCE` environment variable.
 //! 3. Walk up from the current directory looking for a checkout marker.
 //! 4. Look next to the executable (`<exe-dir>/..` and `<exe-dir>/../..`).
+//! 5. The copy built into the binary, extracted once to a hash-keyed
+//!    cache dir.
 //!
 //! A directory counts as a source when it contains
 //! `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`. If
-//! nothing is found, the error tells the user exactly how to point the
-//! scaffold at a source.
+//! nothing is found and the embedded copy cannot be extracted, the error
+//! tells the user exactly how to point the scaffold at a source.
+
+/// The embedded source bundle, generated at compile time by `build.rs`.
+mod embedded {
+    include!(concat!(env!("OUT_DIR"), "/embedded.rs"));
+}
 
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Marker files that identify a Forge Anything source checkout.
@@ -87,12 +99,106 @@ pub fn resolve(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
     }
 
+    // 5. The copy built into the binary: extract it once to its
+    // hash-keyed cache dir and use that, so the scaffold and the MCP
+    // server work from any working directory with no checkout on disk.
+    if let Ok(dir) = ensure_embedded() {
+        return Ok(dir);
+    }
+
     Err("could not find a Forge Anything source checkout.\n\
          Run this from inside a forge-anything checkout, pass --source <dir>, \
          or set FORGE_SOURCE to the checkout directory.\n\
          Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git\n\
          A source checkout contains skills/using-forge-anything/SKILL.md and agents/forge-ceo/SOUL.md."
         .to_string())
+}
+
+/// The directory the embedded source extracts to, keyed by the bundle's
+/// content hash so a rebuild with changed content gets a fresh dir.
+pub fn embedded_cache_dir() -> PathBuf {
+    cache_root().join(format!("source-{}", embedded::EMBEDDED_HASH))
+}
+
+/// True when `dir` is the extracted embedded source rather than a real
+/// checkout on disk. Plans and other user output belong in the working
+/// directory then, not in the cache.
+pub fn is_embedded_cache(dir: &Path) -> bool {
+    dir == embedded_cache_dir()
+}
+
+/// Where the extracted embedded source lives: the user's cache dir, with
+/// platform fallbacks and the temp dir as a last resort.
+fn cache_root() -> PathBuf {
+    if let Ok(home) = env::var("HOME") {
+        if !home.trim().is_empty() {
+            return Path::new(&home).join(".cache").join("forge-anything");
+        }
+    }
+    if let Ok(local) = env::var("LOCALAPPDATA") {
+        if !local.trim().is_empty() {
+            return Path::new(&local).join("forge-anything");
+        }
+    }
+    if let Ok(profile) = env::var("USERPROFILE") {
+        if !profile.trim().is_empty() {
+            return Path::new(&profile).join(".cache").join("forge-anything");
+        }
+    }
+    env::temp_dir().join("forge-anything")
+}
+
+/// Extract the embedded source to its cache dir (once) and return that
+/// dir. Extraction goes to a process-unique staging dir first and is then
+/// renamed into place, so a concurrent process never sees a half-written
+/// source: if the rename loses the race, the winner's dir is used.
+fn ensure_embedded() -> Result<PathBuf, String> {
+    let dir = embedded_cache_dir();
+    if is_source(&dir) {
+        return Ok(dir);
+    }
+    let staging = cache_root().join(format!(
+        "source-{}.staging-{}",
+        embedded::EMBEDDED_HASH,
+        std::process::id()
+    ));
+    let write_all = || -> Result<(), String> {
+        fs::create_dir_all(&staging)
+            .map_err(|e| format!("cannot create '{}': {e}", staging.display()))?;
+        for (rel, bytes) in embedded::EMBEDDED {
+            let dst = staging.join(rel);
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create '{}': {e}", parent.display()))?;
+            }
+            fs::write(&dst, bytes).map_err(|e| format!("cannot write '{}': {e}", dst.display()))?;
+        }
+        Ok(())
+    };
+    if let Err(e) = write_all() {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(e);
+    }
+    match fs::rename(&staging, &dir) {
+        Ok(()) => {
+            eprintln!(
+                "forge-anything: no checkout found; using the source built into the binary (extracted to '{}')",
+                dir.display()
+            );
+            Ok(dir)
+        }
+        Err(_) => {
+            let _ = fs::remove_dir_all(&staging);
+            if is_source(&dir) {
+                Ok(dir)
+            } else {
+                Err(format!(
+                    "cannot place the extracted source at '{}'",
+                    dir.display()
+                ))
+            }
+        }
+    }
 }
 
 /// Make a path absolute (relative to the current directory) without requiring

@@ -72,7 +72,10 @@ toolchain needed:
 curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
 ```
 
-Clone the repo too. `forge-anything scaffold` and `forge-anything mcp` read the skills and agents from this checkout, so those commands do not work without it:
+No clone is needed to use it: the binary carries the skills and agents
+inside it, so `forge-anything scaffold` and `forge-anything mcp` work
+from any directory. Clone the repo only to hack on Forge Anything
+itself, or to serve a different set of skills than the release ships:
 
 ```sh
 git clone https://github.com/galyarderlabs/forge-anything.git

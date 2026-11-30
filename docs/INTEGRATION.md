@@ -57,10 +57,11 @@ The MCP server in every harness calls the `forge-anything` CLI (bare `forge-anyt
 PATH), so install it first. Without it the MCP configs fail and the
 commands that shell out to `forge-anything` do nothing.
 
-The MCP server also needs a Forge Anything source to read the skills and agents from. It
-looks in the working directory first, so it works out of the box in a scaffolded project
-or a checkout; anywhere else, run it with `--source <dir>` or set `FORGE_SOURCE` to the
-checkout directory.
+The MCP server carries the skills and agents inside the binary, so it
+works from any working directory. A checkout is only needed to serve a
+different set of skills than the release ships; anywhere else, the
+server uses the copy built into the binary, no `--source` or
+`FORGE_SOURCE` needed.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh

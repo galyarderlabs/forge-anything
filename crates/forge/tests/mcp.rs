@@ -705,3 +705,72 @@ fn mcp_file_and_workflow_tools_work() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn mcp_without_a_checkout_uses_the_embedded_bundle() {
+    // The server must serve skills from any working directory, not only
+    // from a Forge Anything checkout: copy the test binary outside the
+    // checkout, run it from an empty dir with no FORGE_SOURCE, and
+    // list_skills must answer with the real skills instead of erroring.
+    let work = std::env::temp_dir().join(format!("forge-mcp-embedded-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    let bin_dir = work.join("bin");
+    let empty = work.join("project");
+    fs::create_dir_all(&bin_dir).expect("make bin dir");
+    fs::create_dir_all(&empty).expect("make empty dir");
+    let copied = bin_dir.join("forge-anything");
+    fs::copy(forge_bin(), &copied).expect("copy forge binary outside the checkout");
+    let mut child = Command::new(&copied)
+        .arg("mcp")
+        .current_dir(&empty)
+        .env_remove("FORGE_SOURCE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn forge mcp");
+    {
+        let mut stdin = child.stdin.take().expect("child stdin");
+        writeln!(
+            stdin,
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{}}}}"
+        )
+        .expect("write init");
+        writeln!(stdin, "{}", tool_call(2, "list_skills", "{}")).expect("write list_skills");
+        writeln!(
+            stdin,
+            "{}",
+            tool_call(3, "read_skill", "{\"name\":\"using-forge-anything\"}")
+        )
+        .expect("write read_skill");
+    }
+    let stdout = child.stdout.take().expect("child stdout");
+    let lines: Vec<String> = BufReader::new(stdout)
+        .lines()
+        .map(|l| l.expect("read response line"))
+        .collect();
+    let status = child.wait().expect("wait for forge mcp");
+    assert!(status.success(), "server exits 0");
+    assert_eq!(lines.len(), 3, "all requests answered");
+    assert!(
+        !lines[1].contains("\"isError\":true"),
+        "list_skills must not error without a checkout: {}",
+        lines[1]
+    );
+    assert!(
+        lines[1].contains("using-forge-anything"),
+        "embedded list_skills must include using-forge-anything: {}",
+        lines[1]
+    );
+    assert!(
+        !lines[2].contains("\"isError\":true"),
+        "read_skill must not error without a checkout: {}",
+        lines[2]
+    );
+    assert!(
+        lines[2].contains("using-forge-anything"),
+        "embedded read_skill must return the skill text: {}",
+        lines[2]
+    );
+    let _ = fs::remove_dir_all(&work);
+}

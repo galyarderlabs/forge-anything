@@ -562,3 +562,34 @@ fn scaffold_without_a_source_tells_the_user_to_clone() {
     );
     let _ = fs::remove_dir_all(&empty);
 }
+
+#[test]
+fn scaffold_without_a_checkout_uses_the_embedded_bundle() {
+    // scaffold must work from any working directory, not only from a
+    // Forge Anything checkout: copy the test binary outside the checkout
+    // and run it from an empty dir with no FORGE_SOURCE.
+    let work = std::env::temp_dir().join(format!("forge-cli-embedded-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    let bin_dir = work.join("bin");
+    let empty = work.join("project");
+    fs::create_dir_all(&bin_dir).expect("make bin dir");
+    fs::create_dir_all(&empty).expect("make empty dir");
+    let copied = bin_dir.join("forge-anything");
+    fs::copy(forge_bin(), &copied).expect("copy forge binary outside the checkout");
+    let out = Command::new(&copied)
+        .args(["scaffold"])
+        .current_dir(&empty)
+        .env_remove("FORGE_SOURCE")
+        .output()
+        .expect("run forge scaffold");
+    assert!(
+        out.status.success(),
+        "scaffold without a checkout must succeed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("37 skills"), "scaffold summary: {text}");
+    assert!(text.contains("24 agents"), "scaffold summary: {text}");
+    assert!(text.contains("30 commands"), "scaffold summary: {text}");
+    let _ = fs::remove_dir_all(&work);
+}

@@ -221,7 +221,8 @@ const SCAFFOLD_HELP: &str = "forge-anything scaffold: initialize a new Forge Any
      \n\
      Options:\n\
        --source <dir>   Forge Anything checkout to copy from\n\
-                        (default: auto-detect; see FORGE_SOURCE)\n\
+                        (default: auto-detect, else the built-in copy;\n\
+                        see FORGE_SOURCE)\n\
        --name <name>    Project name for the generated README\n\
                         (default: the target directory's name)\n\
        --force          Scaffold into a non-empty directory\n\

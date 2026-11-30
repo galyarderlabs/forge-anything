@@ -15,7 +15,8 @@
 //! ```
 //!
 //! The source is resolved in order: `--source`, `FORGE_SOURCE`, walking up
-//! from the current directory, then next to the executable. A source checkout
+//! from the current directory, then next to the executable, then the copy
+//! built into the binary. A source checkout
 //! contains `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`.
 //!
 //! Exit codes: 0 on success, 1 on usage errors, 2 when the scaffold fails.
