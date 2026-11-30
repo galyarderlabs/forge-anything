@@ -29,9 +29,11 @@ Release, verifies its SHA256 checksum, and installs it to `~/.local/bin`.
 The first binary release is v3.1.0 (29 Nov 2026), verified by a pinned
 install and the onboard smoke test from the release.
 
-Or install the binary with cargo, from a checkout (requires Rust 1.85+):
+Or install the binary with cargo, from a checkout (requires Rust 1.85+). Clone the repo first:
 
 ```bash
+git clone https://github.com/galyarderlabs/forge-anything.git
+cd forge-anything
 cargo install --path crates/forge
 ```
 
