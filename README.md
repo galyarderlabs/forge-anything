@@ -20,6 +20,21 @@ Using an AI agent shouldn't be just generating code, and the agent shouldn't be 
 
 </div>
 
+<table>
+<tr>
+<td><strong>Skills</strong><br>how each job is done, one skill per job<br><a href="skills/">skills/</a></td>
+<td><strong>Agents</strong><br>who does it, one agent per recurring job<br><a href="agents/">agents/</a></td>
+<td><strong>Commands</strong><br>one line that starts the work, like /ship<br><a href="commands/">commands/</a></td>
+<td><strong>Hooks</strong><br>runs the right skills when a session starts<br><a href=".codex/hooks.json">hooks</a></td>
+</tr>
+<tr>
+<td><strong>CLI</strong><br>scaffold, serve the MCP, smoke-test the repo<br><a href="docs/QUICK_START.md">quick start</a></td>
+<td><strong>MCP</strong><br>the tools plus the workflow, local only<br><a href="docs/MCP.md">MCP reference</a></td>
+<td><strong>Harnesses</strong><br>the plugin for the harness you already use<br><a href="docs/INTEGRATION.md">integration</a></td>
+<td><strong>Departments</strong><br>how the work is organized, engineering to life<br><a href="docs/departments/">departments</a></td>
+</tr>
+</table>
+
 ## Why Forge Anything
 
 Left to itself, an AI agent takes the shortest path and stops at a draft. It has no rules for what comes after the code, no clean place to start, no way to reach the tools and people it needs, and no way to ship. It gets confused about what to do next, and the work ends at a draft, not at a shipped thing.
