@@ -24,44 +24,98 @@ forge-anything --version
 It prints `Forge Anything v4.3.0` (or newer). Details are in
 [docs/MCP.md](MCP.md).
 
-## Step 2: put the MCP on the internet
+## Step 2: get the MCP an address the chatbot can reach
 
-Web chatbots (Gemini, Claude, ChatGPT) run in their company's cloud,
-so the server must be reachable from the internet over HTTPS. One
-command does it, through your own Cloudflare account:
+There are two paths. Pick the one that matches your chatbot;
+they do different things.
 
-```bash
-export CLOUDFLARE_API_TOKEN=<your-token>
-export CLOUDFLARE_ACCOUNT_ID=<your-account-id>
-forge-anything deploy --domain mcp.example.com
-```
+### Path A: web chatbots (Gemini, Claude, ChatGPT) — `deploy`
 
-It prints the public URL and the bearer token once:
+These chatbots run in their company's cloud, so the server must be
+reachable from the internet over HTTPS. `deploy` does the whole
+thing, through your own Cloudflare account: it creates the tunnel,
+sets the DNS record for your domain, generates the bearer token,
+and runs the MCP server and the tunnel together.
 
-```text
-MCP is live at https://mcp.example.com/mcp
-bearer token (printed once, saved in ~/.config/forge-anything/deploy-forge-anything-mcp.json):
-<64 hex characters>
-```
+1. Put your Cloudflare credentials in the shell:
 
-Save the token. Anyone with it can call the MCP, and the MCP can
-read and write files and run shell commands, so do not publish the
-URL. Full details, including what the Cloudflare token needs and how
-to rotate the bearer token, are in [docs/DEPLOY.md](DEPLOY.md).
+   ```bash
+   export CLOUDFLARE_API_TOKEN=<your-token>
+   export CLOUDFLARE_ACCOUNT_ID=<your-account-id>
+   ```
 
-If the chatbot runs on your own machine (Gemini CLI, Claude Code,
-Codex), you can skip the tunnel and serve it locally instead:
+2. See the plan first, without creating anything:
 
-```bash
-forge-anything mcp --http --port 8931 --auth-token <token>
-```
+   ```bash
+   forge-anything deploy --domain mcp.example.com --dry-run
+   ```
+
+3. Run it for real:
+
+   ```bash
+   forge-anything deploy --domain mcp.example.com
+   ```
+
+4. It prints the public URL and the bearer token once:
+
+   ```text
+   MCP is live at https://mcp.example.com/mcp
+   bearer token (printed once, saved in ~/.config/forge-anything/deploy-forge-anything-mcp.json):
+   <64 hex characters>
+   ```
+
+   Save the token. Anyone with it can call the MCP, and the MCP can
+   read and write files and run shell commands, so do not publish
+   the URL.
+
+5. Keep this terminal open. The command runs the MCP server and the
+   tunnel in the foreground; Ctrl-C stops both, and the chatbot
+   loses the connection. Full details, including what the
+   Cloudflare token needs and how to rotate the bearer token, are
+   in [docs/DEPLOY.md](DEPLOY.md).
+
+### Path B: chatbots on your own machine (Gemini CLI, Claude Code, Codex) — `mcp --http`
+
+`forge-anything mcp --http` on its own is NOT the full thing. It
+only serves the MCP on your own machine, at
+`http://127.0.0.1:8931/mcp`. No tunnel, no domain, no DNS, nothing
+leaves the machine, so a web chatbot cannot reach it. Use it only
+when the chatbot runs on the same machine.
+
+1. Make a token (any long random string; this is the credential
+   the chatbot will send):
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. Start the server with that token:
+
+   ```bash
+   forge-anything mcp --http --auth-token <token>
+   ```
+
+   `--port 8931` is the default, so you can add it or leave it
+   out. The server prints `listening on
+   http://127.0.0.1:8931/mcp (bearer token required)`.
+
+3. Give the chatbot the URL `http://127.0.0.1:8931/mcp` (step 3
+   shows the exact commands).
+
+4. Keep this terminal open. Like `deploy`, the server runs in the
+   foreground; Ctrl-C stops it.
+
+If you later want a web chatbot to use the same machine, switch to
+path A: `deploy` starts its own MCP server and generates its own
+token, so the local server and its token are not reused.
 
 ## Step 3: connect the chatbot
 
-Use the URL from step 2 (`https://mcp.example.com/mcp`) as the MCP
-server URL. The steps below are what each vendor's docs say; the
-menus change often, so when a step no longer matches what you see,
-trust the vendor's page.
+Use the URL from step 2 as the MCP server URL: the deployed URL
+(`https://mcp.example.com/mcp`) for path A, or
+`http://127.0.0.1:8931/mcp` for path B. The steps below are what
+each vendor's docs say; the menus change often, so when a step no
+longer matches what you see, trust the vendor's page.
 
 ### Gemini app (gemini.google.com)
 
