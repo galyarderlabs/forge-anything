@@ -92,7 +92,7 @@ points at a directory that is not a checkout.
 The same server, the same tools, over HTTP instead of stdio:
 
 ```bash
-forge-anything mcp --http --port 8931 --auth-token <token>
+forge-anything mcp --http
 ```
 
 It listens on `127.0.0.1:8931` by default (`--host` to change the
@@ -108,11 +108,14 @@ address, `--port` to change the port) and answers:
 - `GET /health` — `{"status":"ok","server":"forge-anything",...}`,
   no token needed.
 
-The token comes from `--auth-token` or the `FORGE_MCP_TOKEN`
-environment variable. HTTP mode refuses to start without one: an
-unauthenticated endpoint would hand the machine to anyone who reaches
-it. `forge-anything deploy` generates the token for you; see
-[docs/DEPLOY.md](DEPLOY.md).
+The token comes from `--auth-token`, the `FORGE_MCP_TOKEN`
+environment variable, or the saved file
+`~/.config/forge-anything/mcp-token`. With none of those, the CLI
+generates one, saves it to that file, prints it once, and reuses it
+on later runs, so the operator never makes a token by hand. HTTP
+mode always has a token: an unauthenticated endpoint would hand the
+machine to anyone who reaches it. `forge-anything deploy` generates
+the token for you; see [docs/DEPLOY.md](DEPLOY.md).
 
 ### OAuth for browser-based clients
 

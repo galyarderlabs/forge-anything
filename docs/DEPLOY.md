@@ -2,10 +2,12 @@
 
 `forge-anything deploy` puts the MCP server on the internet for any
 user, through that user's own Cloudflare account. Nothing here is tied
-to the maintainer or any one account, domain, or token: you bring your
-own Cloudflare credentials, and the command creates a Cloudflare
-Tunnel, sets the DNS record, generates a bearer token, and runs the
-server plus the tunnel.
+to the maintainer or any one account, domain, or token. You only give
+the domain; the command does the rest:
+
+```bash
+forge-anything deploy --domain mcp.example.com
+```
 
 ## What you need first
 
@@ -13,47 +15,46 @@ server plus the tunnel.
 - `cloudflared` installed
   ([download](https://developers.cloudflare.com/cloudflare-one/connections/connect/downloads/)).
 - A Cloudflare account, with the domain on it.
-- A Cloudflare API token with two permissions:
-  - Account: **Cloudflare Tunnel: Edit**
-  - Zone: **DNS: Edit** (on the zone holding the hostname)
 
-  Create it at
-  <https://dash.cloudflare.com/profile/api-tokens> (Custom token,
-  those two permissions, no other scope needed).
-- Your Cloudflare account ID. It is on the Cloudflare dashboard, on
-  the right of any zone's overview page.
+No API token, no account ID, no key made by hand. The first run
+opens your browser once for the Cloudflare login; after that the
+login is saved on the machine.
 
 ## Run it
 
-Preview the whole plan first (no credentials needed, nothing is
-created):
+Preview the whole plan first (nothing is created):
 
 ```bash
 forge-anything deploy --dry-run --domain mcp.example.com
 ```
 
-Then deploy, with the token and account ID as flags or environment
-variables:
+Then deploy:
 
 ```bash
-export CLOUDFLARE_API_TOKEN=<your-token>
-export CLOUDFLARE_ACCOUNT_ID=<your-account-id>
 forge-anything deploy --domain mcp.example.com
 ```
 
 The command:
 
-1. Generates a bearer token for the MCP server.
-2. Creates a Cloudflare Tunnel named `forge-anything-mcp` for your
-   account (change it with `--name`).
-3. Sets the DNS `CNAME` for the hostname to
-   `<tunnel-id>.cfargotunnel.com` (DNS-only, not proxied).
-4. Saves everything to
-   `~/.config/forge-anything/deploy-<name>.json` (mode 0600).
-5. Writes the cloudflared config to
-   `~/.config/forge-anything/cloudflared-<name>.yml`.
-6. Runs `forge-anything mcp --http` and `cloudflared tunnel run`
-   side by side in the foreground. Stop both with Ctrl-C.
+1. Logs in to Cloudflare once (`cloudflared tunnel login` opens
+   your browser; the certificate lands in
+   `~/.cloudflared/cert.pem`). Skipped when you are already logged
+   in.
+2. Finds the tunnel named `forge-anything-mcp`, or creates it
+   (change the name with `--name`).
+3. Points the hostname at the tunnel (`cloudflared tunnel route
+   dns`: automatic DNS CNAME). A stale login is refreshed once and
+   retried.
+4. Generates a bearer token for the MCP server.
+5. Saves everything to
+   `~/.config/forge-anything/deploy-<name>.json` (mode 0600),
+   writes the cloudflared config to
+   `~/.config/forge-anything/cloudflared-<name>.yml`, and the tokens
+   to `~/.config/forge-anything/deploy-<name>.env` (mode 0600).
+6. Installs and starts two systemd user services (the MCP server
+   and the tunnel), so the MCP keeps running after the terminal
+   closes and across reboots.
+7. Verifies the public URL answers, retrying briefly for DNS.
 
 It prints the public URL and the bearer token once:
 
@@ -65,6 +66,21 @@ bearer token (printed once, saved in ~/.config/forge-anything/deploy-forge-anyth
 
 Save the token. Anyone with it can call the MCP, and the MCP can
 read and write files and run shell commands.
+
+## Manage the services
+
+Deploy installs two systemd user services (default name shown):
+
+```bash
+systemctl --user status forge-anything-mcp forge-anything-mcp-tunnel
+systemctl --user restart forge-anything-mcp
+systemctl --user stop forge-anything-mcp forge-anything-mcp-tunnel
+systemctl --user disable --now forge-anything-mcp forge-anything-mcp-tunnel
+```
+
+To run in the foreground instead (both stop with Ctrl-C), pass
+`--no-service`. On a machine without systemd user services,
+`deploy` falls back to the foreground on its own and says so.
 
 ## Connect a client
 
@@ -111,9 +127,10 @@ The whole flow, from install to a chatbot calling tools, is in
 
 Running `deploy` again with the same `--name` reuses the saved tunnel
 and bearer token instead of creating new ones. To start over with a
-new tunnel and a new token, pass `--force`. To use a different
-hostname under the same name, pass `--force` too; without it the
-command refuses, because the saved deploy belongs to the old hostname.
+new token, pass `--force` (the tunnel is found by name and reused).
+To use a different hostname under the same name, pass `--force` too;
+without it the command refuses, because the saved deploy belongs to
+the old hostname.
 
 ## Rotate the bearer token
 
@@ -121,9 +138,8 @@ command refuses, because the saved deploy belongs to the old hostname.
 forge-anything deploy --domain mcp.example.com --force
 ```
 
-This creates a new tunnel and a new token, updates the DNS record,
-and overwrites the state file. Clients using the old token stop
-working at once.
+This generates a new token and overwrites the state file. Clients
+using the old token stop working at once.
 
 ## Serve over HTTP without the tunnel
 
@@ -132,31 +148,56 @@ your own network (or behind your own reverse proxy) without
 Cloudflare, run the server directly:
 
 ```bash
-forge-anything mcp --http --port 8931 --auth-token <token> --public-url https://mcp.example.com
+forge-anything mcp --http --port 8931 --public-url https://mcp.example.com
 ```
 
-HTTP mode refuses to start without a bearer token (`--auth-token` or
-`FORGE_MCP_TOKEN`). It listens on `127.0.0.1` by default; pass
-`--host 0.0.0.0` only behind a proxy you trust, and never expose it
-without the token. When the server sits behind a proxy or tunnel,
-pass `--public-url` with the public base URL, so the OAuth metadata
-advertises the right address (`deploy` does this for you). Without
-it, the base is derived from each request's Host header. See
-[docs/MCP.md](MCP.md).
+With no token given, the CLI generates one and saves it to
+`~/.config/forge-anything/mcp-token` (mode 0600), prints it once,
+and reuses it on later runs. Pass `--auth-token <token>` or set
+`FORGE_MCP_TOKEN` to use your own instead. It listens on `127.0.0.1`
+by default; pass `--host 0.0.0.0` only behind a proxy you trust, and
+never expose it without the token. When the server sits behind a
+proxy or tunnel, pass `--public-url` with the public base URL, so the
+OAuth metadata advertises the right address (`deploy` does this for
+you). Without it, the base is derived from each request's Host
+header. See [docs/MCP.md](MCP.md).
+
+## The API path (only when you already have a token)
+
+When a Cloudflare API token and account ID are given (flags or
+`CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`), `deploy` uses
+the API instead of the `cloudflared` login: it creates the tunnel,
+its token, and the DNS record over the API, and runs the tunnel with
+the token from the env file. The token needs Account: **Cloudflare
+Tunnel: Edit** and Zone: **DNS: Edit** on the zone holding the
+hostname (create it at
+<https://dash.cloudflare.com/profile/api-tokens>). This path exists
+for scripts and machines that already have a token; the login path
+above is the default.
 
 ## Troubleshooting
 
 - **`cloudflared` is not on PATH.** Install it from the link above,
   then run `deploy` again.
-- **No Cloudflare API token / account ID.** The error names the flag
-  or variable; see "What you need first".
-- **Cloudflare API error (403).** The token lacks one of the two
-  permissions, or the zone is on a different account. Check the token
-  at the link above.
-- **No Cloudflare zone holds the hostname.** The domain is not on
-  your Cloudflare account, or the token cannot see its zone.
-- **The DNS CNAME already exists and points elsewhere.** The command
-  refuses to overwrite it. Delete or change the record in the
-  Cloudflare dashboard first.
+- **Not logged in, and no terminal.** The login needs a browser, so
+  a non-interactive run cannot do it. Run
+  `cloudflared tunnel login` once in a terminal first, or pass
+  `--api-token` and `--account-id` (see "The API path").
+- **Cloudflare rejected the saved login.** `deploy` refreshes the
+  login once and retries. If it still fails, run
+  `cloudflared tunnel login` yourself and try again.
+- **The tunnel credentials file is missing.** The tunnel exists but
+  its credentials are gone (usually `~/.cloudflared` was wiped).
+  Delete the tunnel (`cloudflared tunnel delete <name>`) and run
+  `deploy` again.
+- **The DNS CNAME already exists and points elsewhere.** The
+  command refuses to overwrite it. Delete or change the record in
+  the Cloudflare dashboard first.
 - **The port is in use.** Another server already listens on the MCP
   port (default 8931). Pass `--port <other>` to `deploy`.
+- **The API path: Cloudflare API error (403).** The token lacks one
+  of the two permissions, or the zone is on a different account.
+  Check the token at the link above.
+- **The API path: no Cloudflare zone holds the hostname.** The
+  domain is not on your Cloudflare account, or the token cannot see
+  its zone.

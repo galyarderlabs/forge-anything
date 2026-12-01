@@ -455,22 +455,44 @@ fn deploy_help_and_dry_run() {
     assert!(err.contains("--domain"), "{err}");
 
     // A dry run prints the whole plan and touches nothing: no
-    // credentials, no cloudflared, no state file.
+    // credentials, no cloudflared, no state file. The default plan is
+    // the cloudflared login path (browser once, no API token).
     let dry = run_forge(&["deploy", "--dry-run", "--domain", "mcp.example.com"]);
     assert_eq!(dry.status.code(), Some(0));
     let text = String::from_utf8_lossy(&dry.stdout);
     assert!(text.contains("[dry-run]"), "{text}");
     assert!(text.contains("mcp.example.com"), "{text}");
-    assert!(text.contains("cfd_tunnel"), "{text}");
-    assert!(text.contains("dns_records"), "{text}");
-    assert!(text.contains("<redacted>"), "{text}");
+    assert!(text.contains("tunnel login"), "{text}");
+    assert!(text.contains("tunnel list -o json"), "{text}");
+    assert!(text.contains("tunnel create forge-anything-mcp"), "{text}");
+    assert!(text.contains("tunnel route dns"), "{text}");
+    assert!(text.contains("systemctl --user enable --now"), "{text}");
+    assert!(text.contains("forge-anything-mcp-tunnel"), "{text}");
     assert!(!text.contains("CLOUDFLARE_API_TOKEN"), "{text}");
-    // The MCP child is told the public URL, so the OAuth metadata it
+    // The MCP service is told the public URL, so the OAuth metadata it
     // advertises is the deployed hostname, not the local address.
     assert!(
         text.contains("--public-url https://mcp.example.com"),
         "{text}"
     );
+
+    // With an API token, the dry run shows the API plan instead.
+    let dry_api = run_forge(&[
+        "deploy",
+        "--dry-run",
+        "--domain",
+        "mcp.example.com",
+        "--api-token",
+        "tok",
+        "--account-id",
+        "acc",
+    ]);
+    assert_eq!(dry_api.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&dry_api.stdout);
+    assert!(text.contains("cfd_tunnel"), "{text}");
+    assert!(text.contains("dns_records"), "{text}");
+    assert!(text.contains("<redacted>"), "{text}");
+    assert!(!text.contains("tunnel login"), "{text}");
 }
 
 #[test]

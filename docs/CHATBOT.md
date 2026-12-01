@@ -33,30 +33,27 @@ they do different things.
 
 These chatbots run in their company's cloud, so the server must be
 reachable from the internet over HTTPS. `deploy` does the whole
-thing, through your own Cloudflare account: it creates the tunnel,
-sets the DNS record for your domain, generates the bearer token,
-and runs the MCP server and the tunnel together.
+thing, through your own Cloudflare account: it logs in once (your
+browser opens), creates the tunnel, sets the DNS record for your
+domain, generates the bearer token, and installs the MCP server and
+the tunnel as services that keep running after the terminal closes.
 
-1. Put your Cloudflare credentials in the shell:
-
-   ```bash
-   export CLOUDFLARE_API_TOKEN=<your-token>
-   export CLOUDFLARE_ACCOUNT_ID=<your-account-id>
-   ```
-
-2. See the plan first, without creating anything:
+1. See the plan first, without creating anything:
 
    ```bash
    forge-anything deploy --domain mcp.example.com --dry-run
    ```
 
-3. Run it for real:
+2. Run it:
 
    ```bash
    forge-anything deploy --domain mcp.example.com
    ```
 
-4. It prints the public URL and the bearer token once:
+   The first run opens your browser once for the Cloudflare login.
+   Nothing is typed or exported; the login is saved on the machine.
+
+3. It prints the public URL and the bearer token once:
 
    ```text
    MCP is live at https://mcp.example.com/mcp
@@ -68,11 +65,9 @@ and runs the MCP server and the tunnel together.
    read and write files and run shell commands, so do not publish
    the URL.
 
-5. Keep this terminal open. The command runs the MCP server and the
-   tunnel in the foreground; Ctrl-C stops both, and the chatbot
-   loses the connection. Full details, including what the
-   Cloudflare token needs and how to rotate the bearer token, are
-   in [docs/DEPLOY.md](DEPLOY.md).
+4. Done. The services keep the MCP up; the terminal can close.
+   Full details, including how to stop the services and rotate the
+   bearer token, are in [docs/DEPLOY.md](DEPLOY.md).
 
 ### Path B: chatbots on your own machine (Gemini CLI, Claude Code, Codex) — `mcp --http`
 
@@ -82,28 +77,23 @@ only serves the MCP on your own machine, at
 leaves the machine, so a web chatbot cannot reach it. Use it only
 when the chatbot runs on the same machine.
 
-1. Make a token (any long random string; this is the credential
-   the chatbot will send):
+1. Start the server:
 
    ```bash
-   openssl rand -hex 32
+   forge-anything mcp --http
    ```
 
-2. Start the server with that token:
+   With no token given, the CLI generates one, saves it to
+   `~/.config/forge-anything/mcp-token`, prints it once, and reuses
+   it on later runs. (`--port 8931` is the default; the server
+   prints `listening on http://127.0.0.1:8931/mcp (bearer token
+   required)`.)
 
-   ```bash
-   forge-anything mcp --http --auth-token <token>
-   ```
+2. Give the chatbot the URL `http://127.0.0.1:8931/mcp` (step 3
+   shows the exact commands) and the token from step 1.
 
-   `--port 8931` is the default, so you can add it or leave it
-   out. The server prints `listening on
-   http://127.0.0.1:8931/mcp (bearer token required)`.
-
-3. Give the chatbot the URL `http://127.0.0.1:8931/mcp` (step 3
-   shows the exact commands).
-
-4. Keep this terminal open. Like `deploy`, the server runs in the
-   foreground; Ctrl-C stops it.
+3. Keep this terminal open. The server runs in the foreground;
+   Ctrl-C stops it.
 
 If you later want a web chatbot to use the same machine, switch to
 path A: `deploy` starts its own MCP server and generates its own

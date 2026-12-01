@@ -60,8 +60,11 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 
 /// Run the MCP server. Stdio by default; `--http` serves the same
 /// JSON-RPC over HTTP on `--host` (default 127.0.0.1) and `--port`
-/// (default 8931). HTTP mode always needs a bearer token: `--auth-token`
-/// or the `FORGE_MCP_TOKEN` environment variable. `--public-url <url>`
+/// (default 8931). HTTP mode always needs a bearer token: `--auth-token`,
+/// the `FORGE_MCP_TOKEN` environment variable, or the saved file
+/// `~/.config/forge-anything/mcp-token` — when there is none at all the
+/// CLI generates one and saves it, so the operator never makes a token
+/// by hand. `--public-url <url>`
 /// is the base URL the OAuth metadata advertises (what `deploy`
 /// passes); without it the base is derived from each request's Host
 /// header. `--source <dir>` pins the source checkout; `--help` prints
@@ -176,14 +179,39 @@ pub fn run(args: &[String]) -> ExitCode {
         // HTTP mode always needs a bearer token: the tools can read and
         // write files and run shell commands, so an unauthenticated
         // endpoint would hand the machine to anyone who reaches it.
-        let token = token_arg
+        // The token comes from --auth-token, FORGE_MCP_TOKEN, or the
+        // saved file; when there is none at all the CLI generates one
+        // and saves it, so the operator never makes a token by hand.
+        let token = match token_arg
             .or_else(|| std::env::var("FORGE_MCP_TOKEN").ok())
-            .filter(|t| !t.trim().is_empty());
-        let Some(token) = token else {
-            eprintln!(
-                "forge-anything mcp: --http needs a bearer token: pass --auth-token <token> or set FORGE_MCP_TOKEN. Run `forge-anything deploy` to generate one."
-            );
-            return ExitCode::from(1);
+            .filter(|t| !t.trim().is_empty())
+        {
+            Some(t) => t,
+            None => match crate::token::mcp_token_path()
+                .and_then(|p| crate::token::load_or_generate_token(&p))
+            {
+                Ok((t, generated)) => {
+                    if generated {
+                        if let Ok(p) = crate::token::mcp_token_path() {
+                            eprintln!(
+                                "forge-anything mcp: generated a bearer token, saved in {}:",
+                                p.display()
+                            );
+                            eprintln!("{t}");
+                        }
+                    } else if let Ok(p) = crate::token::mcp_token_path() {
+                        eprintln!(
+                            "forge-anything mcp: using the saved bearer token in {}",
+                            p.display()
+                        );
+                    }
+                    t
+                }
+                Err(e) => {
+                    eprintln!("forge-anything mcp: cannot get a bearer token: {e}");
+                    return ExitCode::from(1);
+                }
+            },
         };
         return crate::http::serve_http(
             std::sync::Arc::new(server),
@@ -2530,8 +2558,9 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --http           Serve JSON-RPC over HTTP instead of stdio\n\
        --host <addr>    HTTP listen address (default 127.0.0.1)\n\
        --port <n>       HTTP listen port (default 8931)\n\
-       --auth-token <t> Bearer token for HTTP mode (or FORGE_MCP_TOKEN);\n\
-                        HTTP mode refuses to start without one\n\
+       --auth-token <t> Bearer token for HTTP mode (or FORGE_MCP_TOKEN,\n\
+                        or the saved file ~/.config/forge-anything/mcp-token;\n\
+                        when there is none, the CLI generates and saves one)\n\
        --public-url <u> Base URL the OAuth metadata advertises\n\
                         (default: derived from each request)\n\
        --help           Show this help\n\

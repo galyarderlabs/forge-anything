@@ -2,34 +2,50 @@
 //!
 //! One command, for any user, with their own Cloudflare account —
 //! nothing here is tied to the maintainer or any one account, domain,
-//! or token. The user brings a Cloudflare API token (with
-//! `Account: Cloudflare Tunnel: Edit` and `Zone: DNS: Edit`) and an
-//! account ID; the command does the rest:
+//! or token. The operator only gives the domain:
 //!
-//! 1. generates a bearer token for the MCP server (or reuses the one in
-//!    the state file),
-//! 2. creates a Cloudflare Tunnel for the account over the API,
-//! 3. sets the DNS `CNAME` for the hostname to
-//!    `<tunnel-id>.cfargotunnel.com` over the API,
-//! 4. writes the state (tunnel, hostname, tokens) to
-//!    `~/.config/forge-anything/deploy-<name>.json` (mode 0600),
-//! 5. runs `forge-anything mcp --http` and `cloudflared tunnel run`
-//!    side by side in the foreground until one of them stops.
+//! ```text
+//! forge-anything deploy --domain mcp.example.com
+//! ```
 //!
-//! `--dry-run` prints every step (API calls as curl commands with the
-//! token redacted, the cloudflared config, the two child commands)
-//! without touching Cloudflare or writing anything. The bearer token is
-//! printed once, at the end of a real deploy, and lives in the state
-//! file: anyone with it can call the MCP, which can read and write
-//! files and run shell commands, so keep it secret.
+//! The command does the rest, in order:
+//!
+//! 1. Cloudflare login, once: `cloudflared tunnel login` opens the
+//!    browser and stores the certificate in `~/.cloudflared/cert.pem`.
+//!    No API token is typed or exported; `--api-token` and
+//!    `--account-id` (or their `CLOUDFLARE_*` variables) switch to the
+//!    API path instead, for users who already have a token.
+//! 2. Finds the named tunnel, or creates it (`cloudflared tunnel
+//!    create`, reusing the saved one by name).
+//! 3. Points the hostname at the tunnel (`cloudflared tunnel route
+//!    dns`: automatic DNS CNAME). A stale login is refreshed once,
+//!    the way `notchfolk-mcp-tunnel setup` does it.
+//! 4. Generates a bearer token for the MCP server (or reuses the one
+//!    in the state file).
+//! 5. Writes the state (tunnel, hostname, tokens) to
+//!    `~/.config/forge-anything/deploy-<name>.json` (mode 0600), the
+//!    cloudflared config, and a 0600 env file with the tokens.
+//! 6. Installs and starts two systemd user services (the MCP server
+//!    and the tunnel), so the MCP keeps running after the terminal
+//!    closes and across reboots. `--no-service` runs both in the
+//!    foreground instead.
+//! 7. Verifies the public URL answers, retrying briefly for DNS.
+//!
+//! `--dry-run` prints every step (the cloudflared commands, the
+//! cloudflared config, the two unit files) without touching
+//! Cloudflare or writing anything. The bearer token is printed once,
+//! at the end of a real deploy, and lives in the state file: anyone
+//! with it can call the MCP, which can read and write files and run
+//! shell commands, so keep it secret.
 
 use crate::http::DEFAULT_PORT;
 use crate::json::{self, Json};
-use crate::token::generate_token;
+use crate::token::{config_dir, generate_token};
 use std::env;
 use std::fs;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const CF_API: &str = "https://api.cloudflare.com/client/v4";
@@ -50,6 +66,17 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum ServiceMode {
+    /// Install the systemd user services when possible, else run in
+    /// the foreground.
+    Auto,
+    /// Install the systemd user services (fail if systemctl is missing).
+    Service,
+    /// Run the MCP server and the tunnel in the foreground.
+    Foreground,
+}
+
 #[derive(Debug)]
 struct DeployArgs {
     help: bool,
@@ -62,6 +89,7 @@ struct DeployArgs {
     cloudflared: String,
     force: bool,
     dry_run: bool,
+    service: ServiceMode,
 }
 
 fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
@@ -76,6 +104,7 @@ fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
         cloudflared: "cloudflared".to_string(),
         force: false,
         dry_run: false,
+        service: ServiceMode::Auto,
     };
     let mut i = 0;
     while i < args.len() {
@@ -84,6 +113,8 @@ fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
             "--help" | "-h" => parsed.help = true,
             "--force" | "-f" => parsed.force = true,
             "--dry-run" => parsed.dry_run = true,
+            "--service" => parsed.service = ServiceMode::Service,
+            "--no-service" => parsed.service = ServiceMode::Foreground,
             "--domain" => {
                 i += 1;
                 parsed.domain = take_string(args, i, "--domain")?;
@@ -189,6 +220,40 @@ fn sanitize_name(name: &str) -> Result<String, String> {
     Ok(cleaned)
 }
 
+/// How Cloudflare is reached: an API token the operator already has,
+/// or the `cloudflared` login (browser once, no token typed).
+enum CfCreds {
+    Api { token: String, account_id: String },
+    Cloudflared,
+}
+
+/// An API token plus an account ID, from flags or the environment,
+/// means the API path. Anything less than both is an error, so a
+/// half-configured token never silently falls through to the login
+/// path. No token at all means the `cloudflared` login path.
+fn resolve_creds(args: &DeployArgs) -> Result<CfCreds, String> {
+    let token = args
+        .api_token
+        .clone()
+        .or_else(|| env::var("CLOUDFLARE_API_TOKEN").ok())
+        .filter(|t| !t.trim().is_empty());
+    let account = args
+        .account_id
+        .clone()
+        .or_else(|| env::var("CLOUDFLARE_ACCOUNT_ID").ok())
+        .filter(|t| !t.trim().is_empty());
+    match (token, account) {
+        (Some(token), Some(account_id)) => Ok(CfCreds::Api { token, account_id }),
+        (None, None) => Ok(CfCreds::Cloudflared),
+        (Some(_), None) => Err(
+            "a Cloudflare API token was given but no account ID: pass --account-id <id> or set CLOUDFLARE_ACCOUNT_ID (or drop the token and let deploy use the cloudflared login instead)".to_string(),
+        ),
+        (None, Some(_)) => Err(
+            "a Cloudflare account ID was given but no API token: pass --api-token <token> or set CLOUDFLARE_API_TOKEN (or drop the account ID and let deploy use the cloudflared login instead)".to_string(),
+        ),
+    }
+}
+
 fn run_deploy(args: &DeployArgs) -> ExitCode {
     // A dry run prints the whole plan and needs no credentials, no
     // cloudflared, and no saved deploy.
@@ -196,34 +261,10 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
         print_dry_run(args);
         return ExitCode::from(0);
     }
-    let api_token = match args
-        .api_token
-        .clone()
-        .or_else(|| env::var("CLOUDFLARE_API_TOKEN").ok())
-        .filter(|t| !t.trim().is_empty())
-    {
-        Some(t) => t,
-        None => {
-            eprintln!(
-                "forge-anything deploy: no Cloudflare API token. Pass --api-token <token> or set CLOUDFLARE_API_TOKEN.\n\
-                 Create one at https://dash.cloudflare.com/profile/api-tokens with these permissions:\n\
-                 Account: Cloudflare Tunnel: Edit, and Zone: DNS: Edit on the zone holding the hostname."
-            );
-            return ExitCode::from(1);
-        }
-    };
-    let account_id = match args
-        .account_id
-        .clone()
-        .or_else(|| env::var("CLOUDFLARE_ACCOUNT_ID").ok())
-        .filter(|t| !t.trim().is_empty())
-    {
-        Some(t) => t,
-        None => {
-            eprintln!(
-                "forge-anything deploy: no Cloudflare account ID. Pass --account-id <id> or set CLOUDFLARE_ACCOUNT_ID.\n\
-                 It is on the Cloudflare dashboard, on the right of any zone's overview page."
-            );
+    let creds = match resolve_creds(args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("forge-anything deploy: {e}");
             return ExitCode::from(1);
         }
     };
@@ -264,7 +305,7 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
 
     let tunnel_id;
     let mcp_token;
-    let tunnel_token;
+    let tunnel_token: Option<String>;
     if let Some(state) = existing {
         tunnel_id = state.tunnel_id;
         mcp_token = state.mcp_token;
@@ -282,25 +323,67 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
             return ExitCode::from(1);
         }
         mcp_token = generate_token();
-        match create_tunnel(&api_token, &account_id, &args.name) {
-            Ok(id) => tunnel_id = id,
-            Err(e) => {
-                eprintln!("forge-anything deploy: cannot create the tunnel: {e}");
-                return ExitCode::from(1);
+        match &creds {
+            CfCreds::Api { token, account_id } => {
+                match create_tunnel(token, account_id, &args.name) {
+                    Ok(id) => tunnel_id = id,
+                    Err(e) => {
+                        eprintln!("forge-anything deploy: cannot create the tunnel: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+                match create_tunnel_token(token, account_id, &tunnel_id) {
+                    Ok(t) => tunnel_token = Some(t),
+                    Err(e) => {
+                        eprintln!("forge-anything deploy: cannot create the tunnel token: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+                match ensure_dns(token, &args.domain, &tunnel_id) {
+                    Ok(()) => {}
+                    Err(e) => {
+                        eprintln!("forge-anything deploy: cannot set the DNS record: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
             }
-        }
-        match create_tunnel_token(&api_token, &account_id, &tunnel_id) {
-            Ok(t) => tunnel_token = t,
-            Err(e) => {
-                eprintln!("forge-anything deploy: cannot create the tunnel token: {e}");
-                return ExitCode::from(1);
-            }
-        }
-        match ensure_dns(&api_token, &args.domain, &tunnel_id) {
-            Ok(()) => {}
-            Err(e) => {
-                eprintln!("forge-anything deploy: cannot set the DNS record: {e}");
-                return ExitCode::from(1);
+            CfCreds::Cloudflared => {
+                if let Err(e) = ensure_cloudflared_login(&args.cloudflared) {
+                    eprintln!("forge-anything deploy: {e}");
+                    return ExitCode::from(1);
+                }
+                match find_or_create_tunnel_cli(&args.cloudflared, &args.name) {
+                    Ok(id) => tunnel_id = id,
+                    Err(e) => {
+                        eprintln!("forge-anything deploy: cannot create the tunnel: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+                match route_dns_cli(&args.cloudflared, &tunnel_id, &args.domain) {
+                    Ok(()) => {}
+                    Err(e) => {
+                        eprintln!("forge-anything deploy: cannot set the DNS record: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+                tunnel_token = None;
+                let creds_file = match cloudflared_credentials_path(&tunnel_id) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        eprintln!("forge-anything deploy: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                if !creds_file.exists() {
+                    eprintln!(
+                        "forge-anything deploy: the tunnel credentials file {} is missing; recreate the tunnel with:\n  {} tunnel delete {} && forge-anything deploy --domain {}",
+                        creds_file.display(),
+                        args.cloudflared,
+                        args.name,
+                        args.domain
+                    );
+                    return ExitCode::from(1);
+                }
             }
         }
         let state = DeployState {
@@ -325,12 +408,39 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let config = cloudflared_config(&tunnel_id, &args.domain, &args.host, args.port);
+    let creds_file = match &tunnel_token {
+        Some(_) => None,
+        None => match cloudflared_credentials_path(&tunnel_id) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!("forge-anything deploy: {e}");
+                return ExitCode::from(1);
+            }
+        },
+    };
+    let config = cloudflared_config(
+        &tunnel_id,
+        &args.domain,
+        &args.host,
+        args.port,
+        creds_file.as_deref(),
+    );
     if let Err(e) = fs::write(&config_path, &config) {
         eprintln!(
             "forge-anything deploy: cannot write {}: {e}",
             config_path.display()
         );
+        return ExitCode::from(1);
+    }
+    let env_path = match env_path(&args.name) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("forge-anything deploy: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    if let Err(e) = write_env_file(&env_path, &mcp_token, tunnel_token.as_deref()) {
+        eprintln!("forge-anything deploy: {e}");
         return ExitCode::from(1);
     }
 
@@ -345,62 +455,165 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
         "Browser clients (Gemini web, Claude web, ChatGPT) connect with OAuth at the same URL;"
     );
     println!("the authorize screen asks for this token as the secret.");
-    println!("starting the MCP server and the tunnel (Ctrl-C stops both)...");
-    run_children(args, &config_path, &mcp_token, &tunnel_token)
+
+    match args.service {
+        ServiceMode::Foreground => {
+            println!("starting the MCP server and the tunnel (Ctrl-C stops both)...");
+            let children =
+                match spawn_children(args, &config_path, &mcp_token, tunnel_token.as_deref()) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("forge-anything deploy: {e}");
+                        return ExitCode::from(2);
+                    }
+                };
+            verify_public(&args.domain);
+            watch_children(children)
+        }
+        mode => match install_services(args, &config_path, &env_path) {
+            Ok(true) => {
+                println!(
+                    "installed as user services: {} and {} (systemctl --user status <name> to check, --stop to stop).",
+                    mcp_unit_name(&args.name),
+                    tunnel_unit_name(&args.name)
+                );
+                verify_public(&args.domain);
+                ExitCode::from(0)
+            }
+            Ok(false) => {
+                println!(
+                    "systemd user services are not available here; running in the foreground instead (pass --no-service to always do this)."
+                );
+                println!("starting the MCP server and the tunnel (Ctrl-C stops both)...");
+                let children =
+                    match spawn_children(args, &config_path, &mcp_token, tunnel_token.as_deref()) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            eprintln!("forge-anything deploy: {e}");
+                            return ExitCode::from(2);
+                        }
+                    };
+                verify_public(&args.domain);
+                watch_children(children)
+            }
+            Err(e) => {
+                if mode == ServiceMode::Service {
+                    eprintln!("forge-anything deploy: cannot install the services: {e}");
+                    ExitCode::from(1)
+                } else {
+                    println!(
+                        "could not install the services ({e}); running in the foreground instead."
+                    );
+                    println!("starting the MCP server and the tunnel (Ctrl-C stops both)...");
+                    let children = match spawn_children(
+                        args,
+                        &config_path,
+                        &mcp_token,
+                        tunnel_token.as_deref(),
+                    ) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            eprintln!("forge-anything deploy: {e}");
+                            return ExitCode::from(2);
+                        }
+                    };
+                    verify_public(&args.domain);
+                    watch_children(children)
+                }
+            }
+        },
+    }
 }
 
-/// Print the whole plan without doing any of it: every API call as the
-/// curl command it would run (token redacted), the cloudflared config,
-/// and the two child commands.
+/// Print the whole plan without doing any of it. The default plan
+/// uses the `cloudflared` login (browser once, no API token); passing
+/// `--api-token` switches to the API plan (calls shown as curl with
+/// the token redacted).
 fn print_dry_run(args: &DeployArgs) {
     println!("[dry-run] no tunnel, DNS record, key, or file is created.");
-    println!("[dry-run] 1. create the tunnel (Cloudflare API):");
-    println!(
-        "  curl -sS -H \"Authorization: Bearer <redacted>\" -H \"Content-Type: application/json\" -X POST -d '{{\"name\":\"{}\"}}' {CF_API}/accounts/<account-id>/cfd_tunnel",
-        args.name
-    );
-    println!("[dry-run] 2. create the tunnel token (Cloudflare API):");
-    println!(
-        "  curl -sS -H \"Authorization: Bearer <redacted>\" -X POST {CF_API}/accounts/<account-id>/cfd_tunnel/<tunnel-id>/token"
-    );
-    println!("[dry-run] 3. set the DNS CNAME (Cloudflare API):");
-    println!(
-        "  curl -sS -H \"Authorization: Bearer <redacted>\" -H \"Content-Type: application/json\" -X POST -d '{{\"type\":\"CNAME\",\"name\":\"{}\",\"content\":\"<tunnel-id>.cfargotunnel.com\",\"ttl\":1,\"proxied\":false}}' {CF_API}/zones/<zone-id>/dns_records",
-        args.domain
-    );
+    let api = args.api_token.is_some()
+        || env::var("CLOUDFLARE_API_TOKEN")
+            .map(|t| !t.trim().is_empty())
+            .unwrap_or(false);
+    if api {
+        println!("[dry-run] 1. create the tunnel (Cloudflare API):");
+        println!(
+            "  curl -sS -H \"Authorization: Bearer <redacted>\" -H \"Content-Type: application/json\" -X POST -d '{{\"name\":\"{}\"}}' {CF_API}/accounts/<account-id>/cfd_tunnel",
+            args.name
+        );
+        println!("[dry-run] 2. create the tunnel token (Cloudflare API):");
+        println!(
+            "  curl -sS -H \"Authorization: Bearer <redacted>\" -X POST {CF_API}/accounts/<account-id>/cfd_tunnel/<tunnel-id>/token"
+        );
+        println!("[dry-run] 3. set the DNS CNAME (Cloudflare API):");
+        println!(
+            "  curl -sS -H \"Authorization: Bearer <redacted>\" -H \"Content-Type: application/json\" -X POST -d '{{\"type\":\"CNAME\",\"name\":\"{}\",\"content\":\"<tunnel-id>.cfargotunnel.com\",\"ttl\":1,\"proxied\":false}}' {CF_API}/zones/<zone-id>/dns_records",
+            args.domain
+        );
+    } else {
+        println!("[dry-run] 1. Cloudflare login (browser opens once, only if not logged in yet):");
+        println!("  {} tunnel login", args.cloudflared);
+        println!("[dry-run] 2. find the named tunnel, or create it:");
+        println!("  {} tunnel list -o json", args.cloudflared);
+        println!("  {} tunnel create {}", args.cloudflared, args.name);
+        println!("[dry-run] 3. point the hostname at the tunnel (automatic DNS):");
+        println!(
+            "  {} tunnel route dns <tunnel-id> {}",
+            args.cloudflared, args.domain
+        );
+    }
     println!(
         "[dry-run] 4. write the cloudflared config to {}",
         config_path(&args.name)
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "<config dir>".to_string())
     );
-    println!("[dry-run] 5. run the MCP server and the tunnel:");
     println!(
-        "  forge-anything mcp --http --host {} --port {} --auth-token <generated> --public-url https://{}",
-        args.host, args.port, args.domain
+        "[dry-run] 5. install and start the user services (or run in the foreground with --no-service):"
     );
     println!(
-        "  {} tunnel --config <config> run --token <tunnel-token>",
-        args.cloudflared
+        "  {}",
+        systemd_unit_dir()
+            .map(|d| d
+                .join(format!("{}.service", mcp_unit_name(&args.name)))
+                .display()
+                .to_string())
+            .unwrap_or_else(|_| "<systemd dir>".to_string())
+    );
+    println!(
+        "  {}",
+        systemd_unit_dir()
+            .map(|d| d
+                .join(format!("{}.service", tunnel_unit_name(&args.name)))
+                .display()
+                .to_string())
+            .unwrap_or_else(|_| "<systemd dir>".to_string())
+    );
+    println!("  systemctl --user daemon-reload");
+    println!(
+        "  systemctl --user enable --now {} {}",
+        mcp_unit_name(&args.name),
+        tunnel_unit_name(&args.name)
+    );
+    println!("[dry-run] 6. verify https://{}/mcp answers", args.domain);
+    println!(
+        "[dry-run] the MCP server runs as: forge-anything mcp --http --host {} --port {} --public-url https://{}",
+        args.host, args.port, args.domain
     );
 }
 
-/// Run the MCP server and cloudflared side by side. When either child
-/// stops, stop the other and exit with the first child's code.
-fn run_children(
+/// Start the MCP server and cloudflared side by side, returning both
+/// children so the caller can verify the public URL before watching
+/// them.
+fn spawn_children(
     args: &DeployArgs,
     config_path: &Path,
     mcp_token: &str,
-    tunnel_token: &str,
-) -> ExitCode {
-    let exe = match env::current_exe() {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("forge-anything deploy: cannot find the forge-anything binary: {e}");
-            return ExitCode::from(2);
-        }
-    };
-    let mut mcp = match Command::new(&exe)
+    tunnel_token: Option<&str>,
+) -> Result<(Child, Child), String> {
+    let exe =
+        env::current_exe().map_err(|e| format!("cannot find the forge-anything binary: {e}"))?;
+    let mcp = Command::new(&exe)
         .arg("mcp")
         .arg("--http")
         .arg("--host")
@@ -415,33 +628,28 @@ fn run_children(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("forge-anything deploy: cannot start the MCP server: {e}");
-            return ExitCode::from(2);
-        }
-    };
-    let mut tunnel = match Command::new(&args.cloudflared)
+        .map_err(|e| format!("cannot start the MCP server: {e}"))?;
+    let mut tunnel_cmd = Command::new(&args.cloudflared);
+    tunnel_cmd
         .arg("tunnel")
         .arg("--config")
         .arg(config_path)
         .arg("run")
-        .arg("--token")
-        .arg(tunnel_token)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    if let Some(t) = tunnel_token {
+        tunnel_cmd.arg("--token").arg(t);
+    }
+    let tunnel = tunnel_cmd
         .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("forge-anything deploy: cannot start cloudflared: {e}");
-            let _ = mcp.kill();
-            let _ = mcp.wait();
-            return ExitCode::from(2);
-        }
-    };
+        .map_err(|e| format!("cannot start cloudflared: {e}"))?;
+    Ok((mcp, tunnel))
+}
+
+/// Watch two children; when either stops, stop the other and exit
+/// with the first child's code.
+fn watch_children((mut mcp, mut tunnel): (Child, Child)) -> ExitCode {
     loop {
         match mcp.try_wait() {
             Ok(Some(status)) => {
@@ -476,16 +684,412 @@ fn run_children(
 }
 
 /// The cloudflared config for one deploy: route the hostname to the
-/// local MCP server, and answer 404 for anything else.
-fn cloudflared_config(tunnel_id: &str, hostname: &str, host: &str, port: u16) -> String {
-    format!(
-        "tunnel: {tunnel_id}\n\
-         \n\
+/// local MCP server, and answer 404 for anything else. The
+/// `cloudflared` login path adds the tunnel's credentials file, so
+/// `cloudflared tunnel run` needs no token argument; the API path
+/// leaves it out and passes the token instead.
+fn cloudflared_config(
+    tunnel_id: &str,
+    hostname: &str,
+    host: &str,
+    port: u16,
+    credentials_file: Option<&Path>,
+) -> String {
+    let mut out = format!("tunnel: {tunnel_id}\n");
+    if let Some(f) = credentials_file {
+        out.push_str(&format!("credentials-file: {}\n", f.display()));
+    }
+    out.push_str(&format!(
+        "\n\
          ingress:\n\
          \x20 - hostname: {hostname}\n\
          \x20   service: http://{host}:{port}\n\
          \x20 - service: http_status:404\n"
+    ));
+    out
+}
+
+/// The user's home dir (`$HOME`).
+fn home_dir() -> Result<PathBuf, String> {
+    env::var("HOME")
+        .map(PathBuf::from)
+        .map_err(|_| "HOME is not set".to_string())
+}
+
+/// The `cloudflared` login certificate: present means the machine is
+/// already logged in to Cloudflare.
+fn cloudflared_cert_path() -> Result<PathBuf, String> {
+    Ok(home_dir()?.join(".cloudflared").join("cert.pem"))
+}
+
+/// The credentials file `cloudflared tunnel create` writes for one
+/// tunnel.
+fn cloudflared_credentials_path(tunnel_id: &str) -> Result<PathBuf, String> {
+    Ok(home_dir()?
+        .join(".cloudflared")
+        .join(format!("{tunnel_id}.json")))
+}
+
+/// Run a `cloudflared` command and capture its output as text.
+fn run_cloudflared(cloudflared: &str, args: &[&str]) -> Result<(String, String, bool), String> {
+    let out = Command::new(cloudflared)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run '{cloudflared}': {e}"))?;
+    Ok((
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        out.status.success(),
+    ))
+}
+
+/// Make sure the machine is logged in to Cloudflare. A missing
+/// certificate opens the browser once (`cloudflared tunnel login`);
+/// that needs a terminal, so a non-interactive run says so instead of
+/// hanging.
+fn ensure_cloudflared_login(cloudflared: &str) -> Result<(), String> {
+    let cert = cloudflared_cert_path()?;
+    if cert.exists() {
+        return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err(format!(
+            "not logged in to Cloudflare (no {}). Run `{} tunnel login` once in a terminal, or pass --api-token <token> --account-id <id> instead.",
+            cert.display(),
+            cloudflared
+        ));
+    }
+    println!("Cloudflare login (opens your browser once)...");
+    let status = Command::new(cloudflared)
+        .arg("tunnel")
+        .arg("login")
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .map_err(|e| format!("cannot run '{cloudflared} tunnel login': {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Cloudflare login failed".to_string())
+    }
+}
+
+/// The tunnel id for a name in `cloudflared tunnel list -o json`
+/// output: a JSON array of objects with `name` and `id`.
+fn parse_tunnel_list(output: &str, name: &str) -> Option<String> {
+    let doc = json::parse(output).ok()?;
+    let Json::Arr(tunnels) = doc else {
+        return None;
+    };
+    for tunnel in &tunnels {
+        let t_name = tunnel.get("name").and_then(Json::as_str).unwrap_or("");
+        if t_name == name {
+            return tunnel
+                .get("id")
+                .and_then(Json::as_str)
+                .map(|s| s.to_string());
+        }
+    }
+    None
+}
+
+/// The tunnel id `cloudflared tunnel create` prints:
+/// `Created tunnel <name> with id <uuid>`.
+fn parse_created_tunnel_id(output: &str) -> Option<String> {
+    let marker = "Created tunnel ";
+    let start = output.find(marker)? + marker.len();
+    let rest = &output[start..];
+    let id_start = rest.find("with id ")? + "with id ".len();
+    let id = rest[id_start..]
+        .chars()
+        .take_while(|c| c.is_ascii_hexdigit() || *c == '-')
+        .collect::<String>();
+    if id.len() == 36 { Some(id) } else { None }
+}
+
+/// Find the named tunnel, or create it. `create` prints the id, and a
+/// second list is the fallback when the print cannot be parsed.
+fn find_or_create_tunnel_cli(cloudflared: &str, name: &str) -> Result<String, String> {
+    let (out, err, ok) = run_cloudflared(cloudflared, &["tunnel", "list", "-o", "json"])?;
+    if !ok {
+        return Err(format!("cloudflared tunnel list failed: {err}{out}"));
+    }
+    if let Some(id) = parse_tunnel_list(&out, name) {
+        return Ok(id);
+    }
+    let (out, err, ok) = run_cloudflared(cloudflared, &["tunnel", "create", name])?;
+    if !ok {
+        return Err(format!("cloudflared tunnel create failed: {err}{out}"));
+    }
+    if let Some(id) = parse_created_tunnel_id(&format!("{out}\n{err}")) {
+        return Ok(id);
+    }
+    let (out, err, ok) = run_cloudflared(cloudflared, &["tunnel", "list", "-o", "json"])?;
+    if !ok {
+        return Err(format!("cloudflared tunnel list failed: {err}{out}"));
+    }
+    parse_tunnel_list(&out, name).ok_or_else(|| "could not create or find the tunnel".to_string())
+}
+
+/// Point the hostname at the tunnel (automatic DNS CNAME). A stale
+/// login shows up as an authentication error; refresh it once and
+/// retry, the way `notchfolk-mcp-tunnel setup` does it. The old
+/// certificate is kept as a backup when the refresh fails.
+fn route_dns_cli(cloudflared: &str, tunnel_id: &str, hostname: &str) -> Result<(), String> {
+    let (out, err, ok) = run_cloudflared(
+        cloudflared,
+        &["tunnel", "route", "dns", tunnel_id, hostname],
+    )?;
+    if ok {
+        if !out.trim().is_empty() {
+            println!("{out}");
+        }
+        return Ok(());
+    }
+    let combined = format!("{out}\n{err}");
+    if combined.to_lowercase().contains("authentication error") {
+        let cert = cloudflared_cert_path()?;
+        let backup = cert.with_extension(format!("backup-{}", now_unix()));
+        if cert.exists() {
+            let _ = fs::rename(&cert, &backup);
+            println!("Cloudflare rejected the saved login; opening the browser to refresh access.");
+        }
+        match ensure_cloudflared_login(cloudflared) {
+            Ok(()) => {
+                let (out, err, ok) = run_cloudflared(
+                    cloudflared,
+                    &["tunnel", "route", "dns", tunnel_id, hostname],
+                )?;
+                if ok {
+                    return Ok(());
+                }
+                Err(format!(
+                    "could not create the DNS record for {hostname}: {out}{err}"
+                ))
+            }
+            Err(e) => {
+                if !cert.exists() && backup.exists() {
+                    let _ = fs::rename(&backup, &cert);
+                }
+                Err(format!(
+                    "{e}; the previous certificate is preserved at {}",
+                    backup.display()
+                ))
+            }
+        }
+    } else {
+        Err(format!(
+            "could not create the DNS record for {hostname}: {combined}"
+        ))
+    }
+}
+
+/// The env file for one deploy: the tokens the services read. Mode
+/// 0600; the MCP token is always there, the tunnel token only on the
+/// API path (the `cloudflared` login path uses the credentials file).
+fn env_path(name: &str) -> Result<PathBuf, String> {
+    Ok(config_dir()?.join(format!("deploy-{name}.env")))
+}
+
+fn write_env_file(path: &Path, mcp_token: &str, tunnel_token: Option<&str>) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    let mut text = format!("FORGE_MCP_TOKEN={mcp_token}\n");
+    if let Some(t) = tunnel_token {
+        text.push_str(&format!("TUNNEL_TOKEN={t}\n"));
+    }
+    fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+/// The systemd user unit dir: `$XDG_CONFIG_HOME/systemd/user` or
+/// `~/.config/systemd/user`.
+fn systemd_unit_dir() -> Result<PathBuf, String> {
+    if let Ok(dir) = env::var("XDG_CONFIG_HOME") {
+        if !dir.is_empty() {
+            return Ok(PathBuf::from(dir).join("systemd").join("user"));
+        }
+    }
+    Ok(home_dir()?.join(".config").join("systemd").join("user"))
+}
+
+/// The MCP service name: `forge-anything-mcp` for the default deploy,
+/// `forge-anything-mcp-<name>` for any other.
+fn mcp_unit_name(name: &str) -> String {
+    if name == "forge-anything-mcp" {
+        "forge-anything-mcp".to_string()
+    } else {
+        format!("forge-anything-mcp-{name}")
+    }
+}
+
+/// The tunnel service name: `forge-anything-mcp-tunnel` for the
+/// default deploy, `forge-anything-mcp-<name>-tunnel` otherwise.
+fn tunnel_unit_name(name: &str) -> String {
+    format!("{}-tunnel", mcp_unit_name(name))
+}
+
+/// The MCP service: runs the server on loopback, reads its token from
+/// the env file, restarts on failure.
+fn mcp_unit(exe: &Path, args: &DeployArgs, env_path: &Path) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Forge Anything MCP server ({})\n\
+         \n\
+         [Service]\n\
+         ExecStart={} mcp --http --host {} --port {} --public-url https://{}\n\
+         EnvironmentFile={}\n\
+         Restart=on-failure\n\
+         \n\
+         [Install]\n\
+         WantedBy=default.target\n",
+        args.name,
+        exe.display(),
+        args.host,
+        args.port,
+        args.domain,
+        env_path.display()
     )
+}
+
+/// The tunnel service: runs cloudflared from the deploy config,
+/// after the MCP service, restarts on failure. The tunnel credential
+/// comes from the config's credentials file (login path) or the
+/// TUNNEL_TOKEN in the env file (API path).
+fn tunnel_unit(args: &DeployArgs, config_path: &Path, env_path: &Path) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Cloudflare Tunnel for Forge Anything MCP ({})\n\
+         After={}.service\n\
+         \n\
+         [Service]\n\
+         ExecStart=/usr/bin/env {} tunnel --config {} run\n\
+         EnvironmentFile={}\n\
+         Restart=on-failure\n\
+         \n\
+         [Install]\n\
+         WantedBy=default.target\n",
+        args.name,
+        mcp_unit_name(&args.name),
+        args.cloudflared,
+        config_path.display(),
+        env_path.display()
+    )
+}
+
+/// `systemctl --user <args>`; true when it exits 0.
+fn systemctl_user(args: &[&str]) -> bool {
+    Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Install and start the two user services. Returns true when they
+/// are installed and running, false when systemd user services are
+/// not available here (the caller falls back to the foreground).
+fn install_services(
+    args: &DeployArgs,
+    config_path: &Path,
+    env_path: &Path,
+) -> Result<bool, String> {
+    let exe =
+        env::current_exe().map_err(|e| format!("cannot find the forge-anything binary: {e}"))?;
+    if !systemctl_user(&["--version"]) {
+        return Ok(false);
+    }
+    let dir = systemd_unit_dir()?;
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let mcp_path = dir.join(format!("{}.service", mcp_unit_name(&args.name)));
+    let tunnel_path = dir.join(format!("{}.service", tunnel_unit_name(&args.name)));
+    fs::write(&mcp_path, mcp_unit(&exe, args, env_path))
+        .map_err(|e| format!("cannot write {}: {e}", mcp_path.display()))?;
+    fs::write(&tunnel_path, tunnel_unit(args, config_path, env_path))
+        .map_err(|e| format!("cannot write {}: {e}", tunnel_path.display()))?;
+    if !systemctl_user(&["daemon-reload"]) {
+        return Ok(false);
+    }
+    let mcp_unit = mcp_unit_name(&args.name);
+    let tunnel_unit = tunnel_unit_name(&args.name);
+    if !systemctl_user(&["enable", "--now", &mcp_unit, &tunnel_unit]) {
+        return Err(format!(
+            "systemctl --user enable --now {mcp_unit} {tunnel_unit} failed"
+        ));
+    }
+    // Best effort: keep the services running after logout and reboot.
+    // A failure here is only a note; the services still run now.
+    let user = env::var("USER").unwrap_or_default();
+    if !user.is_empty() {
+        let lingered = Command::new("loginctl")
+            .arg("enable-linger")
+            .arg(&user)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !lingered {
+            println!(
+                "note: loginctl enable-linger {user} did not run; the services stop when you log out unless linger is on."
+            );
+        }
+    }
+    Ok(true)
+}
+
+/// The HTTP code curl reports for a URL, or -1 when curl cannot reach
+/// it at all.
+fn curl_code(url: &str) -> i32 {
+    let out = Command::new("curl")
+        .arg("-sS")
+        .arg("--max-time")
+        .arg("5")
+        .arg("-o")
+        .arg("/dev/null")
+        .arg("-w")
+        .arg("%{http_code}")
+        .arg(url)
+        .stdin(Stdio::null())
+        .output();
+    match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(-1),
+        Err(_) => -1,
+    }
+}
+
+/// Check the public URL answers: the health endpoint and the OAuth
+/// discovery document. DNS and the tunnel take a moment, so retry
+/// briefly; a failure is a note, not a deploy failure, since the
+/// services keep running and DNS catches up.
+fn verify_public(domain: &str) {
+    let health = format!("https://{domain}/health");
+    let metadata = format!("https://{domain}/.well-known/oauth-protected-resource/mcp");
+    for _ in 0..6 {
+        if curl_code(&health) == 200 && curl_code(&metadata) == 200 {
+            println!("verified: https://{domain}/mcp answers");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+    println!(
+        "note: https://{domain}/mcp does not answer yet (DNS or the tunnel may still be coming up). Check with: curl -sS https://{domain}/health"
+    );
 }
 
 fn now_unix() -> u64 {
@@ -496,25 +1100,17 @@ fn now_unix() -> u64 {
 }
 
 /// The deploy state: tunnel, hostname, and both tokens. Saved under the
-/// user's config dir, mode 0600, never in the repo.
+/// user's config dir, mode 0600, never in the repo. `tunnel_token` is
+/// set on the API path only; the `cloudflared` login path runs the
+/// tunnel from its credentials file instead.
 struct DeployState {
     tunnel_id: String,
     tunnel_name: String,
     hostname: String,
     port: u16,
     mcp_token: String,
-    tunnel_token: String,
+    tunnel_token: Option<String>,
     created_at: u64,
-}
-
-fn config_dir() -> Result<PathBuf, String> {
-    if let Ok(dir) = env::var("XDG_CONFIG_HOME") {
-        if !dir.is_empty() {
-            return Ok(PathBuf::from(dir).join("forge-anything"));
-        }
-    }
-    let home = env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
-    Ok(PathBuf::from(home).join(".config").join("forge-anything"))
 }
 
 fn state_path(name: &str) -> Result<PathBuf, String> {
@@ -530,15 +1126,18 @@ fn save_state(path: &Path, state: &DeployState) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
-    let doc = json::obj(vec![
+    let mut pairs: Vec<(&str, Json)> = vec![
         ("tunnel_id", Json::Str(state.tunnel_id.clone())),
         ("tunnel_name", Json::Str(state.tunnel_name.clone())),
         ("hostname", Json::Str(state.hostname.clone())),
         ("port", Json::Num(state.port as f64)),
         ("mcp_token", Json::Str(state.mcp_token.clone())),
-        ("tunnel_token", Json::Str(state.tunnel_token.clone())),
-        ("created_at", Json::Num(state.created_at as f64)),
-    ]);
+    ];
+    if let Some(t) = &state.tunnel_token {
+        pairs.push(("tunnel_token", Json::Str(t.clone())));
+    }
+    pairs.push(("created_at", Json::Num(state.created_at as f64)));
+    let doc = json::obj(pairs);
     fs::write(path, doc.to_string_compact())
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     #[cfg(unix)]
@@ -566,7 +1165,7 @@ fn load_state(path: &Path) -> Result<DeployState, String> {
             })
             .unwrap_or(DEFAULT_PORT),
         mcp_token: get("mcp_token").ok_or("state is missing mcp_token")?,
-        tunnel_token: get("tunnel_token").ok_or("state is missing tunnel_token")?,
+        tunnel_token: get("tunnel_token"),
         created_at: doc
             .get("created_at")
             .and_then(|v| match v {
@@ -763,23 +1362,30 @@ const DEPLOY_HELP: &str = "forge-anything deploy: put the MCP server on the inte
        --name <name>     Tunnel and deploy name (default forge-anything-mcp)\n\
        --port <n>        Local MCP port (default 8931)\n\
        --host <addr>     Local MCP listen address (default 127.0.0.1)\n\
-       --api-token <t>   Cloudflare API token (or CLOUDFLARE_API_TOKEN)\n\
-       --account-id <id> Cloudflare account ID (or CLOUDFLARE_ACCOUNT_ID)\n\
+       --api-token <t>   Cloudflare API token (or CLOUDFLARE_API_TOKEN);\n\
+                         without it, deploy uses the cloudflared login\n\
+                         (browser opens once) instead\n\
+       --account-id <id> Cloudflare account ID (or CLOUDFLARE_ACCOUNT_ID);\n\
+                         only used with --api-token\n\
        --cloudflared <p> cloudflared binary (default cloudflared)\n\
-       --force           Recreate the tunnel and the bearer token even\n\
-                         when a saved deploy exists\n\
+       --service         Install the systemd user services (the default\n\
+                         when systemd is available)\n\
+       --no-service      Run the MCP server and the tunnel in the\n\
+                         foreground instead (Ctrl-C stops both)\n\
+       --force           Recreate the bearer token and redo the tunnel\n\
+                         and DNS even when a saved deploy exists\n\
        --dry-run         Print every step without doing any of it\n\
        --help            Show this help\n\
      \n\
-     The command creates a Cloudflare Tunnel for the user's own account,\n\
-     sets the hostname's DNS CNAME to the tunnel, generates a bearer\n\
-     token for the MCP, saves everything to\n\
-     ~/.config/forge-anything/deploy-<name>.json (mode 0600), then runs\n\
-     `forge-anything mcp --http` and `cloudflared tunnel run` side by\n\
-     side until one of them stops. The API token needs Account:\n\
-     Cloudflare Tunnel: Edit and Zone: DNS: Edit. The MCP is served at\n\
-     https://<host>/mcp; clients pass the bearer token as\n\
-     Authorization: Bearer <token>. See docs/DEPLOY.md.\n";
+     One command does it all: Cloudflare login (browser once, only if\n\
+     not logged in yet), find or create the tunnel, point the hostname\n\
+     at it (automatic DNS), generate the bearer token, save everything\n\
+     to ~/.config/forge-anything/deploy-<name>.json (mode 0600), install\n\
+     and start the systemd user services, and verify the public URL\n\
+     answers. The MCP is served at https://<host>/mcp; clients pass\n\
+     the bearer token as Authorization: Bearer <token>. Stop it with\n\
+     systemctl --user disable --now forge-anything-mcp\n\
+     forge-anything-mcp-tunnel. See docs/DEPLOY.md.\n";
 
 #[cfg(test)]
 mod tests {
@@ -787,7 +1393,8 @@ mod tests {
 
     #[test]
     fn state_round_trips_through_json() {
-        let dir = std::env::temp_dir().join(format!("forge-deploy-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("forge-deploy-test-state-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("make temp dir");
         let path = dir.join("deploy-test.json");
@@ -797,7 +1404,7 @@ mod tests {
             hostname: "mcp.example.com".to_string(),
             port: 8931,
             mcp_token: "mcp-secret".to_string(),
-            tunnel_token: "tunnel-secret".to_string(),
+            tunnel_token: Some("tunnel-secret".to_string()),
             created_at: 1_700_000_000,
         };
         save_state(&path, &state).expect("save state");
@@ -806,7 +1413,29 @@ mod tests {
         assert_eq!(back.hostname, "mcp.example.com");
         assert_eq!(back.port, 8931);
         assert_eq!(back.mcp_token, "mcp-secret");
-        assert_eq!(back.tunnel_token, "tunnel-secret");
+        assert_eq!(back.tunnel_token.as_deref(), Some("tunnel-secret"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn state_without_a_tunnel_token_loads_as_none() {
+        let dir =
+            std::env::temp_dir().join(format!("forge-deploy-test-no-token-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        let path = dir.join("deploy-test.json");
+        let state = DeployState {
+            tunnel_id: "tunnel-1".to_string(),
+            tunnel_name: "test".to_string(),
+            hostname: "mcp.example.com".to_string(),
+            port: 8931,
+            mcp_token: "mcp-secret".to_string(),
+            tunnel_token: None,
+            created_at: 1_700_000_000,
+        };
+        save_state(&path, &state).expect("save state");
+        let back = load_state(&path).expect("load state");
+        assert_eq!(back.tunnel_token, None);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -843,7 +1472,7 @@ mod tests {
 
     #[test]
     fn cloudflared_config_routes_the_hostname_to_the_local_mcp() {
-        let config = cloudflared_config("tunnel-abc", "mcp.example.com", "127.0.0.1", 8931);
+        let config = cloudflared_config("tunnel-abc", "mcp.example.com", "127.0.0.1", 8931, None);
         assert!(config.contains("tunnel: tunnel-abc"), "{config}");
         assert!(config.contains("hostname: mcp.example.com"), "{config}");
         assert!(
@@ -851,6 +1480,152 @@ mod tests {
             "{config}"
         );
         assert!(config.contains("http_status:404"), "{config}");
+        assert!(!config.contains("credentials-file"), "{config}");
+        let with_creds = cloudflared_config(
+            "tunnel-abc",
+            "mcp.example.com",
+            "127.0.0.1",
+            8931,
+            Some(Path::new("/home/u/.cloudflared/tunnel-abc.json")),
+        );
+        assert!(
+            with_creds.contains("credentials-file: /home/u/.cloudflared/tunnel-abc.json"),
+            "{with_creds}"
+        );
+    }
+
+    #[test]
+    fn tunnel_list_finds_a_tunnel_by_name() {
+        let out = r#"[{"id":"abc-123","name":"other","created_at":"2026-01-01T00:00:00Z"},{"id":"def-456","name":"forge-anything-mcp","created_at":"2026-01-01T00:00:00Z"}]"#;
+        assert_eq!(
+            parse_tunnel_list(out, "forge-anything-mcp").as_deref(),
+            Some("def-456")
+        );
+        assert_eq!(parse_tunnel_list(out, "missing"), None);
+        assert_eq!(parse_tunnel_list("not json", "forge-anything-mcp"), None);
+        assert_eq!(parse_tunnel_list("[]", "forge-anything-mcp"), None);
+    }
+
+    #[test]
+    fn created_tunnel_output_yields_the_uuid() {
+        let out = "2026-12-01T00:00:00Z INF Created tunnel forge-anything-mcp with id 123e4567-e89b-12d3-a456-426614174000\n";
+        assert_eq!(
+            parse_created_tunnel_id(out).as_deref(),
+            Some("123e4567-e89b-12d3-a456-426614174000")
+        );
+        assert_eq!(parse_created_tunnel_id("nothing here"), None);
+    }
+
+    #[test]
+    fn unit_names_stay_short_for_the_default_deploy() {
+        assert_eq!(mcp_unit_name("forge-anything-mcp"), "forge-anything-mcp");
+        assert_eq!(
+            tunnel_unit_name("forge-anything-mcp"),
+            "forge-anything-mcp-tunnel"
+        );
+        assert_eq!(mcp_unit_name("work"), "forge-anything-mcp-work");
+        assert_eq!(tunnel_unit_name("work"), "forge-anything-mcp-work-tunnel");
+    }
+
+    #[test]
+    fn units_carry_the_right_commands_and_files() {
+        let args =
+            parse_args(&["--domain".to_string(), "mcp.example.com".to_string()]).expect("parse");
+        let exe = Path::new("/home/u/.local/bin/forge-anything");
+        let env_path = Path::new("/home/u/.config/forge-anything/deploy-forge-anything-mcp.env");
+        let config = Path::new("/home/u/.config/forge-anything/cloudflared-forge-anything-mcp.yml");
+        let mcp = mcp_unit(exe, &args, env_path);
+        assert!(
+            mcp.contains("ExecStart=/home/u/.local/bin/forge-anything mcp --http --host 127.0.0.1 --port 8931 --public-url https://mcp.example.com"),
+            "{mcp}"
+        );
+        assert!(
+            mcp.contains(
+                "EnvironmentFile=/home/u/.config/forge-anything/deploy-forge-anything-mcp.env"
+            ),
+            "{mcp}"
+        );
+        assert!(mcp.contains("Restart=on-failure"), "{mcp}");
+        assert!(!mcp.contains("--auth-token"), "{mcp}");
+        let tunnel = tunnel_unit(&args, config, env_path);
+        assert!(
+            tunnel.contains("After=forge-anything-mcp.service"),
+            "{tunnel}"
+        );
+        assert!(
+            tunnel.contains("ExecStart=/usr/bin/env cloudflared tunnel --config /home/u/.config/forge-anything/cloudflared-forge-anything-mcp.yml run"),
+            "{tunnel}"
+        );
+        assert!(tunnel.contains("Restart=on-failure"), "{tunnel}");
+    }
+
+    #[test]
+    fn env_file_holds_both_tokens_when_present() {
+        let dir =
+            std::env::temp_dir().join(format!("forge-deploy-test-env-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        let path = dir.join("deploy-test.env");
+        write_env_file(&path, "mcp-secret", Some("tunnel-secret")).expect("write env");
+        let text = fs::read_to_string(&path).expect("read env");
+        assert!(text.contains("FORGE_MCP_TOKEN=mcp-secret"), "{text}");
+        assert!(text.contains("TUNNEL_TOKEN=tunnel-secret"), "{text}");
+        write_env_file(&path, "mcp-secret", None).expect("rewrite env");
+        let text = fs::read_to_string(&path).expect("read env");
+        assert!(!text.contains("TUNNEL_TOKEN"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn creds_need_both_sides_or_neither() {
+        let both = parse_args(&[
+            "--domain".to_string(),
+            "mcp.example.com".to_string(),
+            "--api-token".to_string(),
+            "tok".to_string(),
+            "--account-id".to_string(),
+            "acc".to_string(),
+        ])
+        .expect("parse");
+        assert!(matches!(
+            resolve_creds(&both).expect("resolve"),
+            CfCreds::Api { .. }
+        ));
+        let neither =
+            parse_args(&["--domain".to_string(), "mcp.example.com".to_string()]).expect("parse");
+        assert!(matches!(
+            resolve_creds(&neither).expect("resolve"),
+            CfCreds::Cloudflared
+        ));
+        let half = parse_args(&[
+            "--domain".to_string(),
+            "mcp.example.com".to_string(),
+            "--api-token".to_string(),
+            "tok".to_string(),
+        ])
+        .expect("parse");
+        assert!(resolve_creds(&half).is_err());
+    }
+
+    #[test]
+    fn service_flags_parse() {
+        let def =
+            parse_args(&["--domain".to_string(), "mcp.example.com".to_string()]).expect("parse");
+        assert_eq!(def.service, ServiceMode::Auto);
+        let on = parse_args(&[
+            "--domain".to_string(),
+            "mcp.example.com".to_string(),
+            "--service".to_string(),
+        ])
+        .expect("parse");
+        assert_eq!(on.service, ServiceMode::Service);
+        let off = parse_args(&[
+            "--domain".to_string(),
+            "mcp.example.com".to_string(),
+            "--no-service".to_string(),
+        ])
+        .expect("parse");
+        assert_eq!(off.service, ServiceMode::Foreground);
     }
 
     #[test]

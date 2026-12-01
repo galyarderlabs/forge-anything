@@ -146,17 +146,85 @@ fn http_mcp_needs_a_bearer_token_and_answers_with_one() {
 }
 
 #[test]
-fn http_without_a_token_refuses_to_start() {
-    let out = Command::new(forge_bin())
-        .arg("mcp")
-        .arg("--http")
-        .arg("--port")
-        .arg("18741")
-        .current_dir(repo_root())
-        .env_remove("FORGE_MCP_TOKEN")
-        .output()
-        .expect("run forge mcp --http");
-    assert_eq!(out.status.code(), Some(1));
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("bearer token"), "{err}");
+fn http_without_a_token_generates_and_reuses_one() {
+    // No --auth-token and no FORGE_MCP_TOKEN: the CLI generates a
+    // bearer token, saves it under a temp HOME, and reuses it on the
+    // next start. The operator never makes a token by hand.
+    let tmp = std::env::temp_dir().join(format!("forge-http-token-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("make temp dir");
+    let token_path = tmp.join("xdg").join("forge-anything").join("mcp-token");
+    let port = 18751;
+
+    let spawn = |port: u16| {
+        Command::new(forge_bin())
+            .arg("mcp")
+            .arg("--http")
+            .arg("--host")
+            .arg("127.0.0.1")
+            .arg("--port")
+            .arg(port.to_string())
+            .current_dir(repo_root())
+            .env("HOME", &tmp)
+            .env("XDG_CONFIG_HOME", tmp.join("xdg"))
+            .env_remove("FORGE_MCP_TOKEN")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn forge mcp --http")
+    };
+    let wait_up = |child: &mut Child, port: u16| {
+        for _ in 0..50 {
+            if let Ok(Some(_)) = child.try_wait() {
+                break;
+            }
+            let (_, code) = curl(&format!("http://127.0.0.1:{port}/health"), None, None);
+            if code == 200 {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        false
+    };
+    let kill_and_stderr = |mut child: Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut err = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = stderr.read_to_string(&mut err);
+        }
+        err
+    };
+
+    let mut first = spawn(port);
+    assert!(wait_up(&mut first, port), "server did not come up");
+    let token = std::fs::read_to_string(&token_path).expect("token file was written");
+    let token = token.trim().to_string();
+    assert_eq!(token.len(), 64, "generated token is 64 hex chars");
+    assert!(token.chars().all(|c| c.is_ascii_hexdigit()), "{token}");
+    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
+    let (_, code) = curl(
+        &format!("http://127.0.0.1:{port}/mcp"),
+        Some(&token),
+        Some(init),
+    );
+    assert_eq!(code, 200);
+    let err = kill_and_stderr(first);
+    assert!(err.contains("generated a bearer token"), "{err}");
+
+    let mut second = spawn(port);
+    assert!(wait_up(&mut second, port), "server did not come up again");
+    let again = std::fs::read_to_string(&token_path).expect("token file still there");
+    assert_eq!(again.trim(), token, "the second start reuses the token");
+    let (_, code) = curl(
+        &format!("http://127.0.0.1:{port}/mcp"),
+        Some(&token),
+        Some(init),
+    );
+    assert_eq!(code, 200);
+    let err = kill_and_stderr(second);
+    assert!(err.contains("using the saved bearer token"), "{err}");
+
+    let _ = std::fs::remove_dir_all(&tmp);
 }
