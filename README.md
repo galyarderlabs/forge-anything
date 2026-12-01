@@ -48,7 +48,15 @@ Three pieces deliver it to the agent:
 
 - **Scaffold**: `forge-anything scaffold` drops a tidy repo into a folder, with the curated skills, agents, and commands. Start clean, not from a blank page.
 - **CLI**: `forge-anything` is the command line tool. It scaffolds a project, imports company packages ([docs/company-import.md](docs/company-import.md)), serves the MCP, and smoke-tests the repo.
-- **MCP**: `forge-anything mcp` is the MCP server. It gives any agent, or even a regular chatbot, the tools to read skills and commands, and to scaffold a project. Install the MCP, not the skills, and the agent gets the tools plus the workflow.
+- **MCP**: `forge-anything mcp` is the MCP server. It gives any agent, or even a regular chatbot, the tools to do the work plus the workflow. Install the MCP, not the skills.
+
+The tools it carries, the ones that matter most:
+
+- **Forge**: `list_skills`, `read_skill`, `read_command`, `scaffold` — read the repo's own skills and commands, start a clean project.
+- **Files and shell**: `read`, `write`, `edit`, `patch`, `glob`, `grep`, `file-diff`, `shell` — read, change, find, and run things in the project. `patch` applies several exact edits at once, and nothing is written if any of them fails.
+- **Work and agents**: `plan`, `execute`, `todo`, `subagent`, `question` — plan the work, run tool calls in order, track it, hand work to an agent, ask the operator when stuck.
+
+The full list of 32 tools is in [docs/MCP.md](docs/MCP.md).
 
 The full workflow, with the goal-to-ship phases in detail, is in [WORKFLOW.md](WORKFLOW.md). The harness plugins are in [docs/INTEGRATION.md](docs/INTEGRATION.md).
 
