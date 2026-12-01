@@ -77,7 +77,7 @@ Rules:
 From the banner:
 
 - Hero/title: serif, bold, dark charcoal. The banner title "Forge Anything" is a classic serif.
-- Subtitle/body: sans-serif, regular, dark charcoal. The banner subtitle "in your company, and in your life." is sans-serif.
+- Subtitle/body: sans-serif, regular, dark charcoal. The banner subtitle "A whole system for AI agents, in your company, and in your life." is sans-serif.
 - Mono only for: commands, code, paths, hashes, logs, config snippets.
 
 Do not turn the whole product into a monospace wall. Do not set body text in serif.
