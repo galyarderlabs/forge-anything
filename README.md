@@ -30,7 +30,7 @@ Using an AI agent shouldn't be just generating code, and the agent shouldn't be 
 <tr>
 <td><strong>CLI</strong><br>scaffold, serve the MCP, smoke-test the repo<br><a href="docs/QUICK_START.md">quick start</a></td>
 <td><strong>MCP</strong><br>the tools plus the workflow, local only<br><a href="docs/MCP.md">MCP reference</a></td>
-<td><strong>Harnesses</strong><br>the plugin for the harness you already use<br><a href="docs/INTEGRATION.md">integration</a></td>
+<td><strong>Harness</strong><br>the plugin for the harness you already use<br><a href="docs/INTEGRATION.md">integration</a></td>
 <td><strong>Departments</strong><br>how the work is organized, engineering to life<br><a href="docs/departments/">departments</a></td>
 </tr>
 </table>
