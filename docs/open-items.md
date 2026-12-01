@@ -147,7 +147,12 @@ GitHub issues, and Galih's calls.
   runs the MCP server plus cloudflared side by side. `--dry-run`
   prints the whole plan with the token redacted. Nothing is tied to
   the maintainer or any one account, domain, or token. Docs:
-  `docs/DEPLOY.md`. Gates green, dry-run live-verified.
+  `docs/DEPLOY.md`. Gates green, dry-run live-verified. Updated in
+  4.4.0 (1 Dec 2026): fully automatic, no keys typed — `cloudflared`
+  login once via browser, tunnel find-or-create, automatic DNS, the
+  CLI generates the token, two systemd user services keep it running,
+  and the public URL is verified; `mcp --http` with no token
+  generates and saves its own.
 - [x] MCP OAuth shim for browser-based clients. DONE 1 Dec 2026:
   `forge-anything mcp --http` carries a minimal OAuth 2.1 shim
   (discovery metadata, dynamic client registration, authorize screen,
