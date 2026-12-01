@@ -82,12 +82,7 @@ curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/i
 
 No clone is needed to use it: the binary carries the skills and agents
 inside it, so `forge-anything scaffold` and `forge-anything mcp` work
-from any directory. Clone the repo only to hack on Forge Anything
-itself, or to serve a different set of skills than the release ships:
-
-```sh
-git clone https://github.com/galyarderlabs/forge-anything.git
-```
+from any directory.
 
 Or get just the skills, without the CLI:
 
