@@ -1,7 +1,7 @@
 # Forge Anything - Product Requirements
 
 **Status**: Current
-**Version**: 3.0.2
+**Version**: 4.4.0
 **Scope**: Forge Anything as a whole system for AI agents, for work and for life.
 
 ## What it is
@@ -70,8 +70,8 @@ The missing piece is not another coding agent or a prompt pack. It is the operat
 - **R11 - Skills-only install.** Users who only want the skills should be able to install them without a harness plugin. `[implemented]` - `npx skills add galyarderlabs/forge-anything`.
 - **R12 - Prebuilt CLI install.** Users should be able to install the prebuilt `forge-anything` CLI binary without a Rust toolchain. `[implemented]` - v3.1.0 ships prebuilt binaries for 5 targets (Linux x86_64 + aarch64, macOS x86_64 + aarch64, Windows x86_64) with SHA256SUMS; the curl path is verified by a pinned install and the onboard smoke test from the release. Source build (`cargo install --path crates/forge`) still works.
 - **R13 - Per-project scaffold.** A user should be able to scaffold an operating structure into a project. `[implemented]` - `forge-anything scaffold` (Rust, `crates/forge-scaffold`).
-- **R14 - MCP distribution.** The MCP server should expose the skills, commands, and scaffold over stdio, local only, no network. `[implemented]` - `forge-anything mcp`, 32 tools: the Forge 4 (`list_skills`, `read_skill`, `read_command`, `scaffold`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, and `task-status`. The server opens no socket; web tools run through the local shell and curl on the operator's own network. Agents are not exposed as a tool (the `read_agent` tool was removed on Galih's order, 26 Nov 2026); they reach the MCP through the scaffold output.
-- **R15 - A single version authority.** The package metadata, the changelog, git tags, and GitHub releases should agree on one version. `[implemented]` - 3.1.0 across `package.json`, the forge crate, and the plugin manifests; `CHANGELOG.md` has the full [3.1.0] entry; tag v3.1.0 is pushed and the GitHub release v3.1.0 ships the binaries with notes from the changelog entry.
+- **R14 - MCP distribution.** The MCP server should expose the skills, commands, and scaffold over stdio, local only by default, with HTTP transport and deploy for networked use. `[implemented]` - `forge-anything mcp`, 32 tools: the Forge 4 (`list_skills`, `read_skill`, `read_command`, `scaffold`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, and `task-status`. The stdio server opens no socket; web tools run through the local shell and curl on the operator's own network. `forge-anything mcp --http` serves the same tools over HTTP behind a bearer token (with a minimal OAuth 2.1 shim for browser-based clients), and `forge-anything deploy` puts it on the internet through the user's own Cloudflare account (HTTP transport and deploy in 4.2.0, the OAuth shim in 4.3.0, fully automatic deploy in 4.4.0). Agents are not exposed as a tool (the `read_agent` tool was removed on Galih's order, 26 Nov 2026); they reach the MCP through the scaffold output.
+- **R15 - A single version authority.** The package metadata, the changelog, git tags, and GitHub releases should agree on one version. `[implemented]` - 4.4.0 across `package.json`, the forge crate, and the plugin manifests; `CHANGELOG.md` has the full [4.4.0] entry; tag v4.4.0 is pushed and the GitHub release v4.4.0 ships the binaries with notes from the changelog entry.
 
 ### Verification and release
 
@@ -107,3 +107,5 @@ Decided 29 Nov 2026; the four open questions are closed.
 - **Bot PRs get no auto-merge.** They pass the same CI gates as any PR and need human review. Useful changes land, noise does not pile up, and no bot merges on its own.
 - **The first worked end-to-end example stays in Engineering, one full cycle.** Issue #205: one mission from Ideas through Goal, Ship, Earn, and Give back, in `docs/end-to-end-example.md`. No wider scope until that one is proven.
 - **The MCP stays local-only.** No port, no auth server. The server opens no socket; the network tools (`webfetch`, `websearch`, image/video generation) run through the local shell and curl on the operator's own network. Growing toward the full coding-agent tool set happens inside that boundary, never by adding a hosted endpoint.
+
+  Superseded 1 Dec 2026 (Galih's order): HTTP transport plus deploy shipped in 4.2.0, the OAuth shim in 4.3.0, fully automatic deploy in 4.4.0. The MCP is local-only by default; the operator opts into the network by deploying it. The stdio server still opens no socket.

@@ -11,7 +11,7 @@ already uses (Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode,
 Copilot CLI, Hermes; see `docs/INTEGRATION.md`). Through the MCP, any
 agent or chatbot that can add an MCP server gets the tools plus the
 workflow: `forge-anything mcp` exposes `list_skills`, `read_skill`, `read_command`,
-and `scaffold` over stdio, local only, no network. The
+and `scaffold` over stdio by default, local only, no network; `mcp --http` serves the same tools over HTTP behind a bearer token, and `deploy` puts it on the internet (see `docs/MCP.md` and `docs/DEPLOY.md`). The
 scaffold (`forge-anything scaffold`) drops a tidy repo that already follows this
 workflow. The commands are documented in [docs/commands.md](docs/commands.md): when to use each one, the agent and skill behind it, an example, and the expected output.
 

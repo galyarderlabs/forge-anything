@@ -12,7 +12,7 @@ thread.
 
 ## Where it is now
 
-Forge Anything is at version 3.1.0. The repo is
+Forge Anything is at version 4.4.0. The repo is
 `galyarderlabs/forge-anything`, licensed GPL-3.0-or-later.
 
 The repo currently holds 176 individual skills (0 bundles), 54 agents, and 30 commands. That is
@@ -23,13 +23,13 @@ to essential only. The scaffold already ships the curated set (37 skills,
 What ships today:
 
 - **The `forge-anything` CLI** (`crates/forge`, Rust). Subcommands: `scaffold`,
-  `company`, `mcp`, `smoke`, `version`, `help`. `forge-anything scaffold` drops a tidy repo
+  `company`, `mcp`, `deploy`, `smoke`, `version`, `help`. `forge-anything scaffold` drops a tidy repo
   into a folder. `forge-anything company import` copies an agent-company package into
-  a project. `forge-anything mcp` runs the MCP server.
+  a project. `forge-anything mcp` runs the MCP server. `forge-anything deploy` puts the MCP server on the internet through the user's own Cloudflare account.
 - **The MCP** (`forge-anything mcp`). 32 tools: the Forge 4 (`list_skills`,
   `read_skill`, `read_command`, `scaffold`), the OpenCode set of 24
   (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`,
-  and `task-status`. Stdio, local only. The server opens no socket;
+  and `task-status`. Stdio by default, local only; `mcp --http` serves the same tools over HTTP behind a bearer token (plus a minimal OAuth shim for browser-based clients), and `deploy` puts it on the internet through the user's own Cloudflare account. The stdio server opens no socket;
   web tools run through the local shell and curl on the operator's
   own network. It is the distribution: install the MCP and a chatbot
   or an agent gets the tools plus the workflow.
@@ -48,19 +48,15 @@ What ships today:
 
 What is not there yet:
 
-- **The first release ships the prebuilt `forge` binary.** v3.1.0
-  (29 Nov 2026) ships 5 targets plus SHA256SUMS, verified by a pinned
-  install, a plain latest install, and the onboard smoke test from
-  the release.
 - **No docs site.** The old docs site was removed; the old site URL is
   404. The docs live in `docs/` in the repo. A plain landing page is
   live at `landing/index.html`, linked from the README.
-- **CHANGELOG.md now covers the rebrand and 3.1.0.** The full `[3.0.2]`
+- **CHANGELOG.md now covers through 4.4.0.** The full `[3.0.2]`
   entry was written 29 Nov 2026 (rebrand, license change, Rust scaffold and
   CLI, plugin surface, Hermes hook, integrations removal, distribution
   plus MCP build). The `[3.1.0]` entry covers the 32-tool MCP, the
   `/cfo` split, the 37/24 curated lists, the review wiring, the
-  end-to-end example, and the landing page. The `[3.0.0]` entry is still the thin one from
+  end-to-end example, and the landing page. The `[4.4.0]` entry covers the automatic deploy and the self-generated token. The `[3.0.0]` entry is still the thin one from
   23 Nov 2026.
 
 ## Now
@@ -93,9 +89,7 @@ What is not there yet:
 
 - **The MCP tool set is built.** The MCP today has 32 tools: the Forge
   4, the OpenCode 24, plus `lsp`, `plan`, `execute`, and `task-status`.
-  What remains open is the MCP company import tool (now CLI-only) and
-  the HTTP transport plus auth question, which is recorded but not
-  authorized. The MCP stays local-only with no network.
+  What remains open is the MCP company import tool (now CLI-only). The HTTP transport plus auth question was authorized and built 1 Dec 2026: HTTP transport plus deploy in 4.2.0, the OAuth shim in 4.3.0, fully automatic deploy in 4.4.0. The MCP is local-only by default; the operator opts into the network by deploying it.
 
 ## Not planned
 

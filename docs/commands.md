@@ -62,10 +62,18 @@ Say what you want in plain words, then plan it. The Goal agent, [`product-manage
 ### [/cfo](../commands/cfo.md)
 
 - **When:** financial state, runway, or ROI needs judging.
-- **Agent:** [`forge-cfo`](../agents/forge-cfo/SOUL.md) (role persona; the file still holds the combined CFO/COO persona, and the split is an open decision)
+- **Agent:** [`forge-cfo`](../agents/forge-cfo/SOUL.md) (role persona; CFO-only since the 29 Nov 2026 split, `/coo` is the new COO command)
 - **Example:** `/cfo how long is our runway`
 - **Most valuable:** finance state with runway and ROI, not vibes.
 - **Expected output:** a financial state assessment.
+
+### [/coo](../commands/coo.md)
+
+- **When:** delivery, uptime, or the compliance gate needs judging.
+- **Agent:** [`forge-coo`](../agents/forge-coo/SOUL.md) (role persona; new command from the 29 Nov 2026 split)
+- **Example:** `/coo is delivery on track and is the compliance gate clear`
+- **Most valuable:** delivery, uptime, and cadence current and checkable, with the compliance gate enforced before any feature handling user data runs.
+- **Expected output:** an operational state assessment with a Clear or Block verdict.
 
 ### [/cmo](../commands/cmo.md)
 
