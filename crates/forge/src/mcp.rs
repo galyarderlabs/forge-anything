@@ -61,14 +61,18 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Run the MCP server. Stdio by default; `--http` serves the same
 /// JSON-RPC over HTTP on `--host` (default 127.0.0.1) and `--port`
 /// (default 8931). HTTP mode always needs a bearer token: `--auth-token`
-/// or the `FORGE_MCP_TOKEN` environment variable. `--source <dir>` pins
-/// the source checkout; `--help` prints usage.
+/// or the `FORGE_MCP_TOKEN` environment variable. `--public-url <url>`
+/// is the base URL the OAuth metadata advertises (what `deploy`
+/// passes); without it the base is derived from each request's Host
+/// header. `--source <dir>` pins the source checkout; `--help` prints
+/// usage.
 pub fn run(args: &[String]) -> ExitCode {
     let mut source_arg: Option<PathBuf> = None;
     let mut http = false;
     let mut host = "127.0.0.1".to_string();
     let mut port: u16 = crate::http::DEFAULT_PORT;
     let mut token_arg: Option<String> = None;
+    let mut public_url: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
@@ -118,6 +122,16 @@ pub fn run(args: &[String]) -> ExitCode {
                     }
                 }
             }
+            "--public-url" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => public_url = Some(v.clone()),
+                    None => {
+                        eprintln!("forge-anything mcp: --public-url needs a value (see --help)");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
             _ if arg.starts_with("--source=") => {
                 source_arg = Some(PathBuf::from(arg.trim_start_matches("--source=")));
             }
@@ -135,6 +149,9 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             _ if arg.starts_with("--auth-token=") => {
                 token_arg = Some(arg.trim_start_matches("--auth-token=").to_string());
+            }
+            _ if arg.starts_with("--public-url=") => {
+                public_url = Some(arg.trim_start_matches("--public-url=").to_string());
             }
             _ => {
                 eprintln!("forge-anything mcp: unknown option '{arg}' (see --help)");
@@ -168,7 +185,13 @@ pub fn run(args: &[String]) -> ExitCode {
             );
             return ExitCode::from(1);
         };
-        return crate::http::serve_http(std::sync::Arc::new(server), &host, port, &token);
+        return crate::http::serve_http(
+            std::sync::Arc::new(server),
+            &host,
+            port,
+            &token,
+            public_url.as_deref(),
+        );
     }
     server.serve();
     ExitCode::from(0)
@@ -2509,6 +2532,8 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --port <n>       HTTP listen port (default 8931)\n\
        --auth-token <t> Bearer token for HTTP mode (or FORGE_MCP_TOKEN);\n\
                         HTTP mode refuses to start without one\n\
+       --public-url <u> Base URL the OAuth metadata advertises\n\
+                        (default: derived from each request)\n\
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
@@ -2521,8 +2546,13 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
-     (GET /health answers without a token); run `forge-anything deploy`\n\
-     to put it on the internet through Cloudflare Tunnel.\n";
+     (GET /health answers without a token); the same server also\n\
+     carries a minimal OAuth 2.1 shim (/.well-known/oauth-*, /register,\n\
+     /authorize, /token) so browser-based clients such as Gemini web\n\
+     can connect: the authorize screen asks for the bearer token as the\n\
+     secret, and every code exchange returns that token. Run\n\
+     `forge-anything deploy` to put it on the internet through\n\
+     Cloudflare Tunnel.\n";
 
 #[cfg(test)]
 mod tests {

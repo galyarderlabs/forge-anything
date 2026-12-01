@@ -465,6 +465,12 @@ fn deploy_help_and_dry_run() {
     assert!(text.contains("dns_records"), "{text}");
     assert!(text.contains("<redacted>"), "{text}");
     assert!(!text.contains("CLOUDFLARE_API_TOKEN"), "{text}");
+    // The MCP child is told the public URL, so the OAuth metadata it
+    // advertises is the deployed hostname, not the local address.
+    assert!(
+        text.contains("--public-url https://mcp.example.com"),
+        "{text}"
+    );
 }
 
 #[test]

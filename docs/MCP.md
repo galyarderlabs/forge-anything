@@ -99,9 +99,12 @@ It listens on `127.0.0.1:8931` by default (`--host` to change the
 address, `--port` to change the port) and answers:
 
 - `POST /mcp` — the JSON-RPC 2.0 request body, exactly as over stdio.
-  Every request must carry `Authorization: Bearer <token>`; without
-  it the server answers 401 and never touches the tools. A
-  notification (a request with no `id`) gets 202 with an empty body.
+  Every request must carry `Authorization: Bearer <token>` (or the
+  `X-Api-Key` header with the same token); without it the server
+  answers 401 and never touches the tools. A notification (a request
+  with no `id`) gets 202 with an empty body. The 401 carries a
+  `WWW-Authenticate` header pointing at the OAuth protected-resource
+  metadata, so browser-based clients can discover the flow.
 - `GET /health` — `{"status":"ok","server":"forge-anything",...}`,
   no token needed.
 
@@ -110,6 +113,36 @@ environment variable. HTTP mode refuses to start without one: an
 unauthenticated endpoint would hand the machine to anyone who reaches
 it. `forge-anything deploy` generates the token for you; see
 [docs/DEPLOY.md](DEPLOY.md).
+
+### OAuth for browser-based clients
+
+Browser-based MCP clients (Gemini web, Claude web, ChatGPT) cannot
+send a bearer token directly, so the same server carries a minimal
+OAuth 2.1 shim (Authorization Code + PKCE, dynamic client
+registration). The endpoints, all public:
+
+- `GET /.well-known/oauth-authorization-server` (and the same path
+  with a `/mcp` suffix, and `/.well-known/openid-configuration`) —
+  issuer, authorize, token, and registration endpoints.
+- `GET /.well-known/oauth-protected-resource` (and with a `/mcp`
+  suffix) — the resource URL and the authorization server.
+- `POST /register` — dynamic client registration (RFC 7591): a fresh
+  client id per registration, 201, echoing the fields the client
+  sent.
+- `GET /authorize` — the authorize screen (an HTML form). `POST
+  /authorize` approves it: the secret is the bearer token, or
+  `FORGE_OAUTH_SECRET` when set. On approval it redirects to the
+  client's redirect_uri with a single-use code (5 minutes), plus
+  `state` and `iss`.
+- `POST /token` — authorization-code and refresh-token grants. Every
+  exchange returns the bearer token itself (`access_token`,
+  `expires_in` 3600, `refresh_token` the same token, scope `mcp`).
+
+The base URL the metadata advertises comes from `--public-url`
+(what `deploy` passes), or from each request's Host header. The
+OAuth layer is for client compatibility, not multi-user auth: the
+bearer token is still the credential, and the authorize screen is
+the only gate.
 
 ## Connect it to a harness
 

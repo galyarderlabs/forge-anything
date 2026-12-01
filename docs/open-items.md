@@ -148,6 +148,17 @@ GitHub issues, and Galih's calls.
   prints the whole plan with the token redacted. Nothing is tied to
   the maintainer or any one account, domain, or token. Docs:
   `docs/DEPLOY.md`. Gates green, dry-run live-verified.
+- [x] MCP OAuth shim for browser-based clients. DONE 1 Dec 2026:
+  `forge-anything mcp --http` carries a minimal OAuth 2.1 shim
+  (discovery metadata, dynamic client registration, authorize screen,
+  token endpoint), ported from the behavior the operator's own VPS
+  MCP shim already proved against Gemini. The authorize screen asks
+  for the bearer token as the secret (or `FORGE_OAUTH_SECRET`);
+  every code exchange returns the bearer token itself; codes are
+  single-use, 5 minutes. `deploy` passes `--public-url` so the
+  metadata advertises the deployed hostname. Gates green (fmt,
+  clippy, 88 forge tests), live-verified end to end (register,
+  authorize, token, MCP call with the exchanged token).
 - [ ] Company import does not surface company skills/agents at the
   project root.
 

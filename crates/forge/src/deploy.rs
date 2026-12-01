@@ -25,6 +25,7 @@
 
 use crate::http::DEFAULT_PORT;
 use crate::json::{self, Json};
+use crate::token::generate_token;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -340,6 +341,10 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
     );
     println!("{mcp_token}");
     println!("Keep the token secret: anyone with it can call the MCP.");
+    println!(
+        "Browser clients (Gemini web, Claude web, ChatGPT) connect with OAuth at the same URL;"
+    );
+    println!("the authorize screen asks for this token as the secret.");
     println!("starting the MCP server and the tunnel (Ctrl-C stops both)...");
     run_children(args, &config_path, &mcp_token, &tunnel_token)
 }
@@ -371,8 +376,8 @@ fn print_dry_run(args: &DeployArgs) {
     );
     println!("[dry-run] 5. run the MCP server and the tunnel:");
     println!(
-        "  forge-anything mcp --http --host {} --port {} --auth-token <generated>",
-        args.host, args.port
+        "  forge-anything mcp --http --host {} --port {} --auth-token <generated> --public-url https://{}",
+        args.host, args.port, args.domain
     );
     println!(
         "  {} tunnel --config <config> run --token <tunnel-token>",
@@ -404,6 +409,8 @@ fn run_children(
         .arg(args.port.to_string())
         .arg("--auth-token")
         .arg(mcp_token)
+        .arg("--public-url")
+        .arg(format!("https://{}", args.domain))
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -479,43 +486,6 @@ fn cloudflared_config(tunnel_id: &str, hostname: &str, host: &str, port: u16) ->
          \x20   service: http://{host}:{port}\n\
          \x20 - service: http_status:404\n"
     )
-}
-
-/// Generate a bearer token: 32 random bytes, hex-encoded (64 chars).
-/// Reads exactly 32 bytes from `/dev/urandom` (it never ends, so it is
-/// read with a fixed buffer, never to EOF); when that is unavailable
-/// (non-Unix), falls back to a hash of the time, the process id, and a
-/// counter.
-fn generate_token() -> String {
-    use std::io::Read;
-    if let Ok(mut f) = fs::File::open("/dev/urandom") {
-        let mut bytes = [0u8; 32];
-        if f.read_exact(&mut bytes).is_ok() {
-            return hex_encode(&bytes);
-        }
-    }
-    // Fallback: mix time, pid, and a counter through a xorshift.
-    let mut seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0)
-        ^ ((std::process::id() as u64) << 32);
-    let mut out = Vec::with_capacity(32);
-    for _ in 0..32 {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        out.push((seed >> 32) as u8);
-    }
-    hex_encode(&out)
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
 }
 
 fn now_unix() -> u64 {
@@ -814,20 +784,6 @@ const DEPLOY_HELP: &str = "forge-anything deploy: put the MCP server on the inte
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn token_is_64_hex_chars_and_unique() {
-        let a = generate_token();
-        let b = generate_token();
-        assert_eq!(a.len(), 64, "{a}");
-        assert!(a.chars().all(|c| c.is_ascii_hexdigit()), "{a}");
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn hex_encoding_is_lowercase_and_padded() {
-        assert_eq!(hex_encode(&[0, 15, 255]), "000fff");
-    }
 
     #[test]
     fn state_round_trips_through_json() {

@@ -83,6 +83,27 @@ bearer token as the `Authorization` header:
 `GET /health` answers without a token, so a health check or a tunnel
 probe can hit `https://mcp.example.com/health` freely.
 
+## Connect a browser client (Gemini web, Claude web, ChatGPT)
+
+Browser-based clients cannot send a bearer token directly: they need
+OAuth. The same server carries a minimal OAuth 2.1 shim (discovery,
+dynamic registration, authorize, token), so point the client at the
+same URL and let it walk the OAuth flow:
+
+1. The client discovers the flow from the 401 (`WWW-Authenticate`
+   points at the protected-resource metadata).
+2. It registers itself (`POST /register`) and opens
+   `/authorize` in your browser.
+3. The authorize screen asks for a secret: paste the bearer token
+   (or set `FORGE_OAUTH_SECRET` to use a separate one). Only the
+   operator, who holds the token, can approve a client.
+4. The client exchanges the code at `/token` and calls the MCP.
+
+Every code exchange returns the bearer token itself, and codes are
+single-use, 5 minutes. The OAuth layer is for client compatibility,
+not multi-user auth: the bearer token is still the credential, and
+the authorize screen is the only gate. Do not publish the URL.
+
 ## Run it again
 
 Running `deploy` again with the same `--name` reuses the saved tunnel
@@ -108,13 +129,17 @@ your own network (or behind your own reverse proxy) without
 Cloudflare, run the server directly:
 
 ```bash
-forge-anything mcp --http --port 8931 --auth-token <token>
+forge-anything mcp --http --port 8931 --auth-token <token> --public-url https://mcp.example.com
 ```
 
 HTTP mode refuses to start without a bearer token (`--auth-token` or
 `FORGE_MCP_TOKEN`). It listens on `127.0.0.1` by default; pass
 `--host 0.0.0.0` only behind a proxy you trust, and never expose it
-without the token. See [docs/MCP.md](MCP.md).
+without the token. When the server sits behind a proxy or tunnel,
+pass `--public-url` with the public base URL, so the OAuth metadata
+advertises the right address (`deploy` does this for you). Without
+it, the base is derived from each request's Host header. See
+[docs/MCP.md](MCP.md).
 
 ## Troubleshooting
 

@@ -36,6 +36,8 @@ mod deploy;
 mod http;
 mod json;
 mod mcp;
+mod oauth;
+mod token;
 mod version;
 
 use forge_scaffold::{scaffold as rs_scaffold, source as rs_source};
