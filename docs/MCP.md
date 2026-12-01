@@ -38,7 +38,7 @@ for any user through their own Cloudflare account; see
    forge-anything --version
    ```
 
-   It prints `Forge Anything v4.1.0` (or newer).
+   It prints `Forge Anything v4.3.0` (or newer).
 
 ## Run it, step by step
 
@@ -142,7 +142,8 @@ The base URL the metadata advertises comes from `--public-url`
 (what `deploy` passes), or from each request's Host header. The
 OAuth layer is for client compatibility, not multi-user auth: the
 bearer token is still the credential, and the authorize screen is
-the only gate.
+the only gate. The whole flow, from install to a chatbot calling
+tools, is in [docs/CHATBOT.md](CHATBOT.md).
 
 ## Connect it to a harness
 

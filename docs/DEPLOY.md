@@ -104,6 +104,9 @@ single-use, 5 minutes. The OAuth layer is for client compatibility,
 not multi-user auth: the bearer token is still the credential, and
 the authorize screen is the only gate. Do not publish the URL.
 
+The whole flow, from install to a chatbot calling tools, is in
+[docs/CHATBOT.md](CHATBOT.md).
+
 ## Run it again
 
 Running `deploy` again with the same `--name` reuses the saved tunnel
