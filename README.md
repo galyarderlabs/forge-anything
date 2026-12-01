@@ -56,7 +56,7 @@ The tools it carries, the ones that matter most:
 - **Files and shell**: `read`, `write`, `edit`, `patch`, `glob`, `grep`, `file-diff`, `shell` — read, change, find, and run things in the project. `patch` applies several exact edits at once, and nothing is written if any of them fails.
 - **Work and agents**: `plan`, `execute`, `todo`, `subagent`, `question` — plan the work, run tool calls in order, track it, hand work to an agent, ask the operator when stuck.
 
-The full list of 32 tools is in [docs/MCP.md](docs/MCP.md).
+The full list of 32 tools is in [docs/MCP.md](docs/MCP.md). To serve it on the internet, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 The full workflow, with the goal-to-ship phases in detail, is in [WORKFLOW.md](WORKFLOW.md). The harness plugins are in [docs/INTEGRATION.md](docs/INTEGRATION.md).
 
@@ -98,6 +98,7 @@ Step by step, including local install and other tools, is in [docs/QUICK_START.m
 
 - [Quick start](docs/QUICK_START.md): install and first run
 - [MCP server](docs/MCP.md): the 32 tools, install, and how to run it
+- [Deploy](docs/DEPLOY.md): put the MCP server on the internet through Cloudflare Tunnel
 - [How it works](docs/how-it-works.md): the pieces and the flow, start to finish
 - [Workflow](WORKFLOW.md): the five phases, in full
 - [Comparison](docs/comparison.md): how it compares with Superpowers, Agent Skills, and Matt Pocock's skills

@@ -1,10 +1,15 @@
-//! `forge-anything mcp`: the Forge Anything MCP server, on stdio.
+//! `forge-anything mcp`: the Forge Anything MCP server.
 //!
 //! One MCP server carrying the Forge Anything workflow, so any MCP client
 //! (including a free-tier chatbot) can read the skills, agents, and
-//! commands, and scaffold a new project. No network, no external service:
-//! everything is read from the local Forge Anything source: a checkout when
-//! one is found, otherwise the copy built into the binary.
+//! commands, and scaffold a new project. By default it speaks JSON-RPC 2.0
+//! over stdio and listens on nothing. With `--http` it serves the same
+//! JSON-RPC over HTTP on `127.0.0.1:<port>` (or `--host`), and HTTP mode
+//! always requires a bearer token (`--auth-token` or `FORGE_MCP_TOKEN`):
+//! the tools can read and write files and run shell commands, so an
+//! unauthenticated HTTP endpoint would hand the machine to anyone who
+//! reaches it. Everything is read from the local Forge Anything source:
+//! a checkout when one is found, otherwise the copy built into the binary.
 //!
 //! Transport is newline-delimited JSON-RPC 2.0 over stdin/stdout, per the
 //! MCP stdio transport. Handled methods: `initialize`,
@@ -22,11 +27,13 @@
 //! `session-search`, `opencode`, `mcp-events`, `mcp-resource`, `artifact`,
 //! `automation`, `machine`, `lsp`, `plan`, `execute`).
 //!
-//! The server is local only: it never listens on a port. The web tools
-//! fetch through the local `curl` binary, and the image/video tools need
-//! an API key in the environment (`FORGE_IMAGE_API_KEY` /
+//! The server is local only by default: it never listens on a port. The
+//! web tools fetch through the local `curl` binary, and the image/video
+//! tools need an API key in the environment (`FORGE_IMAGE_API_KEY` /
 //! `FORGE_VIDEO_API_KEY`); without one they return a clear error naming
-//! what is missing.
+//! what is missing. `forge-anything deploy` puts the server on the
+//! internet for any user through their own Cloudflare account; see
+//! `docs/DEPLOY.md`.
 //!
 //! The source checkout is resolved exactly like `forge-anything scaffold` does
 //! (`forge-scaffold::source::resolve`: explicit `--source`, `FORGE_SOURCE`,
@@ -51,10 +58,17 @@ use std::time::Instant;
 const SERVER_NAME: &str = "forge-anything";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
-/// Run the MCP server on stdio until stdin closes. `--source <dir>` pins
+/// Run the MCP server. Stdio by default; `--http` serves the same
+/// JSON-RPC over HTTP on `--host` (default 127.0.0.1) and `--port`
+/// (default 8931). HTTP mode always needs a bearer token: `--auth-token`
+/// or the `FORGE_MCP_TOKEN` environment variable. `--source <dir>` pins
 /// the source checkout; `--help` prints usage.
 pub fn run(args: &[String]) -> ExitCode {
     let mut source_arg: Option<PathBuf> = None;
+    let mut http = false;
+    let mut host = "127.0.0.1".to_string();
+    let mut port: u16 = crate::http::DEFAULT_PORT;
+    let mut token_arg: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
@@ -63,6 +77,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 print!("{MCP_HELP}");
                 return ExitCode::from(0);
             }
+            "--http" => http = true,
             "--source" => {
                 i += 1;
                 match args.get(i) {
@@ -73,8 +88,53 @@ pub fn run(args: &[String]) -> ExitCode {
                     }
                 }
             }
+            "--port" => {
+                i += 1;
+                match args.get(i).and_then(|v| v.parse::<u16>().ok()) {
+                    Some(p) => port = p,
+                    None => {
+                        eprintln!("forge-anything mcp: --port needs a port number (see --help)");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            "--host" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => host = v.clone(),
+                    None => {
+                        eprintln!("forge-anything mcp: --host needs a value (see --help)");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            "--auth-token" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => token_arg = Some(v.clone()),
+                    None => {
+                        eprintln!("forge-anything mcp: --auth-token needs a value (see --help)");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
             _ if arg.starts_with("--source=") => {
                 source_arg = Some(PathBuf::from(arg.trim_start_matches("--source=")));
+            }
+            _ if arg.starts_with("--port=") => {
+                match arg.trim_start_matches("--port=").parse::<u16>() {
+                    Ok(p) => port = p,
+                    Err(_) => {
+                        eprintln!("forge-anything mcp: --port needs a port number (see --help)");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            _ if arg.starts_with("--host=") => {
+                host = arg.trim_start_matches("--host=").to_string();
+            }
+            _ if arg.starts_with("--auth-token=") => {
+                token_arg = Some(arg.trim_start_matches("--auth-token=").to_string());
             }
             _ => {
                 eprintln!("forge-anything mcp: unknown option '{arg}' (see --help)");
@@ -94,15 +154,36 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
 
-    let server = Server {
-        source,
-        state: Arc::new(Mutex::new(State::default())),
-    };
+    let server = Server::new(source);
+    if http {
+        // HTTP mode always needs a bearer token: the tools can read and
+        // write files and run shell commands, so an unauthenticated
+        // endpoint would hand the machine to anyone who reaches it.
+        let token = token_arg
+            .or_else(|| std::env::var("FORGE_MCP_TOKEN").ok())
+            .filter(|t| !t.trim().is_empty());
+        let Some(token) = token else {
+            eprintln!(
+                "forge-anything mcp: --http needs a bearer token: pass --auth-token <token> or set FORGE_MCP_TOKEN. Run `forge-anything deploy` to generate one."
+            );
+            return ExitCode::from(1);
+        };
+        return crate::http::serve_http(std::sync::Arc::new(server), &host, port, &token);
+    }
     server.serve();
     ExitCode::from(0)
 }
 
-struct Server {
+impl Server {
+    pub(crate) fn new(source: Option<PathBuf>) -> Self {
+        Server {
+            source,
+            state: Arc::new(Mutex::new(State::default())),
+        }
+    }
+}
+
+pub(crate) struct Server {
     source: Option<PathBuf>,
     state: Arc<Mutex<State>>,
 }
@@ -176,8 +257,9 @@ impl Server {
     }
 
     /// Handle one JSON-RPC message. Returns the response, or `None` for
-    /// notifications (which never get a reply).
-    fn handle(&self, text: &str) -> Option<Json> {
+    /// notifications (which never get a reply). Shared by the stdio loop
+    /// and the HTTP transport.
+    pub(crate) fn handle(&self, text: &str) -> Option<Json> {
         let request = match json::parse(text) {
             Ok(v) => v,
             Err(e) => {
@@ -2414,7 +2496,7 @@ fn absolutize(path: &str) -> PathBuf {
     }
 }
 
-const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server on stdio.\n\
+const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n\
      \n\
      Usage: forge-anything mcp [OPTIONS]\n\
      \n\
@@ -2422,17 +2504,25 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server on
        --source <dir>   Forge Anything checkout to read skills from\n\
                         (default: auto-detect, else the built-in copy;\n\
                         see FORGE_SOURCE)\n\
+       --http           Serve JSON-RPC over HTTP instead of stdio\n\
+       --host <addr>    HTTP listen address (default 127.0.0.1)\n\
+       --port <n>       HTTP listen port (default 8931)\n\
+       --auth-token <t> Bearer token for HTTP mode (or FORGE_MCP_TOKEN);\n\
+                        HTTP mode refuses to start without one\n\
        --help           Show this help\n\
      \n\
-     The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout: initialize,\n\
-     ping, tools/list, tools/call. 32 tools: list_skills, read_skill,\n\
-     read_command, scaffold, read, write, edit, patch, glob, grep,\n\
-     file-diff, shell, session-interrupt, task-status, webfetch, websearch,\n\
-     image-generate, video-generate, skill, subagent, todo, question,\n\
-     session-search, opencode, mcp-events, mcp-resource, artifact,\n\
-     automation, machine, lsp, plan, execute. It reads the local source\n\
-     (a checkout when one is found, otherwise the copy built into the\n\
-     binary); the web tools fetch through the local curl binary.\n";
+     The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
+     initialize, ping, tools/list, tools/call. 32 tools: list_skills,\n\
+     read_skill, read_command, scaffold, read, write, edit, patch, glob,\n\
+     grep, file-diff, shell, session-interrupt, task-status, webfetch,\n\
+     websearch, image-generate, video-generate, skill, subagent, todo,\n\
+     question, session-search, opencode, mcp-events, mcp-resource,\n\
+     artifact, automation, machine, lsp, plan, execute. It reads the\n\
+     local source (a checkout when one is found, otherwise the copy\n\
+     built into the binary); the web tools fetch through the local curl\n\
+     binary. With --http the same JSON-RPC is served at POST /mcp\n\
+     (GET /health answers without a token); run `forge-anything deploy`\n\
+     to put it on the internet through Cloudflare Tunnel.\n";
 
 #[cfg(test)]
 mod tests {

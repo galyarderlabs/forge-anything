@@ -7,7 +7,8 @@
 //!
 //! scaffold  Initialize a new Forge Anything project (native Rust)
 //! company   Import an agent-company package into a project
-//! mcp       Run the Forge Anything MCP server on stdio
+//! mcp       Run the Forge Anything MCP server (stdio, or HTTP with --http)
+//! deploy    Put the MCP server on the internet via Cloudflare Tunnel
 //! smoke     Run system integrity checks
 //! version   Show current Forge Anything version
 //! help      Show this help message
@@ -17,7 +18,10 @@
 //! import` copies an agent-company package (built by the company-creator
 //! skill) into `company/<slug>/` in a project. `mcp`
 //! runs the MCP server (tools: list_skills, read_skill, read_command,
-//! scaffold) over JSON-RPC 2.0 on stdin/stdout. `smoke`
+//! scaffold) over JSON-RPC 2.0 on stdin/stdout, or over HTTP with
+//! `--http` (bearer token required). `deploy` creates a Cloudflare
+//! Tunnel for the user's own account, sets the hostname's DNS, and runs
+//! the MCP server plus the tunnel. `smoke`
 //! still runs the repo's `scripts/smoke.sh` with the arguments passed
 //! through, and the CLI exits with the script's exit code.
 //! Installation is via each harness's native plugin manifest, not through
@@ -28,6 +32,8 @@
 
 mod company;
 mod delegate;
+mod deploy;
+mod http;
 mod json;
 mod mcp;
 mod version;
@@ -72,6 +78,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "scaffold" => run_scaffold(&rest),
         "company" => company::run(&rest),
         "mcp" => Ok(mcp::run(&rest)),
+        "deploy" => Ok(deploy::run(&rest)),
         "smoke" => run_script_command(&command, &rest),
         _ => {
             eprintln!("[ERR] Unknown command: {command}");
@@ -201,7 +208,8 @@ fn help_text() -> String {
          Commands:\n\
          \x20 scaffold  Initialize a new Forge Anything project\n\
          \x20 company   Import an agent-company package into a project\n\
-         \x20 mcp       Run the Forge Anything MCP server on stdio\n\
+         \x20 mcp       Run the Forge Anything MCP server\n\
+         \x20 deploy    Put the MCP server on the internet\n\
          \x20 smoke     Run system integrity checks\n\
          \x20 version   Show current Forge Anything version\n\
          \x20 help      Show this help message\n\
@@ -210,6 +218,7 @@ fn help_text() -> String {
          \x20 forge-anything scaffold\n\
          \x20 forge-anything company import --from ./my-company\n\
          \x20 forge-anything mcp\n\
+         \x20 forge-anything deploy --domain mcp.example.com\n\
          \x20 forge-anything smoke\n\
          \x20   \n"
     )

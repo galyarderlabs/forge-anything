@@ -132,9 +132,22 @@ GitHub issues, and Galih's calls.
   its own test called it; a skills-only MCP is coherent). The tool is
   removed, not open. MCP now 32 tools.
 - [ ] MCP company import tool. Now CLI-only.
-- [ ] MCP HTTP transport + auth (now stdio-only). Needed for deploy.
-- [ ] CLI deploy (Cloudflare tunnel, domain auto settings, URL, key
-  generation). Needs HTTP transport first.
+- [x] MCP HTTP transport + auth. DONE 1 Dec 2026: `forge-anything
+  mcp --http` serves the same JSON-RPC at `POST /mcp` (plus
+  `GET /health`), always behind a bearer token (`--auth-token` or
+  `FORGE_MCP_TOKEN`). Std-only, no new dependencies. Gates green
+  (fmt, clippy, 69 forge tests), live-verified (initialize, tools/list
+  returns all 32, tools/call works; 401 without and with a wrong
+  token).
+- [x] CLI deploy (Cloudflare tunnel, domain auto settings, URL, key
+  generation). DONE 1 Dec 2026: `forge-anything deploy --domain
+  <host>` creates a tunnel for the user's own Cloudflare account over
+  the API, sets the DNS CNAME, generates the bearer token, saves state
+  to `~/.config/forge-anything/deploy-<name>.json` (mode 0600), and
+  runs the MCP server plus cloudflared side by side. `--dry-run`
+  prints the whole plan with the token redacted. Nothing is tied to
+  the maintainer or any one account, domain, or token. Docs:
+  `docs/DEPLOY.md`. Gates green, dry-run live-verified.
 - [ ] Company import does not surface company skills/agents at the
   project root.
 

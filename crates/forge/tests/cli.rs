@@ -361,7 +361,9 @@ fn help_lists_the_commands() {
     assert!(text.starts_with("\nForge Anything CLI v"));
     assert!(text.contains("Forge anything with AI agents."));
     assert!(text.contains("forge-anything <command> [options]"));
-    for cmd in ["scaffold", "company", "smoke", "version", "help"] {
+    for cmd in [
+        "scaffold", "company", "mcp", "deploy", "smoke", "version", "help",
+    ] {
         assert!(text.contains(cmd), "help lists {cmd}");
     }
     assert!(text.contains("forge-anything scaffold"));
@@ -428,14 +430,41 @@ fn unknown_command_exits_1_with_error_and_help() {
 
 #[test]
 fn removed_commands_are_unknown() {
-    // deploy/convert/sync were removed when the manual integrations went
-    // away; installation is via each harness's native plugin manifest.
-    for cmd in ["deploy", "convert", "sync"] {
+    // convert/sync were removed when the manual integrations went away;
+    // installation is via each harness's native plugin manifest. `deploy`
+    // is not removed: it is the Cloudflare Tunnel deploy (see below).
+    for cmd in ["convert", "sync"] {
         let out = run_forge(&[cmd]);
         assert_eq!(out.status.code(), Some(1), "{cmd} must exit 1");
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(err.contains(&format!("[ERR] Unknown command: {cmd}")));
     }
+}
+
+#[test]
+fn deploy_help_and_dry_run() {
+    let help = run_forge(&["deploy", "--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(text.contains("--domain"), "{text}");
+    assert!(text.contains("--dry-run"), "{text}");
+
+    let no_domain = run_forge(&["deploy"]);
+    assert_eq!(no_domain.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&no_domain.stderr);
+    assert!(err.contains("--domain"), "{err}");
+
+    // A dry run prints the whole plan and touches nothing: no
+    // credentials, no cloudflared, no state file.
+    let dry = run_forge(&["deploy", "--dry-run", "--domain", "mcp.example.com"]);
+    assert_eq!(dry.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&dry.stdout);
+    assert!(text.contains("[dry-run]"), "{text}");
+    assert!(text.contains("mcp.example.com"), "{text}");
+    assert!(text.contains("cfd_tunnel"), "{text}");
+    assert!(text.contains("dns_records"), "{text}");
+    assert!(text.contains("<redacted>"), "{text}");
+    assert!(!text.contains("CLOUDFLARE_API_TOKEN"), "{text}");
 }
 
 #[test]

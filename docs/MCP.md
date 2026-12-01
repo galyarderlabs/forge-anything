@@ -7,10 +7,17 @@ not install the skills one by one for this; the server reads them from
 a Forge Anything source checkout when one is found, otherwise from the
 copy built into the binary, so it works from any working directory.
 
-The server speaks MCP over standard input/output (stdio). It is local
-only: it opens no socket and serves no HTTP. It waits for JSON-RPC
-requests on stdin, answers one JSON object per line on stdout, and exits
-with code 0 when stdin closes.
+The server speaks MCP over standard input/output (stdio) by default.
+It is local only: it opens no socket and serves no HTTP. It waits for
+JSON-RPC requests on stdin, answers one JSON object per line on
+stdout, and exits with code 0 when stdin closes.
+
+With `--http` it serves the same JSON-RPC over HTTP instead
+(`POST /mcp`, plus `GET /health` without a token). HTTP mode always
+needs a bearer token, because the tools can read and write files and
+run shell commands. `forge-anything deploy` puts it on the internet
+for any user through their own Cloudflare account; see
+[docs/DEPLOY.md](DEPLOY.md).
 
 ## Install, step by step
 
@@ -79,6 +86,30 @@ and `tools/list`, but the tools that need the source report the missing
 source on each call, and it prints a warning naming the problem. The
 same warning appears when an explicit `--source` or `FORGE_SOURCE`
 points at a directory that is not a checkout.
+
+## Serve it over HTTP
+
+The same server, the same tools, over HTTP instead of stdio:
+
+```bash
+forge-anything mcp --http --port 8931 --auth-token <token>
+```
+
+It listens on `127.0.0.1:8931` by default (`--host` to change the
+address, `--port` to change the port) and answers:
+
+- `POST /mcp` — the JSON-RPC 2.0 request body, exactly as over stdio.
+  Every request must carry `Authorization: Bearer <token>`; without
+  it the server answers 401 and never touches the tools. A
+  notification (a request with no `id`) gets 202 with an empty body.
+- `GET /health` — `{"status":"ok","server":"forge-anything",...}`,
+  no token needed.
+
+The token comes from `--auth-token` or the `FORGE_MCP_TOKEN`
+environment variable. HTTP mode refuses to start without one: an
+unauthenticated endpoint would hand the machine to anyone who reaches
+it. `forge-anything deploy` generates the token for you; see
+[docs/DEPLOY.md](DEPLOY.md).
 
 ## Connect it to a harness
 
