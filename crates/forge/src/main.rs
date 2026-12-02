@@ -18,7 +18,7 @@
 //! import` copies an agent-company package (built by the company-creator
 //! skill) into `company/<slug>/` in a project. `mcp`
 //! runs the MCP server (tools: list_skills, read_skill, read_command,
-//! scaffold) over JSON-RPC 2.0 on stdin/stdout, or over HTTP with
+//! scaffold, company_import) over JSON-RPC 2.0 on stdin/stdout, or over HTTP with
 //! `--http` (bearer token required). `deploy` creates a Cloudflare
 //! Tunnel for the user's own account, sets the hostname's DNS, and runs
 //! the MCP server plus the tunnel. `smoke`

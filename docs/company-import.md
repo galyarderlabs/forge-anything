@@ -59,6 +59,34 @@ The package lands in `<dir>/company/<slug>/`, self-contained. Its skills are not
 
 `forge-anything company` with no action, `forge-anything company help`, and `forge-anything company import --help` print help. An unknown action prints an error and the help, and exits 1.
 
+## Via MCP
+
+The same import is a tool on the MCP server, `company_import`, so an
+agent connected over MCP imports a package itself instead of a human
+typing the command. Same validation, same copy, same summary line.
+
+| Argument | Required | What it is |
+| --- | --- | --- |
+| `from` | yes | The company package directory to import. |
+| `dir` | no | The target project directory (default: the server's working directory). |
+| `force` | no | Overwrite the company if it is already imported (default false). |
+
+Call it over stdio like any other tool:
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"company_import","arguments":{"from":"./lean-dev-shop","dir":"/projects/my-project"}}}
+```
+
+The reply is the same one-line summary the CLI prints:
+
+```
+Imported Lean Dev Shop (lean-dev-shop) into /projects/my-project/company/lean-dev-shop: 3 agents, 1 teams, 1 projects, 1 tasks, 1 skills.
+```
+
+A failed check is a tool error (`isError: true`) with the same message
+the CLI prints, and nothing is copied. The tool needs no source
+checkout: it works from any working directory.
+
 ## Validation
 
 Before copying anything, the command checks the package:

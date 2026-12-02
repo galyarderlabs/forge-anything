@@ -6,7 +6,9 @@
 //! project under `company/<slug>/`, so the company runs in Forge Anything.
 //! The package stays self-contained there; its skills are not copied into
 //! the project's root `skills/` and its agents are not copied into the
-//! project's root `agents/`.
+//! project's root `agents/`. The same import is exposed as the
+//! `company_import` MCP tool, so an agent connected over MCP imports
+//! exactly what the CLI imports.
 
 use std::env;
 use std::fs;
@@ -88,13 +90,33 @@ fn run_import(args: &[String]) -> Result<ExitCode, (u8, String)> {
             ));
         }
     };
+    // Default target: the current directory (absolute, so the company
+    // lands under the real project directory, not ".").
+    let target = match target {
+        Some(t) => t,
+        None => {
+            env::current_dir().map_err(|e| (2, format!("cannot read current directory: {e}")))?
+        }
+    };
+    let summary = import_company(&from, &target, force)?;
+    println!("{summary}");
+    Ok(ExitCode::from(0))
+}
+
+/// Import a company package into a project: validate the package, copy it
+/// under `<target>/company/<slug>/`, and report the counts. Shared by the
+/// `company import` CLI and the `company_import` MCP tool, so an agent
+/// connected over MCP imports exactly what the CLI imports. Returns the
+/// one-line import summary; the error carries the CLI exit code (1 = bad
+/// input, 2 = filesystem failure) with the message.
+pub fn import_company(from: &Path, target: &Path, force: bool) -> Result<String, (u8, String)> {
     if !from.is_dir() {
         return Err((
             1,
             format!("company import: {} is not a directory", from.display()),
         ));
     }
-    let source = fs::canonicalize(&from).map_err(|e| {
+    let source = fs::canonicalize(from).map_err(|e| {
         (
             2,
             format!("company import: cannot read {}: {e}", from.display()),
@@ -118,15 +140,7 @@ fn run_import(args: &[String]) -> Result<ExitCode, (u8, String)> {
     })?;
     let meta = parse_company_frontmatter(&text).map_err(|e| (1, e))?;
 
-    // Default target: the current directory (absolute, so the company
-    // lands under the real project directory, not ".").
-    let target = match target {
-        Some(t) => t,
-        None => {
-            env::current_dir().map_err(|e| (2, format!("cannot read current directory: {e}")))?
-        }
-    };
-    let target = absolute(&target)?;
+    let target = absolute(target)?;
     let dest = target.join("company").join(&meta.slug);
 
     // Never copy a package into itself: the destination must not be the
@@ -185,7 +199,7 @@ fn run_import(args: &[String]) -> Result<ExitCode, (u8, String)> {
         )
     })?;
     let counts = count_kinds(&source);
-    println!(
+    Ok(format!(
         "Imported {} ({}) into {}: {} agents, {} teams, {} projects, {} tasks, {} skills.",
         meta.name,
         meta.slug,
@@ -195,8 +209,7 @@ fn run_import(args: &[String]) -> Result<ExitCode, (u8, String)> {
         counts.2,
         counts.3,
         counts.4,
-    );
-    Ok(ExitCode::from(0))
+    ))
 }
 
 fn take_value(args: &[String], i: usize, flag: &str) -> Result<PathBuf, (u8, String)> {

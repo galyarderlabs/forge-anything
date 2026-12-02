@@ -6,12 +6,12 @@ GitHub issues, and Galih's calls.
 
 ## Contents / curation (blocks the release)
 
-- [ ] Curation plan decisions: Q1-Q5 and Q9 ANSWERED and executed
+- [x] Curation plan decisions: Q1-Q5 and Q9 ANSWERED and executed
   25 Nov 2026 (Galih 16:16: 7 new departments, cut 28 + narrow 4,
   41 drafts applied). Q6 (trading cluster 2 agents, defi-audit stays
   with security-guardian) and Q13 (video-analyst stays separate)
-  ANSWERED 25 Nov 2026 (Galih 16:47). Still open: Q14 (first design
-  slice; answered in practice by waves 1-5 in order). Q15 ANSWERED
+  ANSWERED 25 Nov 2026 (Galih 16:47). Q14 ANSWERED in practice by
+  waves 1-5 in order (closed 2 Dec 2026). Q15 ANSWERED
   28 Nov 2026 (Galih: build 5 first, /research, /trade,
   /analyze-video, /design, /automate; the other 13 wait). Q17 (A16
   split stands: agent-ops to Infrastructure, gamedev to Creative,
@@ -130,8 +130,8 @@ GitHub issues, and Galih's calls.
   no deploy subcommand.
 - [x] Agent-read MCP tool — CLOSED 26 Nov 2026 (Galih's order: only
   its own test called it; a skills-only MCP is coherent). The tool is
-  removed, not open. MCP now 32 tools.
-- [ ] MCP company import tool. Now CLI-only.
+  removed, not open. MCP now 33 tools.
+- [x] MCP company import tool. DONE 2 Dec 2026: the `company_import` MCP tool (33 tools) shares the CLI's import code, so an agent connected over MCP imports exactly what the CLI imports (same validation, same copy, same summary). Gates green (99 forge tests).
 - [x] MCP HTTP transport + auth. DONE 1 Dec 2026: `forge-anything
   mcp --http` serves the same JSON-RPC at `POST /mcp` (plus
   `GET /health`), always behind a bearer token (`--auth-token` or

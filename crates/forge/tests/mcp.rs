@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn repo_root() -> PathBuf {
@@ -107,12 +107,13 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 32 tools.
+    // tools/list: all 33 tools.
     for tool in [
         "list_skills",
         "read_skill",
         "read_command",
         "scaffold",
+        "company_import",
         "read",
         "write",
         "edit",
@@ -241,6 +242,119 @@ fn mcp_session_answers_initialize_list_and_calls() {
     );
 
     let _ = fs::remove_dir_all(&scaffold_tmp);
+}
+
+/// A minimal company package for the `company_import` tool test: 1 agent,
+/// 1 skill, no teams/projects/tasks.
+fn write_mcp_company_package(dir: &Path) {
+    let write = |path: &Path, content: &str| {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent dirs");
+        }
+        fs::write(path, content).expect("write file");
+    };
+    write(
+        &dir.join("COMPANY.md"),
+        "---\nname: Lean Dev Shop\ndescription: Small engineering-focused AI company\nslug: lean-dev-shop\nschema: agentcompanies/v1\n---\n\nLean Dev Shop builds software.\n",
+    );
+    write(
+        &dir.join("agents/ceo/AGENTS.md"),
+        "---\nname: CEO\ntitle: Chief Executive Officer\nreportsTo: null\nskills:\n  - forge\n---\n\nYou are the CEO.\n",
+    );
+    write(
+        &dir.join("skills/code-review/SKILL.md"),
+        "---\nname: code-review\ndescription: Thorough code review skill\n---\n\nReview code changes.\n",
+    );
+}
+
+#[test]
+fn mcp_company_import_tool_works() {
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-company-import-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let pkg = tmp.join("lean-dev-shop");
+    write_mcp_company_package(&pkg);
+    let target = tmp.join("my-project");
+    let pkg_json = pkg.to_string_lossy().replace('\\', "\\\\");
+    let target_json = target.to_string_lossy().replace('\\', "\\\\");
+
+    let requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        tool_call(2, "company_import", &format!("{{\"from\":\"{pkg_json}\",\"dir\":\"{target_json}\"}}")),
+        tool_call(3, "company_import", &format!("{{\"from\":\"{pkg_json}\",\"dir\":\"{target_json}\"}}")),
+        tool_call(4, "company_import", &format!("{{\"from\":\"{pkg_json}\",\"dir\":\"{target_json}\",\"force\":true}}")),
+        tool_call(5, "company_import", "{}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session(&req_refs);
+
+    // The notification gets no reply: 6 requests -> 5 responses.
+    assert_eq!(
+        lines.len(),
+        5,
+        "one response per request except the notification"
+    );
+
+    // First import: ok, same summary as the CLI, files land self-contained.
+    assert!(
+        lines[1].contains("\"isError\":false"),
+        "import succeeds: {}",
+        lines[1]
+    );
+    assert!(
+        lines[1].contains("Imported Lean Dev Shop (lean-dev-shop)"),
+        "import summary: {}",
+        lines[1]
+    );
+    assert!(
+        lines[1].contains("1 agents, 0 teams, 0 projects, 0 tasks, 1 skills"),
+        "import counts: {}",
+        lines[1]
+    );
+    let dest = target.join("company/lean-dev-shop");
+    assert!(dest.join("COMPANY.md").is_file(), "COMPANY.md lands");
+    assert!(dest.join("agents/ceo/AGENTS.md").is_file(), "agent lands");
+    assert!(
+        dest.join("skills/code-review/SKILL.md").is_file(),
+        "skill lands"
+    );
+    assert!(
+        !target.join("skills").exists(),
+        "nothing lands in the project root"
+    );
+
+    // Second import without force: a tool error, not a crash.
+    assert!(
+        lines[2].contains("\"isError\":true"),
+        "re-import isError: {}",
+        lines[2]
+    );
+    assert!(
+        lines[2].contains("already imported"),
+        "re-import message: {}",
+        lines[2]
+    );
+
+    // With force: ok again.
+    assert!(
+        lines[3].contains("\"isError\":false"),
+        "force import succeeds: {}",
+        lines[3]
+    );
+
+    // Missing `from`: a clear tool error.
+    assert!(
+        lines[4].contains("\"isError\":true"),
+        "missing from isError: {}",
+        lines[4]
+    );
+    assert!(
+        lines[4].contains("needs a 'from' argument"),
+        "missing from message: {}",
+        lines[4]
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -611,7 +725,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 32"),
+        response_for(&lines, 33).contains("tools: 33"),
         "opencode tool count: {}",
         response_for(&lines, 33)
     );

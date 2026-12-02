@@ -58,10 +58,97 @@ To scaffold from a different checkout than the one the binary carries (for examp
 
 Install Forge Anything into your harness through its own plugin manager, not through the CLI. See [docs/INTEGRATION.md](INTEGRATION.md) for the per-harness install commands.
 
+## Phase 3: Verify it works locally
+
+Run every piece on your own machine before trusting it. All of this runs
+locally; nothing here touches the internet or your Cloudflare account.
+
+```bash
+# 1. the CLI answers
+forge-anything --version
+# prints: Forge Anything v4.4.0 (or newer)
+
+# 2. scaffold a throwaway project and check the structure lands
+mkdir -p /tmp/forge-local-test && cd /tmp/forge-local-test
+forge-anything scaffold
+ls skills/using-forge-anything/SKILL.md agents/forge-ceo/SOUL.md commands/plan.md
+
+# 3. the MCP server answers over stdio: tools/list shows 33 tools
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | forge-anything mcp | grep '"id":2' | grep -o '"name":"[^"]*"' | wc -l
+# prints: 33
+```
+
+Make a minimal company package to import (1 agent, 1 skill), then import
+it both ways: once with the CLI, once with the MCP tool. Both run the
+same validation and copy, and both print the same summary line.
+
+```bash
+# 4. the test package
+mkdir -p /tmp/lean-dev-shop/agents/ceo /tmp/lean-dev-shop/skills/code-review
+cat > /tmp/lean-dev-shop/COMPANY.md <<'EOF'
+---
+name: Lean Dev Shop
+description: Small engineering-focused AI company
+slug: lean-dev-shop
+schema: agentcompanies/v1
+---
+
+Lean Dev Shop builds software.
+EOF
+cat > /tmp/lean-dev-shop/agents/ceo/AGENTS.md <<'EOF'
+---
+name: CEO
+title: Chief Executive Officer
+reportsTo: null
+skills:
+  - forge
+---
+
+You are the CEO.
+EOF
+cat > /tmp/lean-dev-shop/skills/code-review/SKILL.md <<'EOF'
+---
+name: code-review
+description: Thorough code review skill
+---
+
+Review code changes.
+EOF
+
+# 5. import it with the CLI
+mkdir -p /tmp/forge-project-a && cd /tmp/forge-project-a
+forge-anything company import --from /tmp/lean-dev-shop .
+# prints: Imported Lean Dev Shop (lean-dev-shop) into .../company/lean-dev-shop: 1 agents, 0 teams, 0 projects, 0 tasks, 1 skills.
+ls company/lean-dev-shop/COMPANY.md company/lean-dev-shop/agents/ceo/AGENTS.md
+
+# 6. import it with the MCP tool, into a second project
+mkdir -p /tmp/forge-project-b && cd /tmp/forge-project-b
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"company_import","arguments":{"from":"/tmp/lean-dev-shop","dir":"/tmp/forge-project-b"}}}' \
+  | forge-anything mcp
+# the id 2 reply carries: Imported Lean Dev Shop (lean-dev-shop) into .../company/lean-dev-shop: 1 agents, 0 teams, 0 projects, 0 tasks, 1 skills.
+ls company/lean-dev-shop/COMPANY.md
+
+# 7. the deploy plan, without touching anything (no Cloudflare account needed)
+forge-anything deploy --domain mcp.example.com --dry-run
+# prints the whole plan: login, tunnel, DNS, token, services, verify
+```
+
+For the live deploy and the chatbot connection, see
+[docs/DEPLOY.md](DEPLOY.md) and [docs/CHATBOT.md](CHATBOT.md). The same
+checks run automated in the repo: from a checkout, `cargo test --test mcp`
+must pass with 0 failures.
+
 ## How the pieces connect
 
 1. **Forge Anything** provides the agents, skills, commands, and workflow.
-2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server (`forge-anything mcp`). The MCP server reads the skills and agents from a Forge Anything source checkout when one is found, otherwise from the copy built into the binary, so it works from any working directory; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only points it at a different checkout. The full MCP reference, with all 32 tools and step-by-step install, is in [docs/MCP.md](MCP.md).
+2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server (`forge-anything mcp`). The MCP server reads the skills and agents from a Forge Anything source checkout when one is found, otherwise from the copy built into the binary, so it works from any working directory; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only points it at a different checkout. The full MCP reference, with all 33 tools and step-by-step install, is in [docs/MCP.md](MCP.md).
 3. **Your harness plugin** loads the skills, commands, and MCP server into the agent you already use.
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.

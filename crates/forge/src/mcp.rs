@@ -18,8 +18,8 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (32): the Forge tools (`list_skills`, `read_skill`, `read_command`,
-//! `scaffold`) plus the full coding-agent set: file tools (`read`, `write`,
+//! Tools (33): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
 //! with `session-interrupt` and `task-status`), web tools (`webfetch`, `websearch`,
 //! `image-generate`, `video-generate` — the last two need an API key),
@@ -416,6 +416,7 @@ impl Server {
             "read_skill" => self.read_skill(arg_str(args, "name")),
             "read_command" => self.read_command(arg_str(args, "name")),
             "scaffold" => self.tool_scaffold(args),
+            "company_import" => self.tool_company_import(args),
             "read" => self.tool_read(args),
             "write" => self.tool_write(args),
             "edit" => self.tool_edit(args),
@@ -582,6 +583,27 @@ impl Server {
             summary.design_specs,
             summary.files,
         ))
+    }
+
+    /// `company_import`: import an agent-company package into a project.
+    /// The same validation and copy as `forge-anything company import`,
+    /// driven by an agent connected over MCP instead of a human at a
+    /// terminal. Relative paths resolve against the server's working
+    /// directory; no `dir` means the working directory.
+    fn tool_company_import(&self, args: &Json) -> Result<String, String> {
+        let from = arg_str(args, "from").ok_or(
+            "company_import needs a 'from' argument (string: the company package directory to import)",
+        )?;
+        let dir = arg_str(args, "dir").unwrap_or_default();
+        let force = arg_bool(args, "force").unwrap_or(false);
+        let from_path = absolutize(&from);
+        let target = if dir.is_empty() {
+            std::env::current_dir()
+                .map_err(|e| format!("company_import: cannot read current directory: {e}"))?
+        } else {
+            absolutize(&dir)
+        };
+        crate::company::import_company(&from_path, &target, force).map_err(|(_, message)| message)
     }
 
     // -- File tools ---------------------------------------------------------
@@ -1939,6 +1961,7 @@ const TOOL_NAMES: &[&str] = &[
     "read_skill",
     "read_command",
     "scaffold",
+    "company_import",
     "read",
     "write",
     "edit",
@@ -1969,7 +1992,7 @@ const TOOL_NAMES: &[&str] = &[
     "execute",
 ];
 
-/// The `tools/list` payload: all 32 tools with their input schemas.
+/// The `tools/list` payload: all 33 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -2085,6 +2108,24 @@ fn tools_list() -> Json {
                 ),
             ],
             vec!["target"],
+        ),
+        tool(
+            "company_import",
+            "Import an agent-company package into a project (copies it under company/<slug>/, self-contained). The package must have COMPANY.md with schema agentcompanies/v1.",
+            vec![
+                ("from", str_prop("The company package directory to import.")),
+                (
+                    "dir",
+                    str_prop(
+                        "The target project directory (default: the server's working directory).",
+                    ),
+                ),
+                (
+                    "force",
+                    bool_prop("Overwrite the company if it is already imported (default false)."),
+                ),
+            ],
+            vec!["from"],
         ),
         tool(
             "read",
@@ -2566,8 +2607,8 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 32 tools: list_skills,\n\
-     read_skill, read_command, scaffold, read, write, edit, patch, glob,\n\
+     initialize, ping, tools/list, tools/call. 33 tools: list_skills,\n\
+     read_skill, read_command, scaffold, company_import, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, webfetch,\n\
      websearch, image-generate, video-generate, skill, subagent, todo,\n\
      question, session-search, opencode, mcp-events, mcp-resource,\n\
