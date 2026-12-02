@@ -12,9 +12,15 @@ own native agent form from that one source:
   agents/<slug>.md             Claude Code (frontmatter name/description/
                                  skills; the renders live in the plugin
                                  root's agents/ folder, which is Claude's
-                                 default scan location, so the manifest
-                                 sets no "agents" key and /plugins shows
-                                 no ignored-folder warning)
+                                 default scan location, and the manifest
+                                 lists all 54 explicitly under "agents":
+                                 the explicit list replaces the folder
+                                 scan, so the agent folders' SOUL.md /
+                                 README.md / MEMORY.md files are never
+                                 registered as subagents, and because
+                                 the list covers the folder's files,
+                                 /plugins shows no ignored-folder
+                                 warning)
   .cursor/agents/<slug>.md      Cursor (project subagents)
   .opencode/agents/<slug>.md    OpenCode (mode: subagent; the plugin also
                                  injects them as config.agents at runtime)
@@ -46,13 +52,18 @@ at the same server (the `forge-anything` CLI, stdio, local only):
   mcp.json                       Agent Plugins 1.0.0 schema (OMP, Cursor)
   .cursor/mcp.json               Cursor project MCP config
   .codex/config.toml             Codex project MCP config
-  .claude-plugin/plugin.json     no "agents" key: the renders live in the
-                                 plugin root's agents/ folder, which
-                                 Claude's default scan loads; the key
-                                 used to list .claude/agents/*.md
-                                 explicitly, and Claude warned in
-                                 /plugins that the default agents/
-                                 folder was ignored
+  .claude-plugin/plugin.json     lists all 54 renders explicitly under
+                                 "agents" (./agents/<slug>.md). The
+                                 explicit list replaces Claude's folder
+                                 scan: without it the recursive scan
+                                 registers every agent folder's SOUL.md,
+                                 README.md and MEMORY.md as phantom
+                                 subagents (162 of them, proven by
+                                 `claude plugin validate` on 4.8.1,
+                                 which shipped the renders with no key);
+                                 with the list covering the folder's
+                                 files, /plugins shows no ignored-folder
+                                 warning either
   .cursor-plugin/plugin.json     the Cursor plugin manifest (generated)
 
 --check also verifies the MCP entries already declared elsewhere
@@ -282,16 +293,27 @@ def build_outputs(agents: list[dict]) -> dict[Path, str]:
     return outputs
 
 
-def check_claude_manifest() -> list[str]:
-    """The Claude manifest must not set an "agents" key.
+def claude_manifest_agents(agents: list[dict]) -> list[str]:
+    """The expected manifest "agents" list: ./agents/<slug>.md, one per agent.
 
-    The renders live in the plugin root's agents/ folder, which is
-    Claude's default scan location. A manifest "agents" key makes
-    Claude ignore that folder and warn about it in /plugins.
+    The explicit list replaces Claude's recursive folder scan. Without it
+    the scan registers every agent folder's SOUL.md, README.md and
+    MEMORY.md as phantom subagents (162 of them: `claude plugin validate`
+    on 4.8.1 proved it). With the list covering the folder's files,
+    /plugins shows no ignored-folder warning either.
     """
+    return [f"./agents/{agent['slug']}.md" for agent in agents]
+
+
+def check_claude_manifest(agents: list[dict]) -> list[str]:
+    """The Claude manifest must list exactly the expected "agents" entries."""
     manifest = json.loads(CLAUDE_MANIFEST.read_text(encoding="utf-8"))
-    if "agents" in manifest:
-        return [".claude-plugin/plugin.json: agents key must be removed"]
+    wanted = claude_manifest_agents(agents)
+    if manifest.get("agents") != wanted:
+        return [
+            ".claude-plugin/plugin.json: agents list does not match "
+            "agents/*.md (run `python3 scripts/sync-agents.py`)"
+        ]
     return []
 
 
@@ -377,7 +399,7 @@ def main() -> None:
         problems += check_stale(set(outputs))
         problems += check_toml_parses(agents)
         problems += check_external_mcp()
-        problems += check_claude_manifest()
+        problems += check_claude_manifest(agents)
         if problems:
             print("agents: rendered outputs out of sync with agents/*/SOUL.md")
             for problem in problems:
@@ -393,8 +415,9 @@ def main() -> None:
     for problem in check_stale(set(outputs)):
         Path(REPO_ROOT / problem.removeprefix("stale: ").strip()).unlink()
     manifest = json.loads(CLAUDE_MANIFEST.read_text(encoding="utf-8"))
-    if "agents" in manifest:
-        del manifest["agents"]
+    wanted = claude_manifest_agents(agents)
+    if manifest.get("agents") != wanted:
+        manifest["agents"] = wanted
         CLAUDE_MANIFEST.write_text(
             json.dumps(manifest, indent=4, sort_keys=True) + "\n", encoding="utf-8"
         )
