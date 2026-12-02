@@ -181,7 +181,7 @@ This validates the package (`COMPANY.md` with `agentcompanies/v1` frontmatter) a
 
 The repository is organized into 17 departments. Skills and agents live flat so every supported harness can read them. Commands start from one source, `commands/*.md` (the Claude Code slash-command format), and `scripts/sync-commands.py` renders every harness's native form from it (`--check` in CI keeps the renders in sync). Each harness gets the commands in its own form:
 
-- **Claude Code:** `commands/*.md`, wired through `.claude-plugin/plugin.json`.
+- **Claude Code:** `commands/*.md`, wired through `.claude-plugin/plugin.json`; scaffolded projects also carry `.claude/commands/*.md`, which Claude Code reads on entry without the plugin.
 - **Pi / OMP:** `.pi/extensions/forge-anything.ts` reads `commands/rendered.json` and registers each command with `registerCommand`.
 - **OpenCode:** `.opencode/commands/*.md`, frontmatter plus the body as the prompt template.
 - **Cursor:** `.cursor/commands/*.md`, plain prompt files.
@@ -226,7 +226,10 @@ Scaffolded projects get the project configs (`.mcp.json`, `mcp.json`, `.cursor/m
 Silo/
 ├── agents/             # Specialized Agents
 ├── skills/             # Strategic SOPs + Aesthetic Design
+├── .agents/skills/     # Same skills, where harnesses natively look (shared Agent Skills location)
+├── .claude/skills/     # Same skills, where Claude Code natively looks
 ├── commands/           # Slash commands: *.md source, *.toml Antigravity renders, rendered.json
+├── .claude/commands/   # Claude Code commands (read on entry)
 ├── .claude/agents/     # Claude Code agents (manifest lists them explicitly)
 ├── .cursor/agents/     # Cursor project subagents
 ├── .opencode/agents/   # OpenCode agents (mode: subagent)

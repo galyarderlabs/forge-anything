@@ -6,12 +6,16 @@
 //! - `agents/<curated>/` - the curated agents (SOUL.md + MEMORY.md + README.md)
 //! - `commands/` - all slash commands (`.md` source plus the Antigravity
 //!   `.toml` renders and `rendered.json`)
-//! - `.opencode/commands/` and `.cursor/commands/` - the same commands in
-//!   each harness's native file form
+//! - `.claude/commands/`, `.opencode/commands/` and `.cursor/commands/` -
+//!   the same commands in each harness's native file form, so every
+//!   harness reads the slash commands on entry
 //! - `.claude/agents/`, `.cursor/agents/`, `.opencode/agents/`,
 //!   `.codex/agents/`, `.pi/agents/`, `.omp/agents/`, `.github/agents/`,
 //!   `.agents/agents/`
 //!   - the curated agents in each harness's native form
+//! - `.agents/skills/` and `.claude/skills/` - the curated skills in the
+//!   places harnesses natively look for them, so skills are read on entry
+//!   too instead of only through the MCP or a plugin
 //! - `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.codex/config.toml`,
 //!   `.opencode/opencode.json` - the project MCP configs, so the `forge-anything`
 //!   MCP server works in every harness that reads project config
@@ -19,12 +23,13 @@
 //!   hook, so a Codex session in the new project loads the Forge bootstrap
 //! - `.github/extensions/forge-anything/extension.mjs` - the Copilot CLI
 //!   slash-command extension
-//! - `docs/` - specs, plans, reports, templates, design, and the 17
-//!   departments with a README and an audit template each
+//! - `docs/` - reports, design, and the 17 departments with a README and
+//!   an audit template each. Only folders with content in them are created:
+//!   no empty specs, plans, or templates folders.
 //!
-//! Skills stay host-agnostic: any agent or host reads `skills/` straight
-//! from the project folder. Commands and agents are the exception: each
-//! harness has its own native form for them, so the scaffold seeds every
+//! Skills stay host-agnostic in the root `skills/` folder, and the scaffold
+//! also seeds them where harnesses natively look (`.agents/skills/`,
+//! `.claude/skills/`). Commands and agents ship in each harness's native
 //! form. The full `integrations/` tree stays in the Forge Anything repo
 //! itself; the scaffold ships only what a new project needs to work.
 
@@ -104,6 +109,12 @@ pub fn scaffold(
     write_file(target.join("skills.json"), &skills_manifest(), &mut s)?;
 
     // --- Curated skills -------------------------------------------------
+    // Root skills/ is the canonical copy (Codex reads it directly, and
+    // skills.json maps it). The same skills are also seeded where
+    // harnesses natively look for them, so a new project has its skills
+    // read on entry instead of only through the MCP or a plugin:
+    // .agents/skills/ (the shared Agent Skills location) and
+    // .claude/skills/ (Claude Code's project skills).
     for skill in curated::CURATED_SKILLS {
         let src = source.join("skills").join(skill);
         let dst = target.join("skills").join(skill);
@@ -112,6 +123,15 @@ pub fn scaffold(
         }
         copy_dir(&src, &dst, &mut s)?;
         s.skills += 1;
+    }
+    for skill in curated::CURATED_SKILLS {
+        let src = source.join("skills").join(skill);
+        for dst in [
+            target.join(".agents").join("skills").join(skill),
+            target.join(".claude").join("skills").join(skill),
+        ] {
+            copy_dir(&src, &dst, &mut s)?;
+        }
     }
 
     // --- Curated agents -------------------------------------------------
@@ -154,7 +174,15 @@ pub fn scaffold(
     // them so a new project has working slash commands everywhere. A source
     // without the renders still scaffolds; CI's sync-commands --check is
     // what guarantees the renders exist in the Forge Anything repo.
+    // Claude Code reads project slash commands from .claude/commands/,
+    // so its copy comes straight from commands/*.md (the Claude Code
+    // slash-command format is the source); OpenCode and Cursor have
+    // their own renders in the repo.
     for (src_dir, dst_dir) in [
+        (
+            source.join("commands"),
+            target.join(".claude").join("commands"),
+        ),
         (
             source.join(".opencode").join("commands"),
             target.join(".opencode").join("commands"),
@@ -297,7 +325,9 @@ pub fn scaffold(
     }
 
     // --- Docs structure --------------------------------------------------
-    for d in ["specs", "plans", "reports", "templates", "design"] {
+    // Only folders with content in them are created. No empty specs,
+    // plans, or templates folders.
+    for d in ["reports", "design"] {
         fs::create_dir_all(target.join("docs").join(d))
             .map_err(|e| format!("cannot create docs/{d}: {e}"))?;
     }
@@ -314,8 +344,12 @@ pub fn scaffold(
             &mut s,
         )?;
     }
-    // The design guide is the scaffold seed: root DESIGN.md -> docs/design/.
-    let design_guide = source.join("DESIGN.md");
+    // The design guide is the generic template, not Forge Anything's own
+    // brand guide: a new project gets a design guide of its own to fill
+    // in (reference, palette, type, layout, quality gate).
+    let design_guide = source
+        .join("docs/templates")
+        .join("Design Guide Template.md");
     if design_guide.is_file() {
         copy_file(
             design_guide,
@@ -354,12 +388,16 @@ fn readme(project_name: &str) -> String {
          - `skills/` - the curated Forge Anything skills (reusable AI-agent\n\
          rules). `using-forge-anything` is the entry point; the rest cover\n\
          the core loop (plan, build, verify, ship) and the seventeen\n\
-         departments.\n\
+         departments. The same skills are also seeded in `.agents/skills/`\n\
+         and `.claude/skills/`, the places harnesses natively look for\n\
+         them, so the skills are read on entry instead of only through\n\
+         the MCP or a plugin.\n\
          - `agents/` - the Forge agents plus the lead role agent per\n\
          department.\n\
          - `commands/` - slash commands (`/plan`, `/docs`, `/release`, ...),\n\
          rendered for every harness: `commands/*.toml` (Antigravity),\n\
-         `.opencode/commands/` (OpenCode), `.cursor/commands/` (Cursor),\n\
+         `.claude/commands/` (Claude Code), `.opencode/commands/` (OpenCode),\n\
+         `.cursor/commands/` (Cursor),\n\
          `.github/extensions/forge-anything/` (Copilot CLI), and\n\
          `commands/rendered.json` (Pi, Hermes, Copilot CLI at runtime).\n\
          - `agents/` in every harness's native form too: `.claude/agents/`,\n\
@@ -371,12 +409,12 @@ fn readme(project_name: &str) -> String {
          - `.mcp.json`, `mcp.json`, `.cursor/mcp.json`,\n\
          `.codex/config.toml`, `.opencode/opencode.json` - the `forge-anything` MCP\n\
          server in each harness's project config form. These call bare\n\
-         `forge`, so run the Forge Anything `install.sh` first.\n\
+         `forge-anything`, so run the Forge Anything `install.sh` first.\n\
          - `.codex/hooks.json` and `hooks/session-start` - the Codex\n\
          SessionStart hook, so a Codex session loads the Forge bootstrap.\n\
-         - `docs/` - specs, plans, reports, templates, design, and\n\
+         - `docs/` - reports, design, and\n\
          `docs/departments/` (one folder per department, with its audit\n\
-         template).\n\
+         template). Only folders with content in them exist.\n\
          - `AGENTS.md` - the operating rules. `WORKFLOW.md` - the workflow.\n\
          - `skills.json` - the manifest of the skills in this repo.\n\
          \n\

@@ -6,7 +6,11 @@ This is the product-specific design guide for **Forge Anything**.
 
 The reference is the README banner, `docs/assets/social-preview.png` (1280x640). That image is the design source of truth: every color, type choice, and image rule below comes from it. The logo mark is three stone figures leaning inward around a glowing four-pointed gold spark, in the banner's warm cream and stone style. It comes from Galih's example lockup (the figures + spark), which comes from the banner's stone figures. Files: `docs/assets/logo.webp` (1600x1600), `docs/assets/favicon.webp` (256x256). The old purple "G" logo is deleted and must not be reintroduced.
 
-This file is the canonical guide and the scaffold seed: `forge-anything scaffold` copies it into new projects as `docs/design/DESIGN.md`. One file, one place; the design rules live here and nowhere else.
+This file is the canonical guide for Forge Anything itself. It is
+not the scaffold seed: `forge-anything scaffold` seeds new projects
+with the generic template in `docs/templates/Design Guide
+Template.md`, so a new project gets a design guide of its own
+instead of Forge Anything's brand.
 
 ## Design Role
 

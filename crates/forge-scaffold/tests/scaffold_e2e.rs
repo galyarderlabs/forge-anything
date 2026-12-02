@@ -3,9 +3,10 @@
 //! Runs the built `forge-scaffold` binary into an empty temp dir, using the
 //! repo checkout as `--source`, and asserts the result is a ready repo:
 //! the structure, the docs, the curated skills + agents and the commands,
-//! with no manual copying afterwards. Any agent or host reads `skills/` and
-//! `agents/` straight from the project folder; commands ship in each
-//! harness's native form, so the per-harness copies are asserted too.
+//! with no manual copying afterwards. Skills and agents are read straight
+//! from the project folder, and the skills are also seeded where harnesses
+//! natively look (`.agents/skills/`, `.claude/skills/`); commands ship in
+//! each harness's native form, so the per-harness copies are asserted too.
 
 use forge_scaffold::curated;
 use std::fs;
@@ -110,9 +111,14 @@ fn scaffold_produces_a_ready_repo() {
     assert_file(&target.join(".gitignore"));
     assert_file(&target.join("skills.json"));
 
-    // Curated skills, whole directories with their SKILL.md.
+    // Curated skills, whole directories with their SKILL.md, in the
+    // canonical root copy and in the places harnesses natively look:
+    // .agents/skills/ (the shared Agent Skills location) and
+    // .claude/skills/ (Claude Code's project skills).
     for skill in curated::CURATED_SKILLS {
         assert_file(&target.join("skills").join(skill).join("SKILL.md"));
+        assert_file(&target.join(".agents/skills").join(skill).join("SKILL.md"));
+        assert_file(&target.join(".claude/skills").join(skill).join("SKILL.md"));
     }
 
     // Curated agents.
@@ -141,6 +147,13 @@ fn scaffold_produces_a_ready_repo() {
         "all 30 Antigravity renders copied"
     );
     assert_file(&target.join("commands/rendered.json"));
+    assert_eq!(
+        fs::read_dir(target.join(".claude/commands"))
+            .expect("read claude commands")
+            .count(),
+        30,
+        "all 30 Claude commands copied"
+    );
     assert_eq!(
         fs::read_dir(target.join(".opencode/commands"))
             .expect("read opencode commands")
@@ -212,9 +225,16 @@ fn scaffold_produces_a_ready_repo() {
     assert_file(&target.join(".codex/hooks.json"));
     assert_file(&target.join("hooks/session-start"));
 
-    // Docs structure + departments.
-    for d in ["specs", "plans", "reports", "templates", "design"] {
+    // Docs structure + departments. Only folders with content in them
+    // exist: no empty specs, plans, or templates folders.
+    for d in ["reports", "design"] {
         assert_dir(&target.join("docs").join(d));
+    }
+    for d in ["specs", "plans", "templates"] {
+        assert!(
+            !target.join("docs").join(d).exists(),
+            "docs/{d} must not exist empty"
+        );
     }
     for dept in curated::DEPARTMENTS {
         let dept_dir = target.join("docs/departments").join(dept);
@@ -228,22 +248,30 @@ fn scaffold_produces_a_ready_repo() {
             .join("docs/reports")
             .join(curated::DECISION_LOG_TEMPLATE),
     );
-    // At least one design spec seeded.
+    // At least one design spec seeded, and it is the generic template,
+    // not Forge Anything's own brand guide.
     let design_specs: Vec<_> = fs::read_dir(target.join("docs/design"))
         .expect("read design")
         .collect();
     assert!(!design_specs.is_empty(), "design specs seeded");
+    let design =
+        fs::read_to_string(target.join("docs/design/DESIGN.md")).expect("read seeded DESIGN.md");
+    assert!(
+        !design.contains("Forge Anything"),
+        "seeded DESIGN.md must be the generic template, not Forge's own guide"
+    );
 
     // No plugin manifests or rules: skills/ and agents/ are read straight
-    // from the project folder. Commands and agents are the exception: their
-    // per-harness copies (.opencode/commands, .cursor/commands,
-    // .github/extensions, and the eight agent dirs) are asserted in the
-    // sections above, and so are the project MCP configs (.mcp.json,
-    // mcp.json, .cursor/mcp.json, .codex/config.toml,
-    // .opencode/opencode.json) and the Codex hook (.codex/hooks.json plus
-    // hooks/session-start). Those configs are project config, not
-    // plugin manifests: the manifests themselves stay in the Forge
-    // Anything repo.
+    // from the project folder, and the skills are also seeded in
+    // .agents/skills/ and .claude/skills/. Commands and agents are the
+    // exception: their per-harness copies (.claude/commands,
+    // .opencode/commands, .cursor/commands, .github/extensions, and the
+    // eight agent dirs) are asserted in the sections above, and so are the
+    // project MCP configs (.mcp.json, mcp.json, .cursor/mcp.json,
+    // .codex/config.toml, .opencode/opencode.json) and the Codex hook
+    // (.codex/hooks.json plus hooks/session-start). Those configs are
+    // project config, not plugin manifests: the manifests themselves stay
+    // in the Forge Anything repo.
     assert!(
         !target.join(".claude-plugin").exists(),
         "no host manifest is scaffolded"
