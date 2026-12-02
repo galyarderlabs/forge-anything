@@ -90,7 +90,7 @@ pub fn scaffold(
     // --- Top-level docs -------------------------------------------------
     // AGENTS.md and WORKFLOW.md come from the generic templates, not
     // from the repo's own files: the repo's versions describe Forge
-    // Anything itself (its 176 skills, its crates, its roadmap), which
+    // Anything itself (its 181 skills, its crates, its roadmap), which
     // a new project does not have.
     let agents_template = source.join("docs/templates").join("AGENTS.md Template.md");
     if agents_template.is_file() {

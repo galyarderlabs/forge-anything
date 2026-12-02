@@ -107,7 +107,7 @@ fn scaffold_produces_a_ready_repo() {
 
     // Top-level docs. AGENTS.md and WORKFLOW.md are the generic
     // templates, not the repo's own files (which describe Forge
-    // Anything itself: its 176 skills, its crates, its roadmap).
+    // Anything itself: its 181 skills, its crates, its roadmap).
     assert_file(&target.join("README.md"));
     assert_file(&target.join("AGENTS.md"));
     assert_file(&target.join("WORKFLOW.md"));
