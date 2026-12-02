@@ -9,8 +9,12 @@ The source is agents/<slug>/SOUL.md, the agent's judgment standard, plus
 agents/<slug>/README.md for the short Purpose line. Every harness gets its
 own native agent form from that one source:
 
-  .claude/agents/<slug>.md      Claude Code (frontmatter name/description/
-                                 skills; the manifest lists them explicitly)
+  agents/<slug>.md             Claude Code (frontmatter name/description/
+                                 skills; the renders live in the plugin
+                                 root's agents/ folder, which is Claude's
+                                 default scan location, so the manifest
+                                 sets no "agents" key and /plugins shows
+                                 no ignored-folder warning)
   .cursor/agents/<slug>.md      Cursor (project subagents)
   .opencode/agents/<slug>.md    OpenCode (mode: subagent; the plugin also
                                  injects them as config.agents at runtime)
@@ -42,8 +46,13 @@ at the same server (the `forge-anything` CLI, stdio, local only):
   mcp.json                       Agent Plugins 1.0.0 schema (OMP, Cursor)
   .cursor/mcp.json               Cursor project MCP config
   .codex/config.toml             Codex project MCP config
-  .claude-plugin/plugin.json     the "agents" key (explicit paths; replaces
-                                 the agents/ scan) -- updated in place
+  .claude-plugin/plugin.json     no "agents" key: the renders live in the
+                                 plugin root's agents/ folder, which
+                                 Claude's default scan loads; the key
+                                 used to list .claude/agents/*.md
+                                 explicitly, and Claude warned in
+                                 /plugins that the default agents/
+                                 folder was ignored
   .cursor-plugin/plugin.json     the Cursor plugin manifest (generated)
 
 --check also verifies the MCP entries already declared elsewhere
@@ -64,7 +73,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 AGENTS_DIR = REPO_ROOT / "agents"
 
-CLAUDE_DIR = REPO_ROOT / ".claude" / "agents"
+CLAUDE_DIR = REPO_ROOT / "agents"
 CURSOR_DIR = REPO_ROOT / ".cursor" / "agents"
 OPENCODE_DIR = REPO_ROOT / ".opencode" / "agents"
 CODEX_DIR = REPO_ROOT / ".codex" / "agents"
@@ -273,8 +282,17 @@ def build_outputs(agents: list[dict]) -> dict[Path, str]:
     return outputs
 
 
-def claude_manifest_agents(agents: list[dict]) -> list[str]:
-    return [f"./.claude/agents/{a['slug']}.md" for a in agents]
+def check_claude_manifest() -> list[str]:
+    """The Claude manifest must not set an "agents" key.
+
+    The renders live in the plugin root's agents/ folder, which is
+    Claude's default scan location. A manifest "agents" key makes
+    Claude ignore that folder and warn about it in /plugins.
+    """
+    manifest = json.loads(CLAUDE_MANIFEST.read_text(encoding="utf-8"))
+    if "agents" in manifest:
+        return [".claude-plugin/plugin.json: agents key must be removed"]
+    return []
 
 
 def check_external_mcp() -> list[str]:
@@ -359,9 +377,7 @@ def main() -> None:
         problems += check_stale(set(outputs))
         problems += check_toml_parses(agents)
         problems += check_external_mcp()
-        manifest = json.loads(CLAUDE_MANIFEST.read_text(encoding="utf-8"))
-        if manifest.get("agents") != claude_manifest_agents(agents):
-            problems.append(".claude-plugin/plugin.json: agents key out of sync")
+        problems += check_claude_manifest()
         if problems:
             print("agents: rendered outputs out of sync with agents/*/SOUL.md")
             for problem in problems:
@@ -377,13 +393,14 @@ def main() -> None:
     for problem in check_stale(set(outputs)):
         Path(REPO_ROOT / problem.removeprefix("stale: ").strip()).unlink()
     manifest = json.loads(CLAUDE_MANIFEST.read_text(encoding="utf-8"))
-    manifest["agents"] = claude_manifest_agents(agents)
-    CLAUDE_MANIFEST.write_text(
-        json.dumps(manifest, indent=4, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    if "agents" in manifest:
+        del manifest["agents"]
+        CLAUDE_MANIFEST.write_text(
+            json.dumps(manifest, indent=4, sort_keys=True) + "\n", encoding="utf-8"
+        )
     print(
         f"agents: rendered {len(agents)} agents to {len(outputs)} files "
-        f"(.claude/agents, .cursor/agents, .opencode/agents, .codex/agents, "
+        f"(agents/*.md, .cursor/agents, .opencode/agents, .codex/agents, "
         f".pi/agents, .omp/agents, .github/agents, .agents/agents, plus "
         f"MCP configs and the Cursor manifest)"
     )
