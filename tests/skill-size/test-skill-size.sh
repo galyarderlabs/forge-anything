@@ -20,7 +20,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LIMIT=20000
 
 failed=0
-for skill in "$REPO_ROOT"/docs/skills/*/SKILL.md; do
+for skill in "$REPO_ROOT"/.agents/skills/*/SKILL.md; do
   name="$(basename "$(dirname "$skill")")"
   size=$(wc -c <"$skill" | tr -d ' ')
   if ((size >= LIMIT)); then
