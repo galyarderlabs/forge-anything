@@ -135,9 +135,9 @@ jobs:
           set -euo pipefail
           ./crates/forge/target/release/forge-anything scaffold --name ci-proof /tmp/forge-anything-cli-proof
           OUT=/tmp/forge-anything-cli-proof
-          test "$(ls "$OUT/skills" | wc -l)" -eq 37
-          test "$(ls "$OUT/agents" | wc -l)" -eq 24
-          test "$(ls "$OUT/commands"/*.md | wc -l)" -eq 30
+          test "$(ls "$OUT/docs/skills" | wc -l)" -eq 37
+          test "$(ls "$OUT/docs/agents" | wc -l)" -eq 24
+          test "$(ls "$OUT/docs/commands"/*.md | wc -l)" -eq 30
           test -f "$OUT/README.md"
           # The scaffold is the project, nothing harness-specific: no
           # per-harness copies, configs, or hooks.
