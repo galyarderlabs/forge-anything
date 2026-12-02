@@ -21,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/i
 Or install a specific version:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.4.0
+curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.5.0
 ```
 
 The script downloads the binary for your platform from the latest GitHub
@@ -66,7 +66,7 @@ locally; nothing here touches the internet or your Cloudflare account.
 ```bash
 # 1. the CLI answers
 forge-anything --version
-# prints: Forge Anything v4.4.0 (or newer)
+# prints: Forge Anything v4.5.0 (or newer)
 
 # 2. scaffold a throwaway project and check the structure lands
 mkdir -p /tmp/forge-local-test && cd /tmp/forge-local-test
