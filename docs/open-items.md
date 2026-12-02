@@ -216,8 +216,9 @@ GitHub issues, and Galih's calls.
 
 ## Other
 
-- [x] Plain landing page. DONE 29 Nov 2026: `landing/index.html`,
-  linked from the README.
+- [ ] Landing page. NOT done: the plain `landing/index.html` (29 Nov
+  2026, linked from the README) does not count. Galih, 2 Dec 2026:
+  later, only when Forge is fully working.
 - [x] Backups in `~/workspace/forge-anything-unclear-docs/`. Deleted
   29 Nov 2026 (recoverable trash, 30 days).
 - [ ] Three install refs accepted as-is (OMP short name, Copilot

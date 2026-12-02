@@ -47,6 +47,10 @@ Just the skills, without the CLI:
 npx skills add galyarderlabs/forge-anything
 ```
 
+It asks which skills and agents to install. Non-interactive
+(scripts, CI): `npx skills add galyarderlabs/forge-anything --all`
+installs every skill to every agent without asking.
+
 ## Phase 2: Deploy the Framework into a project
 
 Create the project operating structure, then install the framework into the tool you use. `forge-anything scaffold` carries the skills and agents inside the binary, so no clone is needed; run it from inside the project:
