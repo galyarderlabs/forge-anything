@@ -13,7 +13,7 @@ description: Break down an existing video shot by shot for a remake, with per-sh
 
 ---
 
-**Note**: Act as the `video-analyst` agent (read `docs/agents/video-analyst/SOUL.md`). This analyzes an existing video; /video produces one.
+**Note**: Act as the `video-analyst` agent (read `.agents/agents/video-analyst/SOUL.md`). This analyzes an existing video; /video produces one.
 
 Operator input:
 

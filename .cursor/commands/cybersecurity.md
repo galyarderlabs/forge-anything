@@ -9,4 +9,4 @@
 
 ---
 
-**Note**: Act as the `perseus` agent (read `docs/agents/perseus/SOUL.md`) with the security skills.
+**Note**: Act as the `perseus` agent (read `.agents/agents/perseus/SOUL.md`) with the security skills.

@@ -34,7 +34,7 @@ The operator hands over the goal in plain words:
 > are healthy. It ships in the paid plan.
 
 `forge-ceo` routes the goal. The Ideas-stage skills from the bootstrap
-(`docs/skills/using-forge-anything/SKILL.md`) are `brainstorming`,
+(`.agents/skills/using-forge-anything/SKILL.md`) are `brainstorming`,
 `evidence-strategy`, and `market-research`: the spark is shaped before
 anything is planned, and the claim that teams want this is checked, not
 assumed.
@@ -45,7 +45,7 @@ The operator grounds it first:
 /research status endpoints in paid API plans, what teams check first
 ```
 
-`/research` dispatches the [`research`](agents/research/SOUL.md) agent,
+`/research` dispatches the [`research`](../.agents/agents/research/SOUL.md) agent,
 which reads `grounded-research` and `ai-research` from its soul. The output
 is a grounded summary with citations: teams check version and dependency
 health first, uptime second, and they want one call, not a dashboard.
@@ -57,7 +57,7 @@ nothing else. No secrets, no internal topology. The operator records it:
 /log the status endpoint returns version, uptime, and dependency health only, no secrets and no internal topology
 ```
 
-`/log` dispatches [`doc-updater`](agents/doc-updater/SOUL.md). The entry
+`/log` dispatches [`doc-updater`](../.agents/agents/doc-updater/SOUL.md). The entry
 follows the Decision Log Template
 (`docs/templates/Forge-Anything Decision Log Template.md`) and lands in the
 owning department's docs, `docs/departments/Engineering/`, with the agent's
@@ -66,7 +66,7 @@ memory updated too.
 ## 2. Goal: the goal gets a plan
 
 `forge-ceo` routes the work to
-[`product-manager`](agents/product-manager/SOUL.md). The Goal agent has
+[`product-manager`](../.agents/agents/product-manager/SOUL.md). The Goal agent has
 no command of its own; it is reached by naming it directly. It reads
 `prd-flow` and `writing-plans` from its soul, plus `evidence-strategy` and
 `ubiquitous-language`, so the plan keeps its terms matching the codebase.
@@ -77,7 +77,7 @@ The operator turns the grounded goal into a plan:
 /plan add a status endpoint to the API, version plus uptime plus dependency health, in the paid plan
 ```
 
-`/plan` is powered by the [`writing-plans`](skills/writing-plans/SKILL.md)
+`/plan` is powered by the [`writing-plans`](../.agents/skills/writing-plans/SKILL.md)
 skill. The output is a step-by-step plan in vertical slices, each slice
 something that runs on its own:
 
@@ -101,7 +101,7 @@ from the goal to the issue to the change.
 ### Plan
 
 The plan from stage 2 is the plan step of the inner loop.
-[`product-manager`](agents/product-manager/SOUL.md) runs it through
+[`product-manager`](../.agents/agents/product-manager/SOUL.md) runs it through
 `executing-plans`: the slices run in order, and a slice that fails stops
 the next one instead of piling work on top of a broken base.
 
@@ -112,8 +112,8 @@ the next one instead of piling work on top of a broken base.
 ```
 
 `/tdd` is powered by the
-[`test-driven-development`](skills/test-driven-development/SKILL.md)
-skill. [`software-engineer`](agents/software-engineer/SOUL.md) writes
+[`test-driven-development`](../.agents/skills/test-driven-development/SKILL.md)
+skill. [`software-engineer`](../.agents/agents/software-engineer/SOUL.md) writes
 the failing test first (`tests/status.test.ts`), then the smallest
 implementation that passes (`src/status.ts`). It reads
 `coding-discipline` for the shape of the change and
@@ -129,7 +129,7 @@ unhealthy. The fix path is a command, not a guess:
 ```
 
 `/build-fix` is powered by
-[`systematic-debugging`](skills/systematic-debugging/SKILL.md). Root
+[`systematic-debugging`](../.agents/skills/systematic-debugging/SKILL.md). Root
 cause first, fix plan second: the check had no timeout of its own, so it
 inherited the caller's. Minimal diff, test green.
 
@@ -140,9 +140,9 @@ inherited the caller's. Minimal diff, test green.
 ```
 
 `/e2e` is powered by
-[`verification-before-completion`](skills/verification-before-completion/SKILL.md)
-and [`systematic-debugging`](skills/systematic-debugging/SKILL.md).
-[`qa-engineer`](agents/qa-engineer/SOUL.md) owns the journey test
+[`verification-before-completion`](../.agents/skills/verification-before-completion/SKILL.md)
+and [`systematic-debugging`](../.agents/skills/systematic-debugging/SKILL.md).
+[`qa-engineer`](../.agents/agents/qa-engineer/SOUL.md) owns the journey test
 (`qa-core`, `playwright-pro`): the endpoint answers in a real run, with
 the version, the uptime, and each dependency reported healthy or not. A
 unit test passing is not the proof; the journey in a real run is.
@@ -151,7 +151,7 @@ unit test passing is not the proof; the journey in a real run is.
 /review this change against the plan and the codebase
 ```
 
-`/review` dispatches [`code-reviewer`](agents/code-reviewer/SOUL.md),
+`/review` dispatches [`code-reviewer`](../.agents/agents/code-reviewer/SOUL.md),
 which reads `adversarial-review`. The verdict comes with severity
 (Critical, Required, Optional, Nit) and APPROVE or REQUEST CHANGES. Here
 it returns REQUEST CHANGES with one Required item: the endpoint echoed a
@@ -163,7 +163,7 @@ kind of leak the Ideas decision ruled out. `/build-fix` removes the echo,
 /cybersecurity audit the status endpoint
 ```
 
-`/cybersecurity` dispatches [`perseus`](agents/perseus/SOUL.md) for an
+`/cybersecurity` dispatches [`perseus`](../.agents/agents/perseus/SOUL.md) for an
 offensive audit. Perseus attacks the endpoint and reports what it exposes:
 no secrets, no internal paths, no topology, and the error cases return the
 same shape as the healthy ones. The audit is the second proof, after the
@@ -173,8 +173,8 @@ tests: the endpoint was checked by someone whose job is to break it.
 /docs sync the API docs with the status endpoint
 ```
 
-`/docs` is powered by [`doc-maintenance`](skills/doc-maintenance/SKILL.md).
-[`doc-updater`](agents/doc-updater/SOUL.md) updates the API docs so
+`/docs` is powered by [`doc-maintenance`](../.agents/skills/doc-maintenance/SKILL.md).
+[`doc-updater`](../.agents/agents/doc-updater/SOUL.md) updates the API docs so
 they describe the endpoint as shipped, not as planned.
 
 ### Ship
@@ -184,7 +184,7 @@ they describe the endpoint as shipped, not as planned.
 ```
 
 `/deploy` dispatches
-[`devops-engineer`](agents/devops-engineer/SOUL.md). The deployment is
+[`devops-engineer`](../.agents/agents/devops-engineer/SOUL.md). The deployment is
 automated end to end; the endpoint goes live.
 
 ```
@@ -192,8 +192,8 @@ automated end to end; the endpoint goes live.
 ```
 
 `/release` is powered by
-[`finishing-a-development-branch`](skills/finishing-a-development-branch/SKILL.md)
-and [`writing-skills`](skills/writing-skills/SKILL.md). The version is
+[`finishing-a-development-branch`](../.agents/skills/finishing-a-development-branch/SKILL.md)
+and [`writing-skills`](../.agents/skills/writing-skills/SKILL.md). The version is
 bumped and the changelog entry is generated from the work, not written
 from memory.
 
@@ -202,7 +202,7 @@ from memory.
 ```
 
 `/ship` dispatches
-[`release-manager`](agents/release-manager/SOUL.md), which runs
+[`release-manager`](../.agents/agents/release-manager/SOUL.md), which runs
 `scripts/release.sh`. The release-manager reads `release` and
 `release-changelog` from its soul. Gates verified, tag pushed, release
 confirmed out. The release artifact is the tag, the changelog entry, and
@@ -216,10 +216,10 @@ not assumed.
 ```
 
 `/finops` is powered by
-[`saas-finops-optimization`](skills/saas-finops-optimization/SKILL.md)
+[`saas-finops-optimization`](../.agents/skills/saas-finops-optimization/SKILL.md)
 and
-[`finance-based-pricing-advisor`](skills/finance-based-pricing-advisor/SKILL.md).
-[`finops-manager`](agents/finops-manager/SOUL.md) prices the plan from
+[`finance-based-pricing-advisor`](../.agents/skills/finance-based-pricing-advisor/SKILL.md).
+[`finops-manager`](../.agents/agents/finops-manager/SOUL.md) prices the plan from
 the actual numbers: what the endpoint costs to run, what the plan is
 worth to a team that checks status in one call, and what the market
 bears. No price from vibes.
@@ -228,12 +228,12 @@ bears. No price from vibes.
 /cfo how long is our runway with this plan live
 ```
 
-`/cfo` speaks to [`forge-cfo`](agents/forge-cfo/SOUL.md). The CFO holds
+`/cfo` speaks to [`forge-cfo`](../.agents/agents/forge-cfo/SOUL.md). The CFO holds
 no skills; coordination is the job, and execution lives with the
 specialists. The output is a financial state assessment: runway and ROI
 with the plan live, not a feeling about it.
 
-[`accounting-ops`](agents/accounting-ops/SOUL.md) closes the loop. It
+[`accounting-ops`](../.agents/agents/accounting-ops/SOUL.md) closes the loop. It
 reads `invoice-lifecycle` and `payments-core` from its soul: the first
 team that upgrades gets an invoice, the payment is collected through the
 real payment path, and the money in is reconciled against the invoice.
@@ -241,11 +241,11 @@ Every gap is named; a gap that is hidden is a gap that repeats.
 
 ## 5. Give back: the return, then the next cycle
 
-[`mind`](agents/mind/SOUL.md) reads `journal-framework` and
+[`mind`](../.agents/agents/mind/SOUL.md) reads `journal-framework` and
 `reflective-listening` from its soul (it also holds `faith-practice`, named
 for Give back in the bootstrap). The build is journaled: what the endpoint
 taught, where the timeout bug came from, and why the review caught the
-leak that the tests missed. [`money`](agents/money/SOUL.md) reads
+leak that the tests missed. [`money`](../.agents/agents/money/SOUL.md) reads
 `personal-finance` and records the return.
 
 The return itself is the pattern, written up so the next person does not
@@ -256,7 +256,7 @@ finding, shared as a note. And the decisions are preserved:
 /log we shipped the status endpoint in the paid plan, and the review caught an internal path leak before release
 ```
 
-`/log` dispatches [`doc-updater`](agents/doc-updater/SOUL.md) again.
+`/log` dispatches [`doc-updater`](../.agents/agents/doc-updater/SOUL.md) again.
 The entry lands in `docs/departments/Engineering/`, with the agent's
 memory updated. The next cycle starts at Ideas, and the next mission
 starts from what this one proved.
@@ -292,85 +292,85 @@ reached as a subagent or by naming it.
 
 ## Verification: every name in this page
 
-Checked against the repo on 29 Nov 2026. Commands live in `docs/commands/`,
-agents in `docs/agents/<name>/` (each with `SOUL.md`, `MEMORY.md`, `README.md`),
-skills in `docs/skills/<name>/SKILL.md`.
+Checked against the repo on 2 Dec 2026. Commands live in `.agents/commands/`,
+agents in `.agents/agents/<name>/` (each with `SOUL.md`, `MEMORY.md`, `README.md`),
+skills in `.agents/skills/<name>/SKILL.md`.
 
 ### Commands used
 
 | Command | Lives at | Dispatches or powers |
 | --- | --- | --- |
-| `/research` | `docs/commands/research.md` | `research` agent |
-| `/log` | `docs/commands/log.md` | `doc-updater` agent |
-| `/plan` | `docs/commands/plan.md` | `writing-plans` skill |
-| `/linear` | `docs/commands/linear.md` | no agent named in the file |
-| `/tdd` | `docs/commands/tdd.md` | `test-driven-development` skill |
-| `/build-fix` | `docs/commands/build-fix.md` | `systematic-debugging` skill |
-| `/e2e` | `docs/commands/e2e.md` | `verification-before-completion`, `systematic-debugging` skills |
-| `/review` | `docs/commands/review.md` | `code-reviewer` agent |
-| `/cybersecurity` | `docs/commands/cybersecurity.md` | `perseus` agent |
-| `/docs` | `docs/commands/docs.md` | `doc-maintenance` skill |
-| `/deploy` | `docs/commands/deploy.md` | `devops-engineer` agent |
-| `/release` | `docs/commands/release.md` | `finishing-a-development-branch`, `writing-skills` skills |
-| `/ship` | `docs/commands/ship.md` | `release-manager` agent, runs `scripts/release.sh` |
-| `/finops` | `docs/commands/finops.md` | `saas-finops-optimization`, `finance-based-pricing-advisor` skills |
-| `/cfo` | `docs/commands/cfo.md` | `forge-cfo` role persona |
-| `/ceo` | `docs/commands/ceo.md` | `forge-ceo` role persona |
+| `/research` | `.agents/commands/research.md` | `research` agent |
+| `/log` | `.agents/commands/log.md` | `doc-updater` agent |
+| `/plan` | `.agents/commands/plan.md` | `writing-plans` skill |
+| `/linear` | `.agents/commands/linear.md` | no agent named in the file |
+| `/tdd` | `.agents/commands/tdd.md` | `test-driven-development` skill |
+| `/build-fix` | `.agents/commands/build-fix.md` | `systematic-debugging` skill |
+| `/e2e` | `.agents/commands/e2e.md` | `verification-before-completion`, `systematic-debugging` skills |
+| `/review` | `.agents/commands/review.md` | `code-reviewer` agent |
+| `/cybersecurity` | `.agents/commands/cybersecurity.md` | `perseus` agent |
+| `/docs` | `.agents/commands/docs.md` | `doc-maintenance` skill |
+| `/deploy` | `.agents/commands/deploy.md` | `devops-engineer` agent |
+| `/release` | `.agents/commands/release.md` | `finishing-a-development-branch`, `writing-skills` skills |
+| `/ship` | `.agents/commands/ship.md` | `release-manager` agent, runs `scripts/release.sh` |
+| `/finops` | `.agents/commands/finops.md` | `saas-finops-optimization`, `finance-based-pricing-advisor` skills |
+| `/cfo` | `.agents/commands/cfo.md` | `forge-cfo` role persona |
+| `/ceo` | `.agents/commands/ceo.md` | `forge-ceo` role persona |
 
 ### Agents used
 
 | Agent | Lives at | Skills read (from its soul) |
 | --- | --- | --- |
-| `forge-ceo` | `docs/agents/forge-ceo/` | `using-forge-anything`, `company-creator` |
-| `research` | `docs/agents/research/` | `grounded-research`, `ai-research` |
-| `product-manager` | `docs/agents/product-manager/` | `evidence-strategy`, `prd-flow`, `delivery-scrum`, `task-planning`, `writing-plans`, `executing-plans`, `ubiquitous-language` |
-| `software-engineer` | `docs/agents/software-engineer/` | `bug-hunt`, `prompt-eval`, `rag-design`, `coding-discipline`, `mcp-builder`, `systematic-debugging`, `test-driven-development`, `subagent-driven-development`, `brainstorming`, `verification-before-completion`, `finishing-a-development-branch`, `create-agent-adapter` |
-| `qa-engineer` | `docs/agents/qa-engineer/` | `qa-core`, `playwright-pro` |
-| `code-reviewer` | `docs/agents/code-reviewer/` | `adversarial-review`, `adversarial-thinking`, `pr-report` |
-| `perseus` | `docs/agents/perseus/` | `bug-bounty-ops` plus the red-team simulation skills |
-| `doc-updater` | `docs/agents/doc-updater/` | `document-suite`, `meeting-notes`, `internal-comms`, `doc-maintenance` |
-| `devops-engineer` | `docs/agents/devops-engineer/` | `iac-core`, `data-infra`, `devops-generator`, `frontend-deploy`, `cms`, `ops-monitoring`, `secure-sandbox`, `messaging-infra` |
-| `release-manager` | `docs/agents/release-manager/` | `release`, `release-changelog` |
-| `finops-manager` | `docs/agents/finops-manager/` | `finance-based-pricing-advisor`, `saas-finops-optimization` |
-| `forge-cfo` | `docs/agents/forge-cfo/` | none; coordination is the job |
-| `accounting-ops` | `docs/agents/accounting-ops/` | `accounting-core`, `payments-core`, `cash-reporting`, `startup-books`, `invoice-lifecycle` |
-| `mind` | `docs/agents/mind/` | `journal-framework`, `reflective-listening`, `faith-practice` |
-| `money` | `docs/agents/money/` | `personal-finance` |
+| `forge-ceo` | `.agents/agents/forge-ceo/` | `using-forge-anything`, `company-creator` |
+| `research` | `.agents/agents/research/` | `grounded-research`, `ai-research` |
+| `product-manager` | `.agents/agents/product-manager/` | `evidence-strategy`, `prd-flow`, `delivery-scrum`, `task-planning`, `writing-plans`, `executing-plans`, `ubiquitous-language` |
+| `software-engineer` | `.agents/agents/software-engineer/` | `bug-hunt`, `prompt-eval`, `rag-design`, `coding-discipline`, `mcp-builder`, `systematic-debugging`, `test-driven-development`, `subagent-driven-development`, `brainstorming`, `verification-before-completion`, `finishing-a-development-branch`, `create-agent-adapter` |
+| `qa-engineer` | `.agents/agents/qa-engineer/` | `qa-core`, `playwright-pro` |
+| `code-reviewer` | `.agents/agents/code-reviewer/` | `adversarial-review`, `adversarial-thinking`, `pr-report` |
+| `perseus` | `.agents/agents/perseus/` | `bug-bounty-ops` plus the red-team simulation skills |
+| `doc-updater` | `.agents/agents/doc-updater/` | `document-suite`, `meeting-notes`, `internal-comms`, `doc-maintenance` |
+| `devops-engineer` | `.agents/agents/devops-engineer/` | `iac-core`, `data-infra`, `devops-generator`, `frontend-deploy`, `cms`, `ops-monitoring`, `secure-sandbox`, `messaging-infra` |
+| `release-manager` | `.agents/agents/release-manager/` | `release`, `release-changelog` |
+| `finops-manager` | `.agents/agents/finops-manager/` | `finance-based-pricing-advisor`, `saas-finops-optimization` |
+| `forge-cfo` | `.agents/agents/forge-cfo/` | none; coordination is the job |
+| `accounting-ops` | `.agents/agents/accounting-ops/` | `accounting-core`, `payments-core`, `cash-reporting`, `startup-books`, `invoice-lifecycle` |
+| `mind` | `.agents/agents/mind/` | `journal-framework`, `reflective-listening`, `faith-practice` |
+| `money` | `.agents/agents/money/` | `personal-finance` |
 
 ### Skills used, by stage
 
 | Skill | Lives at | Read in stage |
 | --- | --- | --- |
-| `brainstorming` | `docs/skills/brainstorming/` | Ideas |
-| `evidence-strategy` | `docs/skills/evidence-strategy/` | Ideas |
-| `market-research` | `docs/skills/market-research/` | Ideas |
-| `grounded-research` | `docs/skills/grounded-research/` | Ideas |
-| `ai-research` | `docs/skills/ai-research/` | Ideas |
-| `prd-flow` | `docs/skills/prd-flow/` | Goal |
-| `writing-plans` | `docs/skills/writing-plans/` | Goal |
-| `executing-plans` | `docs/skills/executing-plans/` | Ship, plan step |
-| `ubiquitous-language` | `docs/skills/ubiquitous-language/` | Goal |
-| `test-driven-development` | `docs/skills/test-driven-development/` | Ship, build |
-| `systematic-debugging` | `docs/skills/systematic-debugging/` | Ship, build and fix |
-| `subagent-driven-development` | `docs/skills/subagent-driven-development/` | Ship, build |
-| `coding-discipline` | `docs/skills/coding-discipline/` | Ship, build |
-| `verification-before-completion` | `docs/skills/verification-before-completion/` | Ship, verify |
-| `qa-core` | `docs/skills/qa-core/` | Ship, verify |
-| `playwright-pro` | `docs/skills/playwright-pro/` | Ship, verify |
-| `adversarial-review` | `docs/skills/adversarial-review/` | Ship, verify |
-| `doc-maintenance` | `docs/skills/doc-maintenance/` | Ship, verify |
-| `finishing-a-development-branch` | `docs/skills/finishing-a-development-branch/` | Ship |
-| `writing-skills` | `docs/skills/writing-skills/` | Ship |
-| `release` | `docs/skills/release/` | Ship |
-| `release-changelog` | `docs/skills/release-changelog/` | Ship |
-| `finance-based-pricing-advisor` | `docs/skills/finance-based-pricing-advisor/` | Earn |
-| `saas-finops-optimization` | `docs/skills/saas-finops-optimization/` | Earn |
-| `invoice-lifecycle` | `docs/skills/invoice-lifecycle/` | Earn |
-| `payments-core` | `docs/skills/payments-core/` | Earn |
-| `journal-framework` | `docs/skills/journal-framework/` | Give back |
-| `reflective-listening` | `docs/skills/reflective-listening/` | Give back |
-| `personal-finance` | `docs/skills/personal-finance/` | Give back |
-| `faith-practice` | `docs/skills/faith-practice/` | Give back |
+| `brainstorming` | `.agents/skills/brainstorming/` | Ideas |
+| `evidence-strategy` | `.agents/skills/evidence-strategy/` | Ideas |
+| `market-research` | `.agents/skills/market-research/` | Ideas |
+| `grounded-research` | `.agents/skills/grounded-research/` | Ideas |
+| `ai-research` | `.agents/skills/ai-research/` | Ideas |
+| `prd-flow` | `.agents/skills/prd-flow/` | Goal |
+| `writing-plans` | `.agents/skills/writing-plans/` | Goal |
+| `executing-plans` | `.agents/skills/executing-plans/` | Ship, plan step |
+| `ubiquitous-language` | `.agents/skills/ubiquitous-language/` | Goal |
+| `test-driven-development` | `.agents/skills/test-driven-development/` | Ship, build |
+| `systematic-debugging` | `.agents/skills/systematic-debugging/` | Ship, build and fix |
+| `subagent-driven-development` | `.agents/skills/subagent-driven-development/` | Ship, build |
+| `coding-discipline` | `.agents/skills/coding-discipline/` | Ship, build |
+| `verification-before-completion` | `.agents/skills/verification-before-completion/` | Ship, verify |
+| `qa-core` | `.agents/skills/qa-core/` | Ship, verify |
+| `playwright-pro` | `.agents/skills/playwright-pro/` | Ship, verify |
+| `adversarial-review` | `.agents/skills/adversarial-review/` | Ship, verify |
+| `doc-maintenance` | `.agents/skills/doc-maintenance/` | Ship, verify |
+| `finishing-a-development-branch` | `.agents/skills/finishing-a-development-branch/` | Ship |
+| `writing-skills` | `.agents/skills/writing-skills/` | Ship |
+| `release` | `.agents/skills/release/` | Ship |
+| `release-changelog` | `.agents/skills/release-changelog/` | Ship |
+| `finance-based-pricing-advisor` | `.agents/skills/finance-based-pricing-advisor/` | Earn |
+| `saas-finops-optimization` | `.agents/skills/saas-finops-optimization/` | Earn |
+| `invoice-lifecycle` | `.agents/skills/invoice-lifecycle/` | Earn |
+| `payments-core` | `.agents/skills/payments-core/` | Earn |
+| `journal-framework` | `.agents/skills/journal-framework/` | Give back |
+| `reflective-listening` | `.agents/skills/reflective-listening/` | Give back |
+| `personal-finance` | `.agents/skills/personal-finance/` | Give back |
+| `faith-practice` | `.agents/skills/faith-practice/` | Give back |
 
 ## Learn more
 

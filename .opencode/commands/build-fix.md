@@ -13,7 +13,7 @@ description: Systematically investigate and fix build errors, TypeScript errors,
 
 ---
 
-**Note**: Use the `systematic-debugging` skill: read `docs/skills/systematic-debugging/SKILL.md` and follow it.
+**Note**: Use the `systematic-debugging` skill: read `.agents/skills/systematic-debugging/SKILL.md` and follow it.
 
 Operator input:
 

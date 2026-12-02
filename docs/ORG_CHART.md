@@ -1,6 +1,6 @@
 # Forge Anything - Organization Chart
 
-Regenerated from the live agent rosters (`docs/agents/<name>/README.md`) on 28 Nov 2026. When a roster changes, this file changes with it.
+Regenerated from the live agent rosters (`.agents/agents/<name>/README.md`) on 28 Nov 2026. When a roster changes, this file changes with it.
 
 ## Executive Layer
 

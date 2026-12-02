@@ -13,7 +13,7 @@ description: Research a topic across the live web and turn it into a grounded su
 
 ---
 
-**Note**: Act as the `research` agent: read `docs/agents/research/SOUL.md` and follow it.
+**Note**: Act as the `research` agent: read `.agents/agents/research/SOUL.md` and follow it.
 
 Operator input:
 

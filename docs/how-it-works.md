@@ -4,17 +4,17 @@ Forge Anything is a system, not a collection. A goal goes in, in plain words, an
 
 ## The pieces
 
-**Skills: how each job is done.** One skill per job, a workflow with steps and exit criteria, in `docs/skills/<name>/SKILL.md`, with `references/` and a readme when the job is complex. Skills are grouped by department, and each one carries the operating protocols and the Forge Mark: no AI slop, flow ideas to give back, everything evidence based, output as changes, report by work done, use related skills, update the agent's memory. The method lives in the skill, nowhere else.
+**Skills: how each job is done.** One skill per job, a workflow with steps and exit criteria, in `.agents/skills/<name>/SKILL.md`, with `references/` and a readme when the job is complex. Skills are grouped by department, and each one carries the operating protocols and the Forge Mark: no AI slop, flow ideas to give back, everything evidence based, output as changes, report by work done, use related skills, update the agent's memory. The method lives in the skill, nowhere else.
 
 **Agents: who does it.** One agent per recurring job, a folder with three files. `SOUL.md` is the agent: its judgment standard (verification criteria, severity scales, approval standards, from the research), its identity, its goals, and the skills it reads to do the work. `MEMORY.md` is what it remembers: decisions, findings, outcomes, lessons, progress. `README.md` is the summary: purpose, why it exists, verification, skills. An agent reads the skills named in its soul. It never improvises a method a skill already covers, and it never grades its own work.
 
-**Commands: when it starts.** Single `.md` files in `docs/commands/`. Some dispatch an agent, some run a skill, some do both. Role commands (`ceo`, `cfo`, `cmo`, `cro`, `cto`) speak to a lead agent; job commands (`/ship`, `/review`, `/plan`, `/tdd`, `/video`) start a piece of work. The operator starts the work with one line instead of explaining it. See [commands.md](commands.md) for every command: when to use it, the agent and skill behind it, an example, and the expected output.
+**Commands: when it starts.** Single `.md` files in `.agents/commands/`. Some dispatch an agent, some run a skill, some do both. Role commands (`ceo`, `cfo`, `cmo`, `cro`, `cto`) speak to a lead agent; job commands (`/ship`, `/review`, `/plan`, `/tdd`, `/video`) start a piece of work. The operator starts the work with one line instead of explaining it. See [commands.md](commands.md) for every command: when to use it, the agent and skill behind it, an example, and the expected output.
 
 **Departments: where the pieces live.** Departments group related work: Executive, Product, Engineering, Creative, Growth, Security, Infrastructure, Finance, Legal, Knowledge, Operations, Customer Success, People, Data, Trading, External Relations, Life. A department is a storage folder for skills, not a skill itself. Each one has lead agents and a folder under `docs/departments/` with its audit and report templates.
 
-**Hooks and the bootstrap: how the agent knows the system.** Hooks, one per harness, inject the bootstrap once per session: `docs/skills/using-forge-anything/SKILL.md`, the map. The bootstrap names the flow, the protocols, and the skills that serve each stage. The agent reads the bootstrap, not the whole repo, and the hook never fires per command. Codex hooks are wired: `.codex/hooks.json` runs the SessionStart hook, fire-proven 29 Nov 2026 (the TUI canary answered FORGE-BOOTSTRAP-SEEN). `codex exec` never fires SessionStart hooks, so canary runs must use the interactive TUI.
+**Hooks and the bootstrap: how the agent knows the system.** Hooks, one per harness, inject the bootstrap once per session: `.agents/skills/using-forge-anything/SKILL.md`, the map. The bootstrap names the flow, the protocols, and the skills that serve each stage. The agent reads the bootstrap, not the whole repo, and the hook never fires per command. Codex hooks are wired: `.codex/hooks.json` runs the SessionStart hook, fire-proven 29 Nov 2026 (the TUI canary answered FORGE-BOOTSTRAP-SEEN). `codex exec` never fires SessionStart hooks, so canary runs must use the interactive TUI.
 
-**CLI, MCP, scaffold, plugins: how the pieces reach the agent.** `forge-anything scaffold` copies the curated skills, agents, and commands into a folder, so a project starts clean. `forge-anything company import` brings in a company package. `forge-anything mcp` is the MCP server (stdio, 35 tools: the Forge 7, the OpenCode 24, plus lsp, plan, execute, and task-status) that gives any agent, or even a regular chatbot, the tools to read the system. Install the MCP, not the skills. Native plugins cover Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes.
+**CLI, MCP, scaffold, plugins: how the pieces reach the agent.** `forge-anything scaffold` creates the project structure (docs, departments, the empty `.agents/` layout), so a project starts clean. The skills, agents, and commands live in `.agents/` and reach the agent through the MCP server, which reads them in layers (the project first, then `~/.agents`, then the copy built into the binary). `forge-anything company import` brings in a company package. `forge-anything mcp` is the MCP server (stdio, 35 tools: the Forge 7, the OpenCode 24, plus lsp, plan, execute, and task-status) that gives any agent, or even a regular chatbot, the tools to read the system. Install the MCP, not the skills. Native plugins cover Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes.
 
 ## The flow
 
@@ -31,9 +31,9 @@ Through the whole flow, output lands as changes: a commit, a PR, or notes in the
 ## Where things live
 
 ```
-docs/skills/<name>/SKILL.md        how each job is done
-docs/agents/<name>/                who does it (README.md + SOUL.md + MEMORY.md)
-docs/commands/<name>.md            when it starts
+.agents/skills/<name>/SKILL.md        how each job is done
+.agents/agents/<name>/                who does it (README.md + SOUL.md + MEMORY.md)
+.agents/commands/<name>.md            when it starts
 docs/departments/<Dept>/      department notes, audits, reports
 crates/forge                  the CLI and the MCP server
 .opencode/, .pi/, .claude-plugin/, ...   harness plugins and hooks

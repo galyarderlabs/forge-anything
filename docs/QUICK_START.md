@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/i
 Or install a specific version:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.6.0
+curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.10.0
 ```
 
 The script downloads the binary for your platform from the latest GitHub
@@ -53,7 +53,7 @@ installs every skill to every agent without asking.
 
 ## Phase 2: Deploy the Framework into a project
 
-Create the project operating structure, then install the framework into the tool you use. `forge-anything scaffold` carries the skills and agents inside the binary, so no clone is needed; run it from inside the project:
+Create the project operating structure, then install the framework into the tool you use. `forge-anything scaffold` creates the structure (docs, departments, and the empty `.agents/` layout for the project's own skills, agents, and commands); the skills and agents themselves live in `.agents/` and are read by the MCP server from the layers, so no clone is needed; run it from inside the project:
 
 ```bash
 mkdir -p ~/projects/my-startup
@@ -80,13 +80,18 @@ things inside: `my-project`, `my-project-b`, `lean-dev-shop`.
 ```bash
 # 1. the installed version
 forge-anything --version
-# prints: Forge Anything v4.6.0
+# prints: Forge Anything v4.10.0
 
 # 2. scaffold a throwaway project
 mkdir -p ~/forge-local-test/my-project
 cd ~/forge-local-test/my-project
 forge-anything scaffold
-ls docs/skills/using-forge-anything/SKILL.md docs/agents/forge-ceo/SOUL.md docs/commands/plan.md
+ls .agents/skills/.gitkeep .agents/agents/.gitkeep .agents/commands/.gitkeep
+# the project carries no skill copies: the MCP reads them from the
+# layers (this project first, then ~/.agents, then the copy built
+# into the binary), so the library is served from inside the project
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_skills","arguments":{}}}' | forge-anything mcp | grep -o 'using-forge-anything' | head -1
+# prints: using-forge-anything
 
 # 3. a minimal company package (this is the spec's example name, not a real company)
 mkdir -p ~/forge-local-test/lean-dev-shop/agents/ceo ~/forge-local-test/lean-dev-shop/skills/code-review
@@ -133,8 +138,11 @@ forge-anything company read lean-dev-shop ~/forge-local-test/my-project
 ## Phase 4: Serve the MCP over HTTP and check it
 
 The MCP is served over HTTP, always behind a bearer token. Check it
-locally first, in two terminals. Paths in the calls below are
-relative to the folder the server runs from.
+locally first, in two terminals. The server is started from the test
+folder, so its repo scope is that folder (the company tools resolve
+relative paths against the server's working directory), and the skills
+come from the layers: the folder's own `.agents/` first, then
+`~/.agents`, then the copy built into the binary.
 
 ```bash
 # terminal 1: start the server from the test folder, and keep this terminal open
@@ -157,7 +165,7 @@ TOKEN=$(cat ~/.config/forge-anything/mcp-token)
 
 # the server is up (no token needed for this one)
 curl -s http://127.0.0.1:8931/health
-# prints: {"status":"ok","server":"forge-anything","version":"4.6.0","transport":"http"}
+# prints: {"status":"ok","server":"forge-anything","version":"4.10.0","transport":"http"}
 
 # the server answers over HTTP: 35 tools
 curl -s http://127.0.0.1:8931/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -236,7 +244,7 @@ failure cases are in [docs/CHATBOT.md](CHATBOT.md).
 ## How the pieces connect
 
 1. **Forge Anything** provides the agents, skills, commands, and workflow.
-2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server over HTTP (`forge-anything mcp --http`, always behind a bearer token). `forge-anything deploy` puts that same server on the internet through your own Cloudflare account. The MCP server resolves its source by walking up from its working directory: a scaffolded project carries the source markers, so a server run inside your project serves the project's own skills and commands (37 curated skills, not the bundle's 176); otherwise it uses a Forge Anything source checkout when one is found, or the copy built into the binary, so it works from any working directory; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only points it at a different checkout. The full MCP reference, with all 35 tools and step-by-step install, is in [docs/MCP.md](MCP.md).
+2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server over HTTP (`forge-anything mcp --http`, always behind a bearer token). `forge-anything deploy` puts that same server on the internet through your own Cloudflare account. The MCP server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so it serves the full library from any working directory and a project's own skills override the global ones; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only pins the repo scope to a different checkout. The full MCP reference, with all 35 tools and step-by-step install, is in [docs/MCP.md](MCP.md).
 3. **Your harness plugin** loads the skills, commands, and MCP server into the agent you already use.
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.
@@ -253,4 +261,12 @@ Run `forge-anything scaffold` inside the project directory, then install your ha
 
 ### MCP reports no source checkout
 
-`forge-anything mcp` no longer needs a checkout: it uses the copy built into the binary. The `no Forge Anything source found` warning now appears only when that copy cannot be extracted (for example no writable home directory), or when an explicit `--source` or `FORGE_SOURCE` points at a directory that is not a checkout. A checkout contains `docs/skills/using-forge-anything/SKILL.md` and `docs/agents/forge-ceo/SOUL.md`; get one with `git clone https://github.com/galyarderlabs/forge-anything.git`.
+`forge-anything mcp` no longer needs a checkout: it serves the library
+from the user scope (`~/.agents`) and the copy built into the binary.
+The startup warning now appears only when that copy cannot be
+extracted (for example no writable home directory), or when an explicit
+`--source` or `FORGE_SOURCE` points at a directory that is not a
+checkout (the server says it is ignoring the given source and serves
+the remaining layers). A checkout contains
+`.agents/skills/using-forge-anything/SKILL.md` and
+`.agents/agents/forge-ceo/SOUL.md`; get one with `git clone https://github.com/galyarderlabs/forge-anything.git`.

@@ -13,7 +13,7 @@ description: Perform a principal-level code review of the current changes agains
 
 ---
 
-**Note**: Act as the `code-reviewer` agent: read `docs/agents/code-reviewer/SOUL.md` and follow it.
+**Note**: Act as the `code-reviewer` agent: read `.agents/agents/code-reviewer/SOUL.md` and follow it.
 
 Operator input:
 

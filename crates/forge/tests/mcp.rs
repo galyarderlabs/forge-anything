@@ -31,9 +31,9 @@ fn run_session(requests: &[&str]) -> Vec<String> {
 
 /// Run one MCP session with the server's working directory set to `cwd`
 /// and extra environment variables set on the server process.
-/// The server resolves its source by walking up from the working
-/// directory, so a scaffolded project wins over the checkout next to the
-/// binary and over the embedded bundle.
+/// The server reads `.agents/` in layers (repo scope first, then the
+/// user scope `~/.agents`, then the copy built into the binary), so a
+/// project's own skill wins over the global one with the same name.
 fn run_session_cwd(requests: &[&str], cwd: &Path) -> Vec<String> {
     run_session_cwd_env(requests, cwd, &[])
 }
@@ -199,7 +199,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
 
     // read_skill using-forge-anything: the skill's actual SKILL.md text, not a summary.
     let skill_md =
-        fs::read_to_string(repo_root().join("docs/skills/using-forge-anything/SKILL.md"))
+        fs::read_to_string(repo_root().join(".agents/skills/using-forge-anything/SKILL.md"))
             .expect("read using-forge-anything SKILL.md");
     let first_line = skill_md.lines().nth(4).unwrap_or("").trim();
     assert!(
@@ -236,25 +236,40 @@ fn mcp_session_answers_initialize_list_and_calls() {
         &lines[5][..300.min(lines[5].len())]
     );
 
-    // scaffold via the MCP tool produced a ready repo (library path, no subprocess).
+    // scaffold via the MCP tool produced a ready repo (library path, no subprocess):
+    // the empty .agents/ layout, no skills/agents/commands copies.
     assert!(
         lines[6].contains("\"isError\":false"),
         "scaffold succeeds: {}",
         lines[6]
     );
     assert!(
-        target
-            .join("docs/skills/using-forge-anything/SKILL.md")
-            .is_file(),
-        "scaffolded skills land"
+        target.join(".agents/skills/.gitkeep").is_file(),
+        "scaffolded .agents/skills layout lands"
     );
     assert!(
-        target.join("docs/agents/forge-ceo/SOUL.md").is_file(),
-        "scaffolded agents land"
+        target.join(".agents/agents/.gitkeep").is_file(),
+        "scaffolded .agents/agents layout lands"
     );
     assert!(
-        target.join("docs/commands/plan.md").is_file(),
-        "scaffolded commands land"
+        target.join(".agents/commands/.gitkeep").is_file(),
+        "scaffolded .agents/commands layout lands"
+    );
+    assert!(
+        !target.join("docs/skills").exists(),
+        "scaffold ships no skill copies"
+    );
+    assert!(
+        !target.join("docs/agents").exists(),
+        "scaffold ships no agent copies"
+    );
+    assert!(
+        !target.join("docs/commands").exists(),
+        "scaffold ships no command copies"
+    );
+    assert!(
+        !target.join("skills.json").exists(),
+        "scaffold ships no skills.json"
     );
 
     // ping answers with an empty result; unknown method is -32601.
@@ -494,12 +509,12 @@ fn mcp_company_list_and_read_tools_work() {
 }
 
 #[test]
-fn mcp_without_a_source_reports_it_instead_of_crashing() {
-    // A temp dir with no checkout markers, pinned via FORGE_SOURCE: the
-    // server still answers initialize, and tools report the missing source
-    // clearly. (FORGE_SOURCE to a non-source dir makes resolve() fail, so
-    // the exe-dir walk-up is not consulted — that is the scaffold's own
-    // resolution rule, reused here.)
+fn mcp_ignores_a_bad_explicit_source_and_serves_the_layers() {
+    // FORGE_SOURCE to a non-source dir is reported on stderr and ignored:
+    // the server still answers initialize, and list_skills serves the
+    // remaining layers (user scope, then the copy built into the binary)
+    // instead of erroring. A bad explicit source must never take the
+    // server down with it.
     let empty = std::env::temp_dir().join(format!("forge-mcp-nosrc-{}", std::process::id()));
     let _ = fs::remove_dir_all(&empty);
     fs::create_dir_all(&empty).expect("make empty dir");
@@ -532,7 +547,7 @@ fn mcp_without_a_source_reports_it_instead_of_crashing() {
     stderr
         .read_to_string(&mut stderr_text)
         .expect("read stderr");
-    assert!(status.success(), "server exits 0 even without a source");
+    assert!(status.success(), "server exits 0 even with a bad source");
     assert_eq!(lines.len(), 2, "both requests answered");
     assert!(
         lines[0].contains("\"name\":\"forge-anything\""),
@@ -540,23 +555,18 @@ fn mcp_without_a_source_reports_it_instead_of_crashing() {
         lines[0]
     );
     assert!(
-        lines[1].contains("\"isError\":true"),
-        "list_skills errors: {}",
+        !lines[1].contains("\"isError\":true"),
+        "list_skills still serves the layers: {}",
         lines[1]
     );
     assert!(
-        lines[1].contains("no Forge Anything source checkout found"),
-        "missing-source message: {}",
+        lines[1].contains("using-forge-anything"),
+        "list_skills still includes the library skill: {}",
         lines[1]
     );
     assert!(
-        lines[1].contains("git clone https://github.com/galyarderlabs/forge-anything.git"),
-        "tool error must tell the user to clone: {}",
-        lines[1]
-    );
-    assert!(
-        stderr_text.contains("git clone https://github.com/galyarderlabs/forge-anything.git"),
-        "startup warning must tell the user to clone: {stderr_text}"
+        stderr_text.contains("ignoring the given source"),
+        "startup warning must say the bad source was ignored: {stderr_text}"
     );
     let _ = fs::remove_dir_all(&empty);
 }
@@ -1026,15 +1036,16 @@ fn mcp_without_a_checkout_uses_the_embedded_bundle() {
 }
 
 #[test]
-fn mcp_server_reads_the_project_it_runs_inside() {
-    // The separation the scaffold relies on: a harness gets Forge through
-    // its plugin, which wires this MCP server, and the server uses the
-    // project it runs inside as its source (it walks up from its working
-    // directory looking for the markers), falling back to the embedded
-    // bundle only when there is no project or checkout in the path.
-    // Scaffold a project, then run the server from inside it: list_skills
-    // must return the project's own 37 curated skills, not the bundle's
-    // 176, and a bundle-only skill (exchange-data) must be absent.
+fn mcp_server_prefers_the_project_it_runs_inside() {
+    // The layers the MCP reads: a project's own .agents/ content wins
+    // over the user scope and the copy built into the binary, and the
+    // library is still served when the project has nothing of its own.
+    // Scaffold a project, add one project-only skill and one override of
+    // a library skill, then run the server from inside it: list_skills
+    // must include the project skill, show the project's description for
+    // the overridden skill, and still include a bundle-only skill
+    // (exchange-data), because the bundle is the last layer, not a
+    // replacement for the project.
     let work = std::env::temp_dir().join(format!("forge-mcp-project-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     let target = work.join("mcp-project");
@@ -1054,16 +1065,31 @@ fn mcp_server_reads_the_project_it_runs_inside() {
         "scaffold failed: {}",
         String::from_utf8_lossy(&scaffold.stderr)
     );
+    let project_skill = target.join(".agents/skills/my-project-skill");
+    fs::create_dir_all(&project_skill).expect("make project skill dir");
+    fs::write(
+        project_skill.join("SKILL.md"),
+        "---\nname: my-project-skill\ndescription: PROJECT-ONLY skill.\n---\n# my project skill\n",
+    )
+    .expect("write project skill");
+    let override_skill = target.join(".agents/skills/release");
+    fs::create_dir_all(&override_skill).expect("make override skill dir");
+    fs::write(
+        override_skill.join("SKILL.md"),
+        "---\nname: release\ndescription: PROJECT OVERRIDE of release.\n---\n# project release\n",
+    )
+    .expect("write override skill");
     let requests = [
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
         tool_call(2, "list_skills", "{}"),
+        tool_call(3, "read_skill", "{\"name\":\"release\"}"),
     ];
     let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
     let lines = run_session_cwd(&req_refs, &target);
     assert_eq!(
         lines.len(),
-        2,
+        3,
         "one response per request except the notification"
     );
     let list = &lines[1];
@@ -1071,18 +1097,22 @@ fn mcp_server_reads_the_project_it_runs_inside() {
         !list.contains("\\\"isError\\\":true"),
         "list_skills must not error inside a project: {list}"
     );
-    let count = list.matches("\\\"name\\\":\\\"").count();
-    assert_eq!(
-        count, 37,
-        "the server inside a project must serve the project's 37 curated skills, not the bundle's 176: {list}"
+    assert!(
+        list.contains("\\\"name\\\":\\\"my-project-skill\\\""),
+        "project list_skills must include the project-only skill: {list}"
     );
     assert!(
-        list.contains("\\\"name\\\":\\\"using-forge-anything\\\""),
-        "project list_skills must include using-forge-anything: {list}"
+        list.contains("PROJECT OVERRIDE of release"),
+        "project list_skills must show the project's description for the overridden skill: {list}"
     );
     assert!(
-        !list.contains("exchange-data"),
-        "project list_skills must not include the bundle-only exchange-data skill: {list}"
+        list.contains("\\\"name\\\":\\\"exchange-data\\\""),
+        "project list_skills must still include the bundle-only exchange-data skill: {list}"
+    );
+    assert!(
+        lines[2].contains("PROJECT OVERRIDE of release"),
+        "read_skill must return the project's override, not the library copy: {}",
+        lines[2]
     );
     let _ = fs::remove_dir_all(&work);
 }

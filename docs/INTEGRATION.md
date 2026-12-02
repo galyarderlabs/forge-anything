@@ -25,15 +25,15 @@ Nothing is silently missing.
 | Feature | Claude Code | OMP / Pi | Codex | Cursor | Antigravity | OpenCode | Copilot CLI | Hermes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Skills | `.claude/skills/` | `.omp/skills/`, `.agents/skills/` | `.agents/skills/` | `.agents/skills/`, `.cursor/skills/` | `.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/` | native loader |
-| Agents | `docs/agents/*.md` via manifest | `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` + config injection | `.github/agents/` project files | `/agent` command via `delegate_task` |
-| Commands | `docs/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | none verified (via MCP + skills) | `.opencode/commands/` | extension `joinSession` | `ctx.register_command` |
+| Agents | `.agents/agents/*.md` via manifest | `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` + config injection | `.github/agents/` project files | `/agent` command via `delegate_task` |
+| Commands | `.agents/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | none verified (via MCP + skills) | `.opencode/commands/` | extension `joinSession` | `ctx.register_command` |
 | Hooks | `hooks/hooks.json` | extension lifecycle | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
 | MCP | `.mcp.json` | root `mcp.json` | inline in plugin | `mcp.json` via manifest | `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
 | CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same |
 
 The rule behind the table: where a harness has no native place for
 agents, a command or hook spawns a subagent that reads the project's
-`docs/agents/<slug>/` folder, soul plus memory, instead of pretending the
+`.agents/agents/<slug>/` folder, soul plus memory, instead of pretending the
 feature does not exist. Pi core discovers `.omp/agents/` itself and
 spawns them with the built-in `task` tool, so no third-party subagent
 extension is needed; Hermes has no agent registry, so the plugin's
@@ -93,7 +93,7 @@ Then install the plugin for your harness.
 /plugin install forge-anything@forge-anything-marketplace
 ```
 
-Delivers the skills, the agents (`docs/agents/*.md`, loaded by Claude's
+Delivers the skills, the agents (`.agents/agents/*.md`, loaded by Claude's
 default scan), the commands, and the Forge Anything MCP server
 (`forge-anything mcp`).
 
@@ -172,7 +172,7 @@ Install Forge Anything as a Hermes plugin from this repository:
 hermes plugins install galyarderlabs/forge-anything --enable
 ```
 
-Restart any active Hermes sessions after installing. The plugin registers the skills with Hermes' native skill loader, registers every Forge command as a native Hermes slash command, and injects the `using-forge-anything` bootstrap on the first turn via the `pre_llm_call` hook. Agents run through the `/agent` command: `/agent <slug> <goal>` spawns that Forge agent as a native subagent via `delegate_task`, reading its soul and memory from `docs/agents/<slug>/`. Note: Hermes has no post-compaction hook, so a very long session that compacts over its first turn loses the bootstrap - start a fresh session if skills stop triggering.
+Restart any active Hermes sessions after installing. The plugin registers the skills with Hermes' native skill loader, registers every Forge command as a native Hermes slash command, and injects the `using-forge-anything` bootstrap on the first turn via the `pre_llm_call` hook. Agents run through the `/agent` command: `/agent <slug> <goal>` spawns that Forge agent as a native subagent via `delegate_task`, reading its soul and memory from `.agents/agents/<slug>/`. Note: Hermes has no post-compaction hook, so a very long session that compacts over its first turn loses the bootstrap - start a fresh session if skills stop triggering.
 
 ## Skills only (no harness plugin)
 
@@ -196,30 +196,30 @@ This validates the package (`COMPANY.md` with `agentcompanies/v1` frontmatter) a
 
 ## Command Silo Structure (Universal Architecture)
 
-The repository is organized into 17 departments. Skills and agents live flat so every supported harness can read them. Commands start from one source, `docs/commands/*.md` (the Claude Code slash-command format), and `scripts/sync-commands.py` renders every harness's native form from it (`--check` in CI keeps the renders in sync). Each harness gets the commands in its own form:
+The repository is organized into 17 departments. Skills and agents live flat so every supported harness can read them. Commands start from one source, `.agents/commands/*.md` (the Claude Code slash-command format), and `scripts/sync-commands.py` renders every harness's native form from it (`--check` in CI keeps the renders in sync). Each harness gets the commands in its own form:
 
-- **Claude Code:** `docs/commands/*.md`, wired through `.claude-plugin/plugin.json`.
-- **Pi / OMP:** `.pi/extensions/forge-anything.ts` reads `docs/commands/rendered.json` and registers each command with `registerCommand`.
+- **Claude Code:** `.agents/commands/*.md`, wired through `.claude-plugin/plugin.json`.
+- **Pi / OMP:** `.pi/extensions/forge-anything.ts` reads `.agents/commands/rendered.json` and registers each command with `registerCommand`.
 - **OpenCode:** `.opencode/commands/*.md`, frontmatter plus the body as the prompt template.
 - **Cursor:** `.cursor/commands/*.md`, plain prompt files.
 - **Antigravity:** no verified project path. The Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD, so Forge commands reach it through the MCP (`read_command`) and the skills. The scaffold ships no command renders at all (the renders live in the repo for the plugin).
-- **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs` reads `docs/commands/rendered.json` and registers each command with the extension SDK.
-- **Hermes:** `.hermes-plugin/__init__.py` reads `docs/commands/rendered.json` and registers each command with `ctx.register_command`.
+- **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs` reads `.agents/commands/rendered.json` and registers each command with the extension SDK.
+- **Hermes:** `.hermes-plugin/__init__.py` reads `.agents/commands/rendered.json` and registers each command with `ctx.register_command`.
 - **Codex:** no render. Codex has no slash-command system (custom prompts are deprecated and local-only), so commands reach Codex through the MCP (`read_command`) and the skills.
 
 The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file, because other harnesses have no plugin dispatch. Everything else in the body is copied unchanged.
 
 ## Agent delivery
 
-Agents start from one source, `docs/agents/<slug>/SOUL.md`, and `scripts/sync-agents.py` renders every harness's native form from it (`--check` in CI keeps the renders in sync). The body of every render is the soul verbatim: the soul is the system prompt. The description is the soul's identity line, the last paragraph of `## Vision`, which always carries a `Use when` trigger; a soul without it fails the render instead of shipping a description that does not say when to delegate. The skills roster comes from the trailing `Skills:` line; the six coordinators with no skills get no skills field in the Claude render.
+Agents start from one source, `.agents/agents/<slug>/SOUL.md`, and `scripts/sync-agents.py` renders every harness's native form from it (`--check` in CI keeps the renders in sync). The body of every render is the soul verbatim: the soul is the system prompt. The description is the soul's identity line, the last paragraph of `## Vision`, which always carries a `Use when` trigger; a soul without it fails the render instead of shipping a description that does not say when to delegate. The skills roster comes from the trailing `Skills:` line; the six coordinators with no skills get no skills field in the Claude render.
 
-- **Claude Code:** `docs/agents/<slug>.md`, frontmatter name/description/skills, listed explicitly in the manifest under the `agents` key. The explicit list is load-bearing in both directions: it replaces Claude's recursive folder scan, which would otherwise register every agent folder's SOUL.md, README.md and MEMORY.md as phantom subagents (162 of them — `claude plugin validate` proved this on the 4.8.1 layout, which shipped the renders with no key), and because the list covers the folder's files, `/plugins` shows no ignored-folder warning. The folder still holds the 54 agent subfolders beside the 54 flat renders, and the scaffold copies only the folders.
+- **Claude Code:** `.agents/agents/<slug>.md`, frontmatter name/description/skills, listed explicitly in the manifest under the `agents` key. The explicit list is load-bearing in both directions: it replaces Claude's recursive folder scan, which would otherwise register every agent folder's SOUL.md, README.md and MEMORY.md as phantom subagents (162 of them — `claude plugin validate` proved this on the 4.8.1 layout, which shipped the renders with no key), and because the list covers the folder's files, `/plugins` shows no ignored-folder warning. The folder holds the 54 agent subfolders beside the 54 flat renders. The scaffold copies none of them: a project starts with the empty `.agents/` layout and adds its own agents there.
 - **Pi / OMP:** `.omp/agents/<slug>.md` project files, discovered by Pi core itself and spawned with the built-in `task` tool by name. The extension adds a `/agent <slug> <goal>` command that does the spawn in one command. `.pi/agents/<slug>.md` holds the same definitions in the form third-party subagent extensions read.
 - **OpenCode:** `.opencode/agents/<slug>.md`, frontmatter description plus `mode: subagent`. The plugin also injects them at runtime as `config.agents`, so they are native subagents without reading files.
 - **Cursor:** `.cursor/agents/<slug>.md` project subagents, wired through `.cursor-plugin/plugin.json` (explicit paths replace folder discovery).
 - **Antigravity:** `.agents/agents/<slug>/agent.md` workspace agents, rendered in the repo for the plugin. The plugin manifest has no agents path field, and the only plugin-root agents dir collides with the agent folders, so there is no plugin-scope agent form.
 - **Copilot CLI:** `.github/agents/<slug>.agent.md` project agents. Plugin-scope agents through the extension SDK are unverified, so they are not shipped.
-- **Hermes:** no render. Hermes has no agent registry, so the plugin's `/agent <slug> <goal>` command spawns the agent as a native subagent through `delegate_task`, reading its soul and memory from `docs/agents/<slug>/`.
+- **Hermes:** no render. Hermes has no agent registry, so the plugin's `/agent <slug> <goal>` command spawns the agent as a native subagent through `delegate_task`, reading its soul and memory from `.agents/agents/<slug>/`.
 - **Codex:** `.codex/agents/<slug>.toml`, with the soul as `developer_instructions`.
 
 ## MCP server
@@ -237,23 +237,19 @@ The server carries 35 tools: the Forge 7 (`list_skills`, `read_skill`, `read_com
 - **Copilot CLI:** root `mcp.json` under the Agent Plugins 1.0.0 schema.
 - **Hermes:** n/a, native plugin.
 
-The scaffold ships nothing harness-specific: no per-harness renders, no harness MCP configs, no hooks. A harness gets Forge Anything through its own plugin (installed once per harness from this repo), which wires the MCP server. The server resolves its source by walking up from its working directory, and a scaffolded project carries the source markers (`docs/skills/using-forge-anything/SKILL.md` and `docs/agents/forge-ceo/SOUL.md`), so a server run inside a project serves the project's own skills and commands (37 curated skills, not the bundle's 176), falling back to the copy built into the binary when there is no project or checkout in the path. That is the whole separation: the scaffold holds the project, the plugin holds the harness. (Verified live and covered by the `mcp_server_reads_the_project_it_runs_inside` test in `crates/forge/tests/mcp.rs`.)
+The scaffold ships nothing harness-specific: no per-harness renders, no harness MCP configs, no hooks. It also ships no skills, agents, or commands: those live in `.agents/` and belong to the standard. A harness gets Forge Anything through its own plugin (installed once per harness from this repo), which wires the MCP server. The server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so a server run inside a project serves the project's own skills and commands first and the full library (176 skills, 54 agents, 30 commands) behind them. That is the whole separation: the scaffold holds the project, the plugin holds the harness. (Verified live and covered by the `mcp_server_prefers_the_project_it_runs_inside` test in `crates/forge/tests/mcp.rs`.)
 
 ```text
 Silo/
-├── docs/agents/             # Specialized Agents
-├── docs/skills/             # Strategic SOPs + Aesthetic Design
-├── .agents/skills/     # Same skills, where harnesses natively look (shared Agent Skills location)
-├── .claude/skills/     # Same skills, where Claude Code natively looks
-├── docs/commands/           # Slash commands: *.md source, rendered.json
-├── .claude/commands/   # Claude Code commands (read on entry)
+├── .agents/agents/             # Specialized Agents (folders with SOUL.md + MEMORY.md + README.md, plus the flat <slug>.md renders for Claude Code and <slug>/agent.md for Antigravity)
+├── .agents/skills/             # Strategic SOPs + Aesthetic Design (the standard location every harness reads)
+├── .agents/commands/           # Slash commands: *.md source, rendered.json, *.toml
 ├── .cursor/agents/     # Cursor project subagents
 ├── .opencode/agents/   # OpenCode agents (mode: subagent)
 ├── .codex/agents/      # Codex agents (*.toml)
 ├── .pi/agents/         # Pi / OMP project agents (third-party subagent extensions)
 ├── .omp/agents/         # Pi / OMP core project agents (task tool)
 ├── .github/agents/     # Copilot CLI project agents
-├── .agents/agents/     # Antigravity workspace agents (<slug>/agent.md)
 ├── .codex/hooks.json    # Codex SessionStart hook (this repo's own project hook)
 ├── hooks/hooks-codex.json # Codex plugin SessionStart hook (manifest entry; the scaffold ships no hook)
 ├── hooks/session-start  # SessionStart script (Claude, Codex, Antigravity)

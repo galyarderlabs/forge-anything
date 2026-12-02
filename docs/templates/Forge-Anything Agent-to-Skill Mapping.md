@@ -5,13 +5,13 @@ This document maps each agent to the skills it uses.
 
 An agent is the one doing the work; a skill is a rule the agent follows while doing it. The mapping shows which skills belong with which agent, so an agent loads the rules that fit its work and nothing else.
 
-Generated from the live agent rosters (`docs/agents/<name>/README.md`) on 28 Nov 2026. When a roster changes, this file changes with it.
+Generated from the live agent rosters (`.agents/agents/<name>/README.md`) on 28 Nov 2026. When a roster changes, this file changes with it.
 
 ## Mapping Rules
 - An agent does the work; a skill is a rule for how the work is done.
 - Every skill should be paired with the agent that uses it.
 - A skill with no agent pairing yet is listed at the end, so the gap stays visible.
-- The mapping follows the curated set: a skill earns its place by being used, not by being listed.
+- The mapping follows the agent rosters: a skill earns its place by being used, not by being listed.
 
 ## Forge core
 ### `forge-ceo`

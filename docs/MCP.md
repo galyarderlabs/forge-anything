@@ -4,8 +4,10 @@ One server that holds all the tools plus the Forge workflow. It is the
 distribution: install the MCP, and a chatbot or an agent connected to it
 gets the tools plus the workflow, and works to the best standard. You do
 not install the skills one by one for this; the server reads them from
-a Forge Anything source checkout when one is found, otherwise from the
-copy built into the binary, so it works from any working directory.
+`.agents/` in three layers, repo scope first, then the user scope
+(`~/.agents`), then the copy built into the binary, so it works from
+any working directory. A project's own `.agents/` content wins over the
+global library with the same name.
 
 The server speaks MCP over standard input/output (stdio) by default.
 It is local only: it opens no socket and serves no HTTP. It waits for
@@ -38,27 +40,39 @@ for any user through their own Cloudflare account; see
    forge-anything --version
    ```
 
-   It prints `Forge Anything v4.3.0` (or newer).
+   It prints `Forge Anything v4.10.0` (or newer).
 
 ## Run it, step by step
 
-The server works from any working directory: it reads the skills and
-agents from a Forge Anything source checkout when one is found,
-otherwise from the copy built into the binary (extracted once to a
-cache dir under your home directory). No clone is needed to use it.
+The server works from any working directory: it reads skills, agents,
+and commands from `.agents/` in three layers, in priority order:
+
+1. **Repo scope** — the nearest directory walking up from the working
+   directory (then from the `forge-anything` binary's directory) that
+   carries a `.agents/skills`, `.agents/agents`, or `.agents/commands`
+   directory. That is the project the server runs inside: its own
+   skills, agents, and commands win over the same names anywhere else.
+   A scaffolded project carries the empty layout (`.agents/skills/`,
+   `.agents/agents/`, `.agents/commands/`), so it counts as a repo
+   scope as soon as it has its own content.
+2. **User scope** — `~/.agents`. Skills installed with
+   `npx skills add` land here, and every harness reads them from here.
+   This is the global library on the machine.
+3. **The copy built into the binary** — extracted once to a cache dir
+   under your home directory. The last layer: the full library (176
+   skills, 54 agents, 30 commands) is always there, even with no
+   project and no global install.
+
+A name in an earlier layer wins over the same name in a later one, so
+a project skill overrides the global one, and a global skill overrides
+the bundled one. No clone is needed to use the server.
 
 ```bash
 forge-anything mcp
 ```
 
-A checkout is a directory that contains
-`docs/skills/using-forge-anything/SKILL.md` and `docs/agents/forge-ceo/SOUL.md`.
-A scaffolded project counts too: `forge-anything scaffold` copies the
-skills and agents into the project, so running the server from inside
-that project reads the project's own copy.
-
-To serve a different checkout than the one the server would find (for
-example your own edited copy), point it at one instead:
+To serve a different Forge Anything checkout than the one the server
+would find (for example your own edited copy), point it at one instead:
 
 ```bash
 forge-anything mcp --source /path/to/forge-anything
@@ -70,11 +84,12 @@ or set the environment variable:
 FORGE_SOURCE=/path/to/forge-anything forge-anything mcp
 ```
 
-The server looks for the source in this order: explicit `--source`,
-`FORGE_SOURCE`, the working directory (and its parents), next to the
-`forge-anything` binary itself, then the copy built into the binary.
-A checkout is only needed to hack on Forge Anything itself, or to
-serve a different set of skills than the release ships; get one with:
+An explicit `--source` / `FORGE_SOURCE` pins the repo scope: it must
+be a Forge Anything checkout, a directory that contains
+`.agents/skills/using-forge-anything/SKILL.md` and
+`.agents/agents/forge-ceo/SOUL.md`. A checkout is only needed to hack
+on Forge Anything itself, or to serve a different set of skills than
+the release ships; get one with:
 
 ```bash
 git clone https://github.com/galyarderlabs/forge-anything.git
@@ -82,10 +97,11 @@ git clone https://github.com/galyarderlabs/forge-anything.git
 
 If the built-in copy cannot be extracted (for example no writable home
 directory), the server still starts and answers `initialize`, `ping`,
-and `tools/list`, but the tools that need the source report the missing
-source on each call, and it prints a warning naming the problem. The
-same warning appears when an explicit `--source` or `FORGE_SOURCE`
-points at a directory that is not a checkout.
+and `tools/list`, but the tools that need the layers report the missing
+item on each call. The same shape of warning appears when an explicit
+`--source` or `FORGE_SOURCE` points at a directory that is not a
+checkout: the server says it is ignoring the given source and serves
+the remaining layers.
 
 ## Serve it over HTTP
 
@@ -165,8 +181,9 @@ config:
 }
 ```
 
-No working directory is needed: the server uses the copy built into
-the binary. Add `"args": ["mcp", "--source", "/path/to/forge-anything"]`
+No working directory is needed: the server reads the library from the
+user scope and the copy built into the binary. Add
+`"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
 ## The tools (35)
@@ -182,7 +199,7 @@ on top of that set.
 | `list_skills` | List all Forge Anything skills (name + description). Read one with `read_skill`. |
 | `read_skill` | Read a skill by name. Returns its SKILL.md content, plus the files in its `references/` directory when it has one. Needs `name`. |
 | `read_command` | Read a slash command by name. Returns the command's `.md` file content. Needs `name`. |
-| `scaffold` | Scaffold a new Forge Anything project into a target directory (the curated skills, agents, commands, docs structure, and department folders). Needs `target`. |
+| `scaffold` | Scaffold a new Forge Anything project into a target directory (the docs structure and department folders, plus the empty `.agents/` layout for the project's own skills, agents, and commands). Needs `target`. |
 | `company_import` | Import an agent-company package into a project (copies it under `company/<slug>/`, self-contained). Same validation and copy as `forge-anything company import`. Needs `from`. |
 | `list_companies` | List the agent-company packages imported in a project (one line per company: name, slug, description, manifest counts). |
 | `read_company` | Read one imported agent-company package: its full COMPANY.md body, then one line per manifest in the package. Needs `slug`. |
@@ -219,7 +236,7 @@ on top of that set.
 | `todo` | The server's todo list (add, list, complete, clear). Needs `op`. |
 | `question` | Ask the operator a clarifying question (returns the question + options for the client to present). Needs `question`. |
 | `session-search` | Search this server's session history (the tool-call event log) for a query string. Needs `query`. |
-| `forge` | This server's session info (name, version, working directory, source, tool count, uptime). |
+| `forge` | This server's session info (name, version, working directory, the three `.agents/` layers, tool count, uptime). |
 | `mcp-events` | This server's event log (one line per tool call). |
 | `mcp-resource` | Read a Forge resource by URI: `forge://skills/<name>`, `forge://commands/<name>`, `forge://agents/<slug>`. Needs `uri`. |
 | `artifact` | Write a durable output file (a report, a note, a generated doc) and return its path. Needs `path`, `content`. |
@@ -231,7 +248,7 @@ on top of that set.
 | Tool | What it does |
 | --- | --- |
 | `lsp` | Text-based symbol lookup (definition, references, symbols). No language server; grep over the code. Needs `op`. |
-| `plan` | Write a plan file from a goal (`docs/plans/<name>.md` under the source, or `path` when given; the working directory when the server runs on its built-in copy). Needs `goal`. |
+| `plan` | Write a plan file from a goal (`docs/plans/<name>.md` under the project the server runs inside, or `path` when given; the working directory when the server runs outside any project). Needs `goal`. |
 | `execute` | Run several tool calls in one request, in order (a nested `execute` is rejected). Needs `calls`. |
 | `task-status` | The state of an async shell task (running, or done with its exit code, stdout, and stderr). The companion to `shell` and `session-interrupt`. Needs `task_id`. |
 

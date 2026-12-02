@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sync skills.json with the docs/skills/ directory.
+"""Sync skills.json with the .agents/skills/ directory.
 
 Usage:
   python3 scripts/sync-skills-manifest.py          # rewrite skills.json
@@ -18,12 +18,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def build_manifest() -> dict:
-    skills_dir = REPO_ROOT / "docs" / "skills"
+    skills_dir = REPO_ROOT / ".agents" / "skills"
     manifest = {}
     if skills_dir.exists():
         for item in sorted(skills_dir.iterdir()):
             if item.is_dir() and (item / "SKILL.md").exists():
-                manifest[item.name] = f"docs/skills/{item.name}/SKILL.md"
+                manifest[item.name] = f".agents/skills/{item.name}/SKILL.md"
     return manifest
 
 
@@ -46,7 +46,7 @@ def main() -> None:
         missing = sorted(set(wanted) - set(got))
         extra = sorted(set(got) - set(wanted))
         changed = sorted(k for k in set(wanted) & set(got) if wanted[k] != got[k])
-        print("skills.json: out of sync with docs/skills/")
+        print("skills.json: out of sync with .agents/skills/")
         if missing:
             print(f"  missing: {', '.join(missing)}")
         if extra:

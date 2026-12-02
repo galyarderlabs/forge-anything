@@ -469,10 +469,16 @@ fn json_error(message: &str) -> String {
 mod tests {
     use super::*;
     use crate::mcp::Server;
+    use forge_scaffold::source as rs_source;
 
     fn test_server() -> Server {
-        // No source: initialize, ping, and tools/list answer without one.
-        Server::new(None, crate::mcp::MediaConfig::default())
+        // The layers resolve from the test's working directory; the
+        // tests below only need initialize, ping, and tools/list, which
+        // answer whatever the layers hold.
+        Server::new(
+            rs_source::resolve_layers(None),
+            crate::mcp::MediaConfig::default(),
+        )
     }
 
     fn test_oauth() -> OAuthState {

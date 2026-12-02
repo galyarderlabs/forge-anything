@@ -69,27 +69,30 @@ jobs:
         run: |
           set -euo pipefail
           OUT=/tmp/forge-scaffold-proof
-          test "$(ls "$OUT/docs/skills" | wc -l)" -eq 37
-          test "$(ls "$OUT/docs/agents" | wc -l)" -eq 24
-          test "$(ls "$OUT/docs/commands"/*.md | wc -l)" -eq 30
           test -f "$OUT/README.md"
           test -f "$OUT/AGENTS.md"
           test -f "$OUT/WORKFLOW.md"
-          test -f "$OUT/skills.json"
           test -f "$OUT/.gitignore"
-          test -f "$OUT/docs/skills/using-forge-anything/SKILL.md"
-          test -f "$OUT/docs/agents/forge-ceo/SOUL.md"
+          # No skills, agents, commands, or skills.json in the project:
+          # those live in .agents/ and belong to the standard, not to
+          # the project. The scaffold only creates the empty layout.
+          test ! -e "$OUT/docs/skills"
+          test ! -e "$OUT/docs/agents"
+          test ! -e "$OUT/docs/commands"
+          test ! -e "$OUT/skills.json"
+          test -f "$OUT/.agents/skills/.gitkeep"
+          test -f "$OUT/.agents/agents/.gitkeep"
+          test -f "$OUT/.agents/commands/.gitkeep"
+          test "$(find "$OUT/.agents" -type f | wc -l)" -eq 3
           # The scaffold is the project, nothing harness-specific: no
           # per-harness copies, configs, or hooks.
-          for d in .claude .cursor .opencode .codex .agents .omp .pi .github; do
+          for d in .claude .cursor .opencode .codex .omp .pi .github; do
             test ! -e "$OUT/$d"
           done
           test ! -e "$OUT/mcp.json"
           test ! -e "$OUT/.mcp.json"
-          test ! -e "$OUT/docs/commands/rendered.json"
           test ! -e "$OUT/hooks/session-start"
           test ! -e "$OUT/.codex/hooks.json"
-          test "$(find "$OUT/docs/commands" -name '*.toml' | wc -l)" -eq 0
           # No plugin manifests in the scaffolded repo (commands and agents
           # ship per harness; the manifests stay in the Forge Anything
           # repo).
@@ -101,7 +104,7 @@ jobs:
             echo "scaffolded repo still names the old product" >&2
             exit 1
           fi
-          test "$(find "$OUT" -type f | wc -l)" -eq 246
+          test "$(find "$OUT" -type f | wc -l)" -eq 43
           echo "scaffold e2e: OK ($(find "$OUT" -type f | wc -l) files)"
 
   forge-anything-e2e:
@@ -135,22 +138,24 @@ jobs:
           set -euo pipefail
           ./crates/forge/target/release/forge-anything scaffold --name ci-proof /tmp/forge-anything-cli-proof
           OUT=/tmp/forge-anything-cli-proof
-          test "$(ls "$OUT/docs/skills" | wc -l)" -eq 37
-          test "$(ls "$OUT/docs/agents" | wc -l)" -eq 24
-          test "$(ls "$OUT/docs/commands"/*.md | wc -l)" -eq 30
           test -f "$OUT/README.md"
+          test ! -e "$OUT/docs/skills"
+          test ! -e "$OUT/docs/agents"
+          test ! -e "$OUT/docs/commands"
+          test ! -e "$OUT/skills.json"
+          test -f "$OUT/.agents/skills/.gitkeep"
+          test -f "$OUT/.agents/agents/.gitkeep"
+          test -f "$OUT/.agents/commands/.gitkeep"
           # The scaffold is the project, nothing harness-specific: no
           # per-harness copies, configs, or hooks.
-          for d in .claude .cursor .opencode .codex .agents .omp .pi .github; do
+          for d in .claude .cursor .opencode .codex .omp .pi .github; do
             test ! -e "$OUT/$d"
           done
           test ! -e "$OUT/mcp.json"
           test ! -e "$OUT/.mcp.json"
-          test ! -e "$OUT/docs/commands/rendered.json"
           test ! -e "$OUT/hooks/session-start"
           test ! -e "$OUT/.codex/hooks.json"
-          test "$(find "$OUT/docs/commands" -name '*.toml' | wc -l)" -eq 0
-          test "$(find "$OUT" -type f | wc -l)" -eq 246
+          test "$(find "$OUT" -type f | wc -l)" -eq 43
           echo "forge-anything scaffold: OK"
 
       - name: Smoke through the forge-anything CLI

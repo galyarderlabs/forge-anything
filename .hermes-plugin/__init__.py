@@ -20,14 +20,14 @@ def _skills_dir() -> str:
     """
     here = os.path.dirname(os.path.realpath(__file__))
     candidates = (
-        os.path.realpath(os.path.join(here, "..", "docs", "skills")),
-        os.path.realpath(os.path.join(here, "docs", "skills")),
+        os.path.realpath(os.path.join(here, "..", ".agents", "skills")),
+        os.path.realpath(os.path.join(here, ".agents", "skills")),
     )
     for cand in candidates:
         if os.path.isfile(os.path.join(cand, "using-forge-anything", "SKILL.md")):
             return cand
     raise RuntimeError(
-        "forge-anything plugin: cannot find the docs/skills/ tree "
+        "forge-anything plugin: cannot find the .agents/skills/ tree "
         f"(looked at {candidates}). Reinstall with "
         "`hermes plugins install galyarderlabs/forge-anything`."
     )
@@ -110,7 +110,7 @@ def _commands_file() -> str | None:
 
 
 def _agents_dir() -> str | None:
-    """Locate docs/agents/ for either supported install layout.
+    """Locate .agents/agents/ for either supported install layout.
 
     Same two layouts as _skills_dir: the plugin dir is the repo root in a
     git-clone install, or the plugin files sit flattened in the plugin dir
@@ -119,8 +119,8 @@ def _agents_dir() -> str | None:
     """
     here = os.path.dirname(os.path.realpath(__file__))
     candidates = (
-        os.path.realpath(os.path.join(here, "..", "docs", "agents")),
-        os.path.realpath(os.path.join(here, "docs", "agents")),
+        os.path.realpath(os.path.join(here, "..", ".agents", "agents")),
+        os.path.realpath(os.path.join(here, ".agents", "agents")),
     )
     for cand in candidates:
         if os.path.isfile(os.path.join(cand, "forge-ceo", "SOUL.md")):

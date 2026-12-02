@@ -13,7 +13,7 @@ description: Produce a trading signal or token research memo with explicit risk 
 
 ---
 
-**Note**: Act as the `trading-quant` agent (read `docs/agents/trading-quant/SOUL.md`) for the signal and the `trading-discipline` agent (read `docs/agents/trading-discipline/SOUL.md`) for the gate and execution. No order goes out without the operator's explicit approval for that exact order.
+**Note**: Act as the `trading-quant` agent (read `.agents/agents/trading-quant/SOUL.md`) for the signal and the `trading-discipline` agent (read `.agents/agents/trading-discipline/SOUL.md`) for the gate and execution. No order goes out without the operator's explicit approval for that exact order.
 
 Operator input:
 

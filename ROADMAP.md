@@ -17,8 +17,9 @@ Forge Anything is at version 4.4.0. The repo is
 
 The repo currently holds 176 individual skills (0 bundles), 54 agents, and 30 commands. That is
 the inventory as it stands, not a target. The direction is to curate down
-to essential only. The scaffold already ships the curated set (37 skills,
-24 agents, all 30 commands); the full set is long-term curation work.
+to essential only, and to keep the standard layout: skills, agents, and
+commands live in `.agents/`, the MCP reads them in layers, and the scaffold
+ships only the project structure. The full set is long-term curation work.
 
 What ships today:
 
@@ -72,9 +73,8 @@ What is not there yet:
 ## Next
 
 - **Skills curation, long term.** Bring the full set down to essential
-  only, after everything is tidy. The scaffold already ships the curated
-  set; the rest of the repo is the work. The standard was the Essential
-  Skill Registry (v20 research input); its docs were removed once curation finished.
+  only, after everything is tidy. The scaffold ships no curated set; the
+  library is the work. The standard was the Essential Skill Registry (v20 research input); its docs were removed once curation finished.
 - **CHANGELOG and release notes for 3.1.0.** The `[3.1.0]`
   entry is written (29 Nov 2026). Release notes for the tag come from
   the changelog entry: 0 merge commits since v3.0.0 leave

@@ -2,11 +2,12 @@
 //!
 //! Runs the built `forge-scaffold` binary into an empty temp dir, using the
 //! repo checkout as `--source`, and asserts the result is a ready repo:
-//! the structure, the docs, the curated skills + agents and the commands,
-//! with no manual copying afterwards. Skills and agents are read straight
-//! from the project folder, and the skills are also seeded where harnesses
-//! natively look (`.agents/skills/`, `.claude/skills/`); commands ship in
-//! each harness's native form, so the per-harness copies are asserted too.
+//! the structure, the docs, and the empty `.agents/` layout, with no
+//! manual copying afterwards. The scaffold ships no skills, agents, or
+//! commands and no `skills.json`: those live in `.agents/` (repo scope,
+//! user scope `~/.agents`, the copy built into the binary) and the MCP
+//! server reads them in that order. A harness reads them from the global
+//! `.agents/skills/`; a project adds its own under `.agents/`.
 
 use forge_scaffold::curated;
 use std::fs;
@@ -85,7 +86,7 @@ fn scaffold_produces_a_ready_repo() {
     let source = repo_root();
     assert!(
         source
-            .join("docs/skills/using-forge-anything/SKILL.md")
+            .join(".agents/skills/using-forge-anything/SKILL.md")
             .is_file(),
         "source checkout has the using-forge-anything skill"
     );
@@ -111,7 +112,6 @@ fn scaffold_produces_a_ready_repo() {
     assert_file(&target.join("AGENTS.md"));
     assert_file(&target.join("WORKFLOW.md"));
     assert_file(&target.join(".gitignore"));
-    assert_file(&target.join("skills.json"));
     for doc in ["AGENTS.md", "WORKFLOW.md"] {
         let contents = fs::read_to_string(target.join(doc)).expect("read doc");
         assert!(
@@ -120,22 +120,28 @@ fn scaffold_produces_a_ready_repo() {
         );
     }
 
-    // Curated skills, whole directories with their SKILL.md, in the
-    // project's own root copy only. No harness copies: harness integration
-    // is the harness's own plugin, not the project. The MCP server reads
-    // this folder when it runs inside the project.
-    for skill in curated::CURATED_SKILLS {
-        assert_file(
-            &target
-                .join("docs")
-                .join("skills")
-                .join(skill)
-                .join("SKILL.md"),
-        );
+    // No skills, agents, commands, or skills.json in the project: those
+    // live in .agents/ and belong to the standard, not to the project.
+    for p in ["docs/skills", "docs/agents", "docs/commands", "skills.json"] {
+        assert!(!target.join(p).exists(), "scaffold must not ship {p}");
     }
-    // No harness directories at all in the scaffolded project.
+
+    // The standard layout, empty: three directories, each with a .gitkeep
+    // so git tracks them. A project adds its own skills, agents, and
+    // commands here; the MCP reads this folder first.
+    for kind in ["skills", "agents", "commands"] {
+        assert_file(&target.join(".agents").join(kind).join(".gitkeep"));
+    }
+    let mut agents_files = Vec::new();
+    all_files(&target.join(".agents"), &mut agents_files);
+    assert_eq!(
+        agents_files.len(),
+        3,
+        ".agents/ holds only the three .gitkeep files"
+    );
+
+    // No other harness directories in the scaffolded project.
     for d in [
-        ".agents",
         ".claude",
         ".cursor",
         ".opencode",
@@ -149,39 +155,6 @@ fn scaffold_produces_a_ready_repo() {
             "scaffold must not ship harness directory {d}"
         );
     }
-
-    // Curated agents.
-    for agent in curated::CURATED_AGENTS {
-        assert_file(
-            &target
-                .join("docs")
-                .join("agents")
-                .join(agent)
-                .join("SOUL.md"),
-        );
-    }
-
-    // All slash commands: the .md source only. No per-harness copies, no
-    // rendered.json (consumed only by harness extensions, which live in
-    // the plugin, not the project).
-    let count_ext = |dir: &Path, ext: &str| {
-        fs::read_dir(dir)
-            .expect("read dir")
-            .filter(|e| {
-                e.as_ref()
-                    .is_ok_and(|e| e.path().extension().is_some_and(|x| x == ext))
-            })
-            .count()
-    };
-    assert_eq!(
-        count_ext(&target.join("docs").join("commands"), "md"),
-        30,
-        "all 30 commands copied"
-    );
-    assert!(
-        !target.join("docs/commands/rendered.json").exists(),
-        "rendered.json is harness-extension input, not project content"
-    );
 
     // Docs structure + departments. Only folders with content in them
     // exist: no empty specs, plans, or templates folders.
@@ -222,8 +195,7 @@ fn scaffold_produces_a_ready_repo() {
     // No plugin manifests, no harness configs, no hooks: the scaffold is
     // the project, nothing harness-specific. Harness integration is the
     // harness's own plugin (installed once per harness from the Forge
-    // Anything repo), which wires the MCP server; the server reads the
-    // project's skills and commands when it runs inside the project.
+    // Anything repo), which wires the MCP server.
     assert!(
         !target.join(".claude-plugin").exists(),
         "no host manifest is scaffolded"
@@ -242,19 +214,14 @@ fn scaffold_produces_a_ready_repo() {
     assert!(readme.contains("# test-project"));
     assert!(readme.contains("AGENTS.md"));
 
-    // skills.json is a manifest of exactly the curated skills.
-    let manifest = fs::read_to_string(target.join("skills.json")).expect("read skills.json");
-    for skill in curated::CURATED_SKILLS {
-        assert!(
-            manifest.contains(&format!("\"{skill}\": \"docs/skills/{skill}/SKILL.md\"")),
-            "skills.json lists {skill}"
-        );
-    }
+    // The whole scaffold is 43 files: 4 top-level docs, 3 .gitkeep files,
+    // 1 design guide, 1 decision-log template, 34 department files.
+    let mut files = Vec::new();
+    all_files(&target, &mut files);
+    assert_eq!(files.len(), 43, "scaffold file count");
 
     // No "Galyarder Framework" product name anywhere in the output.
     // (The company name "Galyarder Labs" is fine and expected in footers.)
-    let mut files = Vec::new();
-    all_files(&target, &mut files);
     assert!(!files.is_empty());
     for file in files {
         let contents = fs::read_to_string(&file).unwrap_or_default();
@@ -303,36 +270,43 @@ fn scaffold_refuses_a_nonempty_target_without_force() {
 }
 
 #[test]
-fn curated_lists_all_exist_in_source() {
+fn source_carries_the_full_library() {
+    // The scaffold ships none of it, but the source checkout (and the
+    // binary's embedded copy of it) is the library the MCP serves: 176
+    // skills, 54 agents, 30 commands, all under .agents/.
     let source = repo_root();
-    for skill in curated::CURATED_SKILLS {
-        assert!(
-            source
-                .join("docs")
-                .join("skills")
-                .join(skill)
-                .join("SKILL.md")
-                .is_file(),
-            "curated skill missing from source: {skill}"
-        );
-    }
-    for agent in curated::CURATED_AGENTS {
-        assert!(
-            source
-                .join("docs")
-                .join("agents")
-                .join(agent)
-                .join("SOUL.md")
-                .is_file(),
-            "curated agent missing from source: {agent}"
-        );
-    }
-    for dept in curated::DEPARTMENTS {
-        let template = curated::audit_template_for(dept)
-            .unwrap_or_else(|| panic!("no audit template for {dept}"));
-        assert!(
-            source.join("docs/templates").join(template).is_file(),
-            "audit template missing from source: {template}"
-        );
-    }
+    let skills = fs::read_dir(source.join(".agents/skills"))
+        .expect("read .agents/skills")
+        .filter(|e| {
+            e.as_ref()
+                .is_ok_and(|e| e.path().is_dir() && e.path().join("SKILL.md").is_file())
+        })
+        .count();
+    assert_eq!(skills, 176, "source skills");
+    let agents = fs::read_dir(source.join(".agents/agents"))
+        .expect("read .agents/agents")
+        .filter(|e| {
+            e.as_ref()
+                .is_ok_and(|e| e.path().is_dir() && e.path().join("SOUL.md").is_file())
+        })
+        .count();
+    assert_eq!(agents, 54, "source agents");
+    let commands = fs::read_dir(source.join(".agents/commands"))
+        .expect("read .agents/commands")
+        .filter(|e| {
+            e.as_ref()
+                .is_ok_and(|e| e.path().extension().is_some_and(|x| x == "md"))
+        })
+        .count();
+    assert_eq!(commands, 30, "source commands");
+    assert!(
+        source
+            .join(".agents/skills/using-forge-anything/SKILL.md")
+            .is_file(),
+        "source has the using-forge-anything marker"
+    );
+    assert!(
+        source.join(".agents/agents/forge-ceo/SOUL.md").is_file(),
+        "source has the forge-ceo marker"
+    );
 }

@@ -629,49 +629,38 @@ fn scaffold_through_cli_produces_a_ready_repo() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(target.join("README.md").is_file());
-    assert!(
-        target
-            .join("docs/skills/using-forge-anything/SKILL.md")
-            .is_file()
-    );
-    assert!(target.join("docs/agents/forge-ceo/SOUL.md").is_file());
-    assert!(target.join("docs/commands/plan.md").is_file());
+    assert!(target.join(".agents/skills/.gitkeep").is_file());
+    assert!(target.join(".agents/agents/.gitkeep").is_file());
+    assert!(target.join(".agents/commands/.gitkeep").is_file());
+    // No skill, agent, or command copies and no skills.json in the
+    // project: those live in .agents/ and belong to the standard.
+    assert!(!target.join("docs/skills").exists());
+    assert!(!target.join("docs/agents").exists());
+    assert!(!target.join("docs/commands").exists());
+    assert!(!target.join("skills.json").exists());
     assert!(
         target
             .join("docs/departments/Executive/README.md")
             .is_file()
     );
-    assert_eq!(
-        fs::read_dir(target.join("docs").join("skills"))
-            .unwrap()
-            .count(),
-        37
-    );
-    assert_eq!(
-        fs::read_dir(target.join("docs").join("agents"))
-            .unwrap()
-            .count(),
-        24
-    );
-    let count_ext = |dir: &Path, ext: &str| {
-        fs::read_dir(dir)
-            .unwrap()
-            .filter(|e| {
-                e.as_ref()
-                    .is_ok_and(|e| e.path().extension().is_some_and(|x| x == ext))
-            })
-            .count()
-    };
-    assert_eq!(count_ext(&target.join("docs/commands"), "md"), 30);
-    assert!(
-        !target.join("docs/commands/rendered.json").exists(),
-        "rendered.json is harness-extension input, not project content"
-    );
+    let mut files = Vec::new();
+    fn all_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).expect("read dir") {
+            let entry = entry.expect("dir entry");
+            let path = entry.path();
+            if path.is_dir() {
+                all_files(&path, out);
+            } else if path.is_file() {
+                out.push(path);
+            }
+        }
+    }
+    all_files(&target, &mut files);
+    assert_eq!(files.len(), 43, "scaffold file count");
     // The scaffold is the project, nothing harness-specific: no
     // per-harness command/agent copies, no harness MCP configs, no hooks.
     // Harness integration is the harness's own plugin.
     for d in [
-        ".agents",
         ".claude",
         ".cursor",
         ".opencode",
@@ -754,8 +743,7 @@ fn scaffold_without_a_checkout_uses_the_embedded_bundle() {
         String::from_utf8_lossy(&out.stderr)
     );
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("37 skills"), "scaffold summary: {text}");
-    assert!(text.contains("24 agents"), "scaffold summary: {text}");
-    assert!(text.contains("30 commands"), "scaffold summary: {text}");
+    assert!(text.contains("1 design specs"), "scaffold summary: {text}");
+    assert!(text.contains("43 files total"), "scaffold summary: {text}");
     let _ = fs::remove_dir_all(&work);
 }

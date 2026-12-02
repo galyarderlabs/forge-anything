@@ -13,7 +13,7 @@ description: Orchestrate the launch process, bump versions, and generate changel
 
 ---
 
-**Note**: Use the `finishing-a-development-branch` skill (read `docs/skills/finishing-a-development-branch/SKILL.md`) and the `writing-skills` skill (read `docs/skills/writing-skills/SKILL.md`).
+**Note**: Use the `finishing-a-development-branch` skill (read `.agents/skills/finishing-a-development-branch/SKILL.md`) and the `writing-skills` skill (read `.agents/skills/writing-skills/SKILL.md`).
 
 Operator input:
 

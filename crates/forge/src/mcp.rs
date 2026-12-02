@@ -8,8 +8,10 @@
 //! always requires a bearer token (`--auth-token` or `FORGE_MCP_TOKEN`):
 //! the tools can read and write files and run shell commands, so an
 //! unauthenticated HTTP endpoint would hand the machine to anyone who
-//! reaches it. Everything is read from the local Forge Anything source:
-//! a checkout when one is found, otherwise the copy built into the binary.
+//! reaches it. Skills, agents, and commands are read from `.agents/`
+//! in three layers, repo scope first, then the user scope
+//! (`~/.agents`), then the copy built into the binary: a project's own
+//! `.agents/` content wins over the global library.
 //!
 //! Transport is newline-delimited JSON-RPC 2.0 over stdin/stdout, per the
 //! MCP stdio transport. Handled methods: `initialize`,
@@ -42,15 +44,24 @@
 //! internet for any user through their own Cloudflare account; see
 //! `docs/DEPLOY.md`.
 //!
-//! The source checkout is resolved exactly like `forge-anything scaffold` does
-//! (`forge-scaffold::source::resolve`: explicit `--source`, `FORGE_SOURCE`,
-//! walk up from the cwd, walk up from the executable directory; a source
-//! has `docs/skills/using-forge-anything/SKILL.md` and `docs/agents/forge-ceo/SOUL.md`).
-//! When no checkout is found the server uses the copy built into the binary
-//! (extracted once to a cache dir), so it serves skills from any working
-//! directory. Only when that extraction fails does the server still answer
-//! `initialize`/`ping`/`tools/list` with every tool that needs the source
-//! returning a clear error instead of crashing or inventing a source.
+//! The `.agents/` content is resolved in layers
+//! (`forge-scaffold::source::resolve_layers`): the repo scope is the
+//! nearest directory walking up from the cwd, then from the executable
+//! directory, that carries a `.agents/skills`, `.agents/agents`, or
+//! `.agents/commands` directory; the user scope is `~/.agents`; the
+//! last layer is the copy built into the binary (extracted once to a
+//! cache dir), so the server serves the full library from any working
+//! directory. A name in an earlier layer wins over the same name in a
+//! later one. The scaffold tool still needs one Forge source checkout,
+//! resolved the strict way (`forge-scaffold::source::resolve`: explicit
+//! `--source`, `FORGE_SOURCE`, walk up from the cwd, walk up from the
+//! executable directory; a source has
+//! `.agents/skills/using-forge-anything/SKILL.md` and
+//! `.agents/agents/forge-ceo/SOUL.md`). Only when the embedded copy
+//! cannot be extracted does the server still answer
+//! `initialize`/`ping`/`tools/list` with every tool that needs the
+//! layers returning a clear error instead of crashing or inventing
+//! content.
 
 use crate::json::{self, Json};
 use forge_scaffold::{scaffold as rs_scaffold, source as rs_source};
@@ -213,17 +224,13 @@ pub fn run(args: &[String]) -> ExitCode {
         i += 1;
     }
 
-    // Resolve once, but do not fail the server when there is no source:
-    // tools report the missing source as an error instead.
-    let source = match rs_source::resolve(source_arg.as_deref()) {
-        Ok(src) => Some(src),
-        Err(e) => {
-            eprintln!("forge-anything mcp: no Forge Anything source found: {e}");
-            None
-        }
-    };
+    // Resolve the .agents/ read layers once. The server never fails to
+    // start for a missing source: the layers fall back to the user scope
+    // and the copy built into the binary, and tools report a missing
+    // item as an error instead.
+    let layers = rs_source::resolve_layers(source_arg.as_deref());
 
-    let server = Server::new(source, media);
+    let server = Server::new(layers, media);
     if http {
         // HTTP mode always needs a bearer token: the tools can read and
         // write files and run shell commands, so an unauthenticated
@@ -275,9 +282,9 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 impl Server {
-    pub(crate) fn new(source: Option<PathBuf>, media: MediaConfig) -> Self {
+    pub(crate) fn new(layers: rs_source::Layers, media: MediaConfig) -> Self {
         Server {
-            source,
+            layers,
             media,
             state: Arc::new(Mutex::new(State::default())),
         }
@@ -285,7 +292,7 @@ impl Server {
 }
 
 pub(crate) struct Server {
-    source: Option<PathBuf>,
+    layers: rs_source::Layers,
     media: MediaConfig,
     state: Arc<Mutex<State>>,
 }
@@ -622,42 +629,54 @@ impl Server {
         }
     }
 
-    /// The source checkout, or an error telling the client how to point
-    /// the server at one.
-    fn require_source(&self) -> Result<&Path, String> {
-        self.source.as_deref().ok_or_else(|| {
-            "no Forge Anything source checkout found. Run this from inside a \
-             forge-anything checkout, pass --source <dir> to `forge-anything mcp`, or set \
-             FORGE_SOURCE to the checkout directory. Get a checkout with: git clone \
-             https://github.com/galyarderlabs/forge-anything.git. A source checkout contains \
-             docs/skills/using-forge-anything/SKILL.md and docs/agents/forge-ceo/SOUL.md."
-                .to_string()
-        })
+    /// The `.agents/<kind>` directories the server reads from, in
+    /// priority order, for a not-found error. Empty when no layer
+    /// carries that kind at all.
+    fn layer_dirs_desc(&self, kind: &str) -> String {
+        let dirs = self.layers.kind_dirs(kind);
+        if dirs.is_empty() {
+            format!(
+                "no .agents/{kind}/ layer found (repo scope, ~/.agents, or the copy built into the binary)"
+            )
+        } else {
+            dirs.iter()
+                .map(|d| d.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
     }
 
     fn list_skills(&self) -> Result<String, String> {
-        let src = self.require_source()?;
-        let dir = src.join("docs").join("skills");
-        let entries = read_dir_sorted(&dir)?;
         let mut skills = Vec::new();
-        for entry in entries {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
+        let mut seen: Vec<String> = Vec::new();
+        for dir in self.layers.kind_dirs("skills") {
+            let entries = read_dir_sorted(&dir)?;
+            for entry in entries {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let skill_md = path.join("SKILL.md");
+                if !skill_md.is_file() {
+                    continue;
+                }
+                let text = fs::read_to_string(&skill_md)
+                    .map_err(|e| format!("cannot read '{}': {e}", skill_md.display()))?;
+                let (fm_name, fm_desc) = parse_frontmatter(&text);
+                let name =
+                    fm_name.unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
+                let description = fm_desc.unwrap_or_default();
+                // A name in an earlier layer wins: the repo scope
+                // overrides the user scope, which overrides the bundle.
+                if seen.contains(&name) {
+                    continue;
+                }
+                seen.push(name.clone());
+                skills.push(json::obj(vec![
+                    ("name", Json::Str(name)),
+                    ("description", Json::Str(description)),
+                ]));
             }
-            let skill_md = path.join("SKILL.md");
-            if !skill_md.is_file() {
-                continue;
-            }
-            let text = fs::read_to_string(&skill_md)
-                .map_err(|e| format!("cannot read '{}': {e}", skill_md.display()))?;
-            let (fm_name, fm_desc) = parse_frontmatter(&text);
-            let name = fm_name.unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
-            let description = fm_desc.unwrap_or_default();
-            skills.push(json::obj(vec![
-                ("name", Json::Str(name)),
-                ("description", Json::Str(description)),
-            ]));
         }
         Ok(Json::Arr(skills).to_string_compact())
     }
@@ -665,25 +684,21 @@ impl Server {
     fn read_skill(&self, name: Option<String>) -> Result<String, String> {
         let name = name.ok_or("read_skill needs a 'name' argument (string)")?;
         let clean = clean_name(&name, "skill")?;
-        let src = self.require_source()?;
-        let skill_md = src
-            .join("docs")
-            .join("skills")
-            .join(&clean)
-            .join("SKILL.md");
-        if !skill_md.is_file() {
+        let rel = Path::new(&clean).join("SKILL.md");
+        let Some(skill_md) = self.layers.find_kind_file("skills", &rel) else {
             return Err(format!(
-                "skill '{clean}' not found in '{}'. Use list_skills to see the available skills.",
-                src.join("docs").join("skills").display()
+                "skill '{clean}' not found in any of: {}. Use list_skills to see the available skills.",
+                self.layer_dirs_desc("skills")
             ));
-        }
+        };
         let content = fs::read_to_string(&skill_md)
             .map_err(|e| format!("cannot read '{}': {e}", skill_md.display()))?;
-        let refs_dir = src
-            .join("docs")
-            .join("skills")
-            .join(&clean)
-            .join("references");
+        // The references live next to the SKILL.md that won, in the
+        // same layer.
+        let refs_dir = skill_md
+            .parent()
+            .map(|p| p.join("references"))
+            .unwrap_or_default();
         let mut out = content;
         if refs_dir.is_dir() {
             let files = read_dir_sorted(&refs_dir)?;
@@ -705,11 +720,13 @@ impl Server {
     fn read_command(&self, name: Option<String>) -> Result<String, String> {
         let name = name.ok_or("read_command needs a 'name' argument (string)")?;
         let clean = clean_name(&name, "command")?;
-        let src = self.require_source()?;
-        let path = src
-            .join("docs")
-            .join("commands")
-            .join(format!("{clean}.md"));
+        let rel = PathBuf::from(format!("{clean}.md"));
+        let Some(path) = self.layers.find_kind_file("commands", &rel) else {
+            return Err(format!(
+                "command '{clean}' not found in any of: {}.",
+                self.layer_dirs_desc("commands")
+            ));
+        };
         read_named_file(&path, "command", &clean)
     }
 
@@ -718,9 +735,13 @@ impl Server {
             .ok_or("scaffold needs a 'target' argument (string: the directory to scaffold into)")?;
         let name = arg_str(args, "name").unwrap_or_default();
         let force = args.get("force").and_then(Json::as_bool).unwrap_or(false);
-        let src = self.require_source()?;
+        // The scaffold needs one Forge source checkout (templates,
+        // departments), resolved the strict way; the read layers are
+        // not enough, because a project with only its own .agents/
+        // content is not a Forge source.
+        let src = rs_source::resolve(None).map_err(|e| format!("scaffold: {e}"))?;
         let target_path = absolutize(&target);
-        let summary = rs_scaffold::scaffold(src, &target_path, &name, force)?;
+        let summary = rs_scaffold::scaffold(&src, &target_path, &name, force)?;
         let display_name = if name.is_empty() {
             target_path
                 .file_name()
@@ -730,12 +751,8 @@ impl Server {
             name
         };
         Ok(format!(
-            "scaffolded {display_name} into '{}': {} skills, {} agents, {} commands, \
-             {} design specs, {} files total",
+            "scaffolded {display_name} into '{}': {} design specs, {} files total",
             target_path.display(),
-            summary.skills,
-            summary.agents,
-            summary.commands,
             summary.design_specs,
             summary.files,
         ))
@@ -1358,19 +1375,17 @@ impl Server {
             .ok_or("subagent needs an 'agent' argument (string: the agent slug)")?;
         let goal = arg_str(args, "goal").ok_or("subagent needs a 'goal' argument (string)")?;
         let clean = clean_name(&agent, "agent")?;
-        let src = self.require_source()?;
-        let soul = src.join("docs").join("agents").join(&clean).join("SOUL.md");
-        if !soul.is_file() {
+        let rel = Path::new(&clean).join("SOUL.md");
+        let Some(soul) = self.layers.find_kind_file("agents", &rel) else {
             return Err(format!(
-                "agent '{clean}' not found. The agents live in '{}'.",
-                src.join("docs").join("agents").display()
+                "agent '{clean}' not found in any of: {}.",
+                self.layer_dirs_desc("agents")
             ));
-        }
-        let memory = src
-            .join("docs")
-            .join("agents")
-            .join(&clean)
-            .join("MEMORY.md");
+        };
+        let memory = soul
+            .parent()
+            .map(|p| p.join("MEMORY.md"))
+            .unwrap_or_default();
         let soul_text = fs::read_to_string(&soul)
             .map_err(|e| format!("cannot read '{}': {e}", soul.display()))?;
         let memory_text = if memory.is_file() {
@@ -1493,15 +1508,26 @@ impl Server {
         let cwd = std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "?".to_string());
-        Ok(format!(
-            "server: {} v{}\nworking directory: {}\nsource: {}\ntools: {}\nuptime: {}s\nevents logged: {}",
-            SERVER_NAME,
-            crate::version::version(),
-            cwd,
-            self.source
+        let layers = format!(
+            "repo scope: {}\nuser scope: {}\nbundle: {}",
+            self.layers
+                .repo
                 .as_ref()
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "(none)".to_string()),
+            self.layers.user.display(),
+            self.layers
+                .bundle
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "(none)".to_string()),
+        );
+        Ok(format!(
+            "server: {} v{}\nworking directory: {}\n{}\ntools: {}\nuptime: {}s\nevents logged: {}",
+            SERVER_NAME,
+            crate::version::version(),
+            cwd,
+            layers,
             TOOL_NAMES.len(),
             uptime,
             locked.events.len()
@@ -1531,21 +1557,38 @@ impl Server {
         let (kind, name) = rest
             .split_once('/')
             .ok_or("mcp-resource URI shape: forge://<kind>/<name>")?;
-        let src = self.require_source()?;
         let path = match kind {
             "skills" => {
                 let clean = clean_name(name, "skill")?;
-                src.join("docs").join("skills").join(clean).join("SKILL.md")
+                let rel = Path::new(&clean).join("SKILL.md");
+                self.layers.find_kind_file("skills", &rel).ok_or_else(|| {
+                    format!(
+                        "skill '{clean}' not found in any of: {}.",
+                        self.layer_dirs_desc("skills")
+                    )
+                })?
             }
             "commands" => {
                 let clean = clean_name(name, "command")?;
-                src.join("docs")
-                    .join("commands")
-                    .join(format!("{clean}.md"))
+                let rel = PathBuf::from(format!("{clean}.md"));
+                self.layers
+                    .find_kind_file("commands", &rel)
+                    .ok_or_else(|| {
+                        format!(
+                            "command '{clean}' not found in any of: {}.",
+                            self.layer_dirs_desc("commands")
+                        )
+                    })?
             }
             "agents" => {
                 let clean = clean_name(name, "agent")?;
-                src.join("docs").join("agents").join(clean).join("SOUL.md")
+                let rel = Path::new(&clean).join("SOUL.md");
+                self.layers.find_kind_file("agents", &rel).ok_or_else(|| {
+                    format!(
+                        "agent '{clean}' not found in any of: {}.",
+                        self.layer_dirs_desc("agents")
+                    )
+                })?
             }
             _ => {
                 return Err(format!(
@@ -1721,19 +1764,16 @@ impl Server {
         let path = match arg_str(args, "path") {
             Some(p) => absolutize(&p),
             None => {
-                let src = self.require_source()?;
-                if rs_source::is_embedded_cache(src) {
-                    // The embedded source lives in a cache dir, not in the
-                    // operator's project: plans belong in the working
-                    // directory, where the operator can see them.
-                    std::env::current_dir()
-                        .map_err(|e| format!("cannot read current directory: {e}"))?
-                        .join("docs")
-                        .join("plans")
-                        .join(format!("{clean}.md"))
-                } else {
-                    src.join("docs").join("plans").join(format!("{clean}.md"))
-                }
+                // Plans belong in the operator's project when the server
+                // runs inside one (the repo scope), and in the working
+                // directory otherwise: never in the bundle cache, which
+                // is not the operator's project.
+                let base = match &self.layers.repo {
+                    Some(repo) => repo.clone(),
+                    None => std::env::current_dir()
+                        .map_err(|e| format!("cannot read current directory: {e}"))?,
+                };
+                base.join("docs").join("plans").join(format!("{clean}.md"))
             }
         };
         let mut out = format!("# Plan: {goal}\n\n");

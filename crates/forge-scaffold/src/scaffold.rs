@@ -2,24 +2,26 @@
 //!
 //! The scaffold is the PROJECT, nothing else. It ships the project's own
 //! content and nothing harness-specific: no per-harness renders, no
-//! harness MCP configs, no hooks. Harness integration is the harness's
-//! own business, through its plugin (installed once per harness from the
+//! harness MCP configs, no hooks. It also ships no skills, agents, or
+//! commands: those live in `.agents/` and belong to the standard, not to
+//! the project. A harness reads them from the global `.agents/skills/`
+//! (installed once with `npx skills add`), a project adds its own under
+//! `.agents/skills/`, `.agents/agents/`, and `.agents/commands/`, and the
+//! MCP server reads all three layers in that order (repo scope, user
+//! scope, the copy built into the binary). The scaffold only creates the
+//! empty `.agents/` directories, so a new project has the standard
+//! layout to grow into. Harness integration is the harness's own
+//! business, through its plugin (installed once per harness from the
 //! Forge Anything repo, see docs/INTEGRATION.md): the plugin wires the
-//! `forge-anything` MCP server, and the MCP server reads the project's
-//! own `docs/skills/`, `docs/agents/`, and `docs/commands/` when it runs inside the
-//! project (the source resolution walks up from the working directory and
-//! a scaffolded project carries the markers), falling back to the copy
-//! built into the binary. That is the whole separation: the scaffold
-//! holds the project, the plugin holds the harness.
+//! `forge-anything` MCP server.
 //!
 //! What lands in the target directory:
-//! - `README.md`, `AGENTS.md`, `WORKFLOW.md`, `.gitignore`, `skills.json`
+//! - `README.md`, `AGENTS.md`, `WORKFLOW.md`, `.gitignore`
 //!   (`AGENTS.md` and `WORKFLOW.md` come from the generic templates in
 //!   `docs/templates/`, not from the repo's own files, which describe
 //!   Forge Anything itself)
-//! - `docs/skills/<curated>/` - the curated skills, copied whole from the source
-//! - `docs/agents/<curated>/` - the curated agents (SOUL.md + MEMORY.md + README.md)
-//! - `docs/commands/` - all slash commands (`.md` source only)
+//! - `.agents/skills/`, `.agents/agents/`, `.agents/commands/` - empty,
+//!   each with a `.gitkeep` so git tracks them
 //! - `docs/` - reports, design, and the 17 departments with a README and
 //!   an audit template each. Only folders with content in them are created:
 //!   no empty specs, plans, or templates folders.
@@ -31,9 +33,6 @@ use std::path::{Path, PathBuf};
 /// How many things the scaffold wrote, for the final report.
 #[derive(Debug, Default)]
 pub struct Summary {
-    pub skills: usize,
-    pub agents: usize,
-    pub commands: usize,
     pub design_specs: usize,
     pub files: usize,
 }
@@ -105,52 +104,19 @@ pub fn scaffold(
     }
     write_file(target.join("README.md"), &readme(&name), &mut s)?;
     write_file(target.join(".gitignore"), GITIGNORE, &mut s)?;
-    write_file(target.join("skills.json"), &skills_manifest(), &mut s)?;
 
-    // --- Curated skills -------------------------------------------------
-    // docs/skills/ is the project's own copy. No harness reads it
-    // directly (Codex reads .agents/skills/, Claude Code reads
-    // .claude/skills/); the project's skills reach a harness through the
-    // plugin's MCP server, which reads this folder when it runs inside
-    // the project. skills.json maps it.
-    for skill in curated::CURATED_SKILLS {
-        let src = source.join("docs").join("skills").join(skill);
-        let dst = target.join("docs").join("skills").join(skill);
-        if !src.join("SKILL.md").is_file() {
-            return Err(format!("source is missing docs/skills/{skill}/SKILL.md"));
-        }
-        copy_dir(&src, &dst, &mut s)?;
-        s.skills += 1;
-    }
-
-    // --- Curated agents -------------------------------------------------
-    for agent in curated::CURATED_AGENTS {
-        let src = source.join("docs").join("agents").join(agent);
-        let dst = target.join("docs").join("agents").join(agent);
-        if !src.join("SOUL.md").is_file() {
-            return Err(format!("source is missing docs/agents/{agent}/SOUL.md"));
-        }
-        copy_dir(&src, &dst, &mut s)?;
-        s.agents += 1;
-    }
-
-    // --- All slash commands ---------------------------------------------
-    // The .md files are the project's own commands (the Claude Code
-    // slash-command format is the source). No per-harness copies: the
-    // commands reach a harness through the plugin's MCP server, which
-    // reads this folder when it runs inside the project. rendered.json
-    // is not copied either; it is consumed only by harness extensions,
-    // which live in the plugin, not in the project.
-    let commands_src = source.join("docs").join("commands");
-    let commands_dst = target.join("docs").join("commands");
-    for entry in read_dir_sorted(&commands_src)? {
-        let path = entry.path();
-        let is_md = path.extension().is_some_and(|e| e == "md");
-        if is_md {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            copy_file(path, commands_dst.join(name), &mut s)?;
-            s.commands += 1;
-        }
+    // --- The standard .agents/ layout --------------------------------
+    // Empty on purpose: skills, agents, and commands are not project
+    // content. A harness reads them from the global ~/.agents/skills/
+    // (and the MCP's bundle fallback); a project adds its own here, and
+    // the MCP reads the project's own first. The .gitkeep files keep the
+    // empty directories in git, so the layout survives a fresh clone.
+    for kind in ["skills", "agents", "commands"] {
+        write_file(
+            target.join(".agents").join(kind).join(".gitkeep"),
+            "",
+            &mut s,
+        )?;
     }
 
     // --- Docs structure --------------------------------------------------
@@ -214,31 +180,30 @@ fn readme(project_name: &str) -> String {
          \n\
          ## Structure\n\
          \n\
-         - `docs/skills/` - the curated Forge Anything skills (reusable AI-agent\n\
-         rules). `using-forge-anything` is the entry point; the rest cover\n\
-         the core loop (plan, build, verify, ship) and the seventeen\n\
-         departments.\n\
-         - `docs/agents/` - the Forge agents plus the lead role agent per\n\
-         department. Each agent is a folder with its soul, its memory, and\n\
-         its readme; Hermes' `/agent` command reads the soul and memory\n\
-         straight from here.\n\
-         - `docs/commands/` - slash commands (`/plan`, `/docs`, `/release`, ...),\n\
-         the project's own shortcuts.\n\
+         - `.agents/skills/` - the project's own skills (reusable AI-agent\n\
+         rules). Empty to start: the global library lives in\n\
+         `~/.agents/skills/` (installed once with `npx skills add`), and\n\
+         the MCP server reads this folder first when it runs inside the\n\
+         project, so a skill here overrides the global one with the same\n\
+         name.\n\
+         - `.agents/agents/` - the project's own agents. Each agent is a\n\
+         folder with its soul, its memory, and its readme.\n\
+         - `.agents/commands/` - the project's own slash commands\n\
+         (`/plan`, `/docs`, `/release`, ...).\n\
          - `docs/` - reports, design, and\n\
          `docs/departments/` (one folder per department, with its audit\n\
          template). Only folders with content in them exist.\n\
          - `AGENTS.md` - the operating rules. `WORKFLOW.md` - the workflow.\n\
-         - `skills.json` - the manifest of the skills in this repo.\n\
          \n\
          This folder is the project, nothing harness-specific: no\n\
-         per-harness renders, no harness MCP configs, no hooks. A harness\n\
-         gets Forge Anything through its own plugin (installed once per\n\
-         harness from the Forge Anything repo), which wires the\n\
-         `forge-anything` MCP server; the server uses this project as its\n\
-         source when it runs inside it, so its skill and command tools read\n\
-         the project's own files, and falls back to the copy built into the\n\
-         binary when it does not. The renders for every harness live in the\n\
-         Forge Anything repo (`scripts/sync-commands.py` and\n\
+         per-harness renders, no harness MCP configs, no hooks, and no\n\
+         copies of the Forge Anything skills, agents, or commands. A\n\
+         harness gets Forge Anything through its own plugin (installed\n\
+         once per harness from the Forge Anything repo), which wires the\n\
+         `forge-anything` MCP server; the server reads `.agents/` in\n\
+         layers (this project first, then `~/.agents`, then the copy\n\
+         built into the binary). The renders for every harness live in\n\
+         the Forge Anything repo (`scripts/sync-commands.py` and\n\
          `scripts/sync-agents.py`), not in this project.\n\
          \n\
          ## Working here\n\
@@ -258,21 +223,6 @@ fn department_readme(department: &str) -> String {
          ---\n\
          Copyright 2026 Galyarder Labs. Forge Anything.\n"
     )
-}
-
-/// The generated `skills.json`: skill name -> `docs/skills/<name>/SKILL.md`.
-fn skills_manifest() -> String {
-    let mut out = String::from("{\n");
-    let mut first = true;
-    for skill in curated::CURATED_SKILLS {
-        if !first {
-            out.push_str(",\n");
-        }
-        first = false;
-        out.push_str(&format!("  \"{skill}\": \"docs/skills/{skill}/SKILL.md\""));
-    }
-    out.push_str("\n}\n");
-    out
 }
 
 /// Sensible default `.gitignore` for a scaffolded project.
@@ -304,39 +254,4 @@ fn write_file(dst: PathBuf, contents: &str, s: &mut Summary) -> Result<(), Strin
     fs::write(&dst, contents).map_err(|e| format!("cannot write '{}': {e}", dst.display()))?;
     s.note_file();
     Ok(())
-}
-
-/// Copy a directory tree (files only, following symlinks), with a depth cap
-/// so a symlink loop cannot recurse forever.
-fn copy_dir(src: &Path, dst: &Path, s: &mut Summary) -> Result<(), String> {
-    copy_dir_depth(src, dst, s, 0)
-}
-
-fn copy_dir_depth(src: &Path, dst: &Path, s: &mut Summary, depth: usize) -> Result<(), String> {
-    if depth > 12 {
-        return Err(format!("directory tree too deep at '{}'", src.display()));
-    }
-    fs::create_dir_all(dst).map_err(|e| format!("cannot create '{}': {e}", dst.display()))?;
-    for entry in read_dir_sorted(src)? {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let target = dst.join(&name);
-        if path.is_dir() {
-            copy_dir_depth(&path, &target, s, depth + 1)?;
-        } else if path.is_file() {
-            copy_file(path, target, s)?;
-        }
-        // Anything else (sockets, devices) is skipped deliberately.
-    }
-    Ok(())
-}
-
-/// Directory entries in sorted order, so the scaffold is deterministic.
-fn read_dir_sorted(dir: &Path) -> Result<Vec<fs::DirEntry>, String> {
-    let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)
-        .map_err(|e| format!("cannot read '{}': {e}", dir.display()))?
-        .collect::<Result<_, _>>()
-        .map_err(|e| format!("cannot read '{}': {e}", dir.display()))?;
-    entries.sort_by_key(|e| e.file_name());
-    Ok(entries)
 }

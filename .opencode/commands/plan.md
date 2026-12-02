@@ -13,7 +13,7 @@ description: Restate requirements, assess risks, and create a step-by-step imple
 
 ---
 
-**Note**: Use the `writing-plans` skill: read `docs/skills/writing-plans/SKILL.md` and follow it.
+**Note**: Use the `writing-plans` skill: read `.agents/skills/writing-plans/SKILL.md` and follow it.
 
 Operator input:
 

@@ -4,8 +4,8 @@
 //! skill, conforming to the Agent Companies specification
 //! (agentcompanies/v1). `forge-anything company import` copies a package into a
 //! project under `company/<slug>/`. The package stays self-contained there;
-//! its skills are not copied into the project's root `docs/skills/` and its agents
-//! are not copied into the project's root `docs/agents/`. The imported package is
+//! its skills are not copied into the project's root `.agents/skills/` and its agents
+//! are not copied into the project's root `.agents/agents/`. The imported package is
 //! read back with `company list` (one line per company) and `company read
 //! <slug>` (its full COMPANY.md body, then one line per manifest); no tool
 //! activates its agents or skills. The import is exposed as the
@@ -680,8 +680,8 @@ const IMPORT_HELP: &str = "forge-anything company import: import an agent-compan
      agentcompanies/v1 and a URL-safe slug. The package is copied into\n\
      <dir>/company/<slug>/ (default dir: the current directory). The\n\
      package stays self-contained under company/<slug/>; its skills are\n\
-     not copied into the project's root docs/skills/ and its agents are not\n\
-     copied into the project's root docs/agents/.\n";
+     not copied into the project's root .agents/skills/ and its agents are not\n\
+     copied into the project's root .agents/agents/.\n";
 
 #[cfg(test)]
 mod tests {

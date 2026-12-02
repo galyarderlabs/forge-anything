@@ -1,26 +1,35 @@
-//! Where the scaffold's source material lives.
+//! Where the scaffold's source material lives, and where the MCP reads
+//! `.agents/` content from.
 //!
-//! The scaffold copies from a Forge Anything checkout (the repo that ships
-//! `docs/skills/`, `docs/agents/`, `docs/commands/`, `docs/templates/` and the host
-//! manifests). The binary also carries an embedded copy of that source
-//! (built by `build.rs` from the checkout at compile time), so the scaffold
-//! and the MCP server work from any working directory with no checkout on
-//! disk: a real checkout always wins, and the embedded copy is the last
-//! fallback. The scaffolded repo always matches the source the binary was
-//! built from, whether that source is a checkout or the embedded copy.
+//! A Forge Anything source checkout is the repo that ships
+//! `.agents/skills/`, `.agents/agents/`, `.agents/commands/`,
+//! `docs/templates/` and the host manifests. The binary also carries an
+//! embedded copy of that source (built by `build.rs` from the checkout
+//! at compile time), so the scaffold and the MCP server work from any
+//! working directory with no checkout on disk.
 //!
-//! Resolution order:
-//! 1. `--source <dir>` on the command line.
-//! 2. `FORGE_SOURCE` environment variable.
-//! 3. Walk up from the current directory looking for a checkout marker.
-//! 4. Look next to the executable (`<exe-dir>/..` and `<exe-dir>/../..`).
-//! 5. The copy built into the binary, extracted once to a hash-keyed
-//!    cache dir.
+//! Two resolutions live here, because the two consumers need different
+//! things:
 //!
-//! A directory counts as a source when it contains
-//! `docs/skills/using-forge-anything/SKILL.md` and `docs/agents/forge-ceo/SOUL.md`. If
-//! nothing is found and the embedded copy cannot be extracted, the error
-//! tells the user exactly how to point the scaffold at a source.
+//! * `resolve()` is for the scaffold: one source root, strict. A
+//!   directory counts only when it holds the two marker files
+//!   (`.agents/skills/using-forge-anything/SKILL.md` and
+//!   `.agents/agents/forge-ceo/SOUL.md`). Order: `--source`, then
+//!   `FORGE_SOURCE`, then walk up from the working directory, then walk
+//!   up from the executable directory, then the embedded copy. The
+//!   scaffolded repo always matches the source the binary was built
+//!   from, whether that source is a checkout or the embedded copy.
+//! * `resolve_layers()` is for the MCP's read tools. The MCP reads
+//!   `.agents/<kind>` from three layers, in priority order: the
+//!   repo/project scope (the nearest directory walking up from the
+//!   working directory, then from the executable directory, that
+//!   carries a `.agents/skills`, `.agents/agents`, or
+//!   `.agents/commands` directory), the user scope (`~/.agents`, where
+//!   `npx skills add` installs skills and every harness reads them
+//!   from), and the copy built into the binary. A name in an earlier
+//!   layer wins over the same name in a later one, so a project's own
+//!   skill overrides the global one. The home directory itself is never
+//!   a repo scope: it is the user scope.
 
 /// The embedded source bundle, generated at compile time by `build.rs`.
 mod embedded {
@@ -33,48 +42,55 @@ use std::path::{Path, PathBuf};
 
 /// Marker files that identify a Forge Anything source checkout.
 const MARKERS: &[&str] = &[
-    "docs/skills/using-forge-anything/SKILL.md",
-    "docs/agents/forge-ceo/SOUL.md",
+    ".agents/skills/using-forge-anything/SKILL.md",
+    ".agents/agents/forge-ceo/SOUL.md",
 ];
+
+/// The `.agents/` content kinds, in the order they are listed on disk.
+const AGENTS_KINDS: &[&str] = &["skills", "agents", "commands"];
 
 /// True when `dir` looks like a Forge Anything source checkout.
 pub fn is_source(dir: &Path) -> bool {
     MARKERS.iter().all(|m| dir.join(m).is_file())
 }
 
-/// Resolve the source directory, or return a human-readable error.
-pub fn resolve(explicit: Option<&Path>) -> Result<PathBuf, String> {
-    // 1. Explicit --source.
-    if let Some(dir) = explicit {
-        let dir = absolutize(dir);
-        if is_source(&dir) {
-            return Ok(dir);
-        }
-        return Err(format!(
-            "--source '{}' is not a Forge Anything checkout (missing {}). \
-             Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git",
+/// The explicit source from `--source` / `FORGE_SOURCE`, if one was
+/// given. `Ok` when it is a Forge checkout, `Err` with the reason when
+/// it was given but is not one.
+fn explicit_source(explicit: Option<&Path>) -> Option<Result<PathBuf, String>> {
+    let dir = match explicit {
+        Some(d) => Some(absolutize(d)),
+        None => match env::var("FORGE_SOURCE") {
+            Ok(val) if !val.trim().is_empty() => Some(absolutize(Path::new(&val))),
+            _ => None,
+        },
+    }?;
+    if is_source(&dir) {
+        Some(Ok(dir))
+    } else {
+        Some(Err(format!(
+            "'{}' is not a Forge Anything checkout (missing {}). Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git",
             dir.display(),
             MARKERS.join(" and ")
-        ));
+        )))
+    }
+}
+
+/// Resolve the source directory, or return a human-readable error.
+pub fn resolve(explicit: Option<&Path>) -> Result<PathBuf, String> {
+    // 1. Explicit --source / FORGE_SOURCE.
+    if let Some(r) = explicit_source(explicit) {
+        return r.map_err(|e| {
+            let flag = if explicit.is_some() {
+                "--source"
+            } else {
+                "FORGE_SOURCE"
+            };
+            format!("{flag} {e}")
+        });
     }
 
-    // 2. FORGE_SOURCE env var.
-    if let Ok(val) = env::var("FORGE_SOURCE") {
-        if !val.trim().is_empty() {
-            let dir = absolutize(Path::new(&val));
-            if is_source(&dir) {
-                return Ok(dir);
-            }
-            return Err(format!(
-                "FORGE_SOURCE '{}' is not a Forge Anything checkout (missing {}). \
-                 Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git",
-                dir.display(),
-                MARKERS.join(" and ")
-            ));
-        }
-    }
-
-    // 3. Walk up from the current directory.
+    // 2. Walk up from the current directory.
     if let Ok(cwd) = env::current_dir() {
         let mut dir: Option<&Path> = Some(&cwd);
         while let Some(d) = dir {
@@ -85,7 +101,7 @@ pub fn resolve(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
     }
 
-    // 4. Walk up from the executable's directory (installed layouts, and
+    // 3. Walk up from the executable's directory (installed layouts, and
     // binaries built inside a checkout, e.g. crates/forge/target/debug/).
     if let Ok(exe) = env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
@@ -99,7 +115,7 @@ pub fn resolve(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
     }
 
-    // 5. The copy built into the binary: extract it once to its
+    // 4. The copy built into the binary: extract it once to its
     // hash-keyed cache dir and use that, so the scaffold and the MCP
     // server work from any working directory with no checkout on disk.
     if let Ok(dir) = ensure_embedded() {
@@ -110,8 +126,153 @@ pub fn resolve(explicit: Option<&Path>) -> Result<PathBuf, String> {
          Run this from inside a forge-anything checkout, pass --source <dir>, \
          or set FORGE_SOURCE to the checkout directory.\n\
          Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git\n\
-         A source checkout contains docs/skills/using-forge-anything/SKILL.md and docs/agents/forge-ceo/SOUL.md."
+         A source checkout contains .agents/skills/using-forge-anything/SKILL.md and .agents/agents/forge-ceo/SOUL.md."
         .to_string())
+}
+
+/// The three layers the MCP reads `.agents/` content from, in priority
+/// order. A name in an earlier layer wins over the same name in a later
+/// one.
+pub struct Layers {
+    /// The repo/project scope: the nearest directory walking up from the
+    /// working directory (then from the executable directory) that
+    /// carries a `.agents/skills`, `.agents/agents`, or
+    /// `.agents/commands` directory. `None` when no such directory is
+    /// found.
+    pub repo: Option<PathBuf>,
+    /// The user scope: `~/.agents` (or the platform equivalent). It may
+    /// not exist on disk; callers skip missing layers.
+    pub user: PathBuf,
+    /// The copy built into the binary, extracted once to its hash-keyed
+    /// cache dir. `None` when extraction fails.
+    pub bundle: Option<PathBuf>,
+}
+
+impl Layers {
+    /// The `.agents/<kind>` directories that exist, in priority order:
+    /// repo scope, user scope, bundle.
+    pub fn kind_dirs(&self, kind: &str) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        if let Some(repo) = &self.repo {
+            let d = repo.join(".agents").join(kind);
+            if d.is_dir() {
+                dirs.push(d);
+            }
+        }
+        let d = self.user.join(kind);
+        if d.is_dir() {
+            dirs.push(d);
+        }
+        if let Some(bundle) = &self.bundle {
+            let d = bundle.join(".agents").join(kind);
+            if d.is_dir() {
+                dirs.push(d);
+            }
+        }
+        dirs
+    }
+
+    /// The first existing file `rel` under any `.agents/<kind>` layer,
+    /// repo scope first. The returned path's parent is the layer
+    /// directory that won, so a caller can read siblings (such as a
+    /// skill's `references/` directory) from the same layer.
+    pub fn find_kind_file(&self, kind: &str, rel: &Path) -> Option<PathBuf> {
+        for dir in self.kind_dirs(kind) {
+            let p = dir.join(rel);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        None
+    }
+}
+
+/// Resolve the MCP's read layers. An explicit `--source` / `FORGE_SOURCE`
+/// pins the repo scope (it must be a Forge checkout; a bad value is
+/// reported on stderr and ignored, the other layers still apply).
+/// Otherwise the repo scope is the nearest directory walking up from
+/// the working directory, then from the executable directory, that
+/// carries `.agents/` content. The user scope is always `~/.agents`;
+/// the bundle is the copy built into the binary.
+pub fn resolve_layers(explicit: Option<&Path>) -> Layers {
+    let repo = match explicit_source(explicit) {
+        Some(Ok(dir)) => Some(dir),
+        Some(Err(e)) => {
+            eprintln!("forge-anything: ignoring the given source: {e}");
+            None
+        }
+        None => find_agents_root(),
+    };
+    Layers {
+        repo,
+        user: user_agents_root(),
+        bundle: ensure_embedded().ok(),
+    }
+}
+
+/// Walk up from the working directory, then from the executable
+/// directory, for the nearest directory carrying `.agents/` content.
+/// The home directory itself is never a repo scope: it is the user
+/// scope.
+fn find_agents_root() -> Option<PathBuf> {
+    let home = home_dir();
+    let mut starts: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = env::current_dir() {
+        starts.push(cwd);
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(d) = exe.parent() {
+            starts.push(d.to_path_buf());
+        }
+    }
+    for start in starts {
+        let mut dir: Option<&Path> = Some(&start);
+        while let Some(d) = dir {
+            if Some(d) != home.as_deref() && has_agents_content(d) {
+                return Some(d.to_path_buf());
+            }
+            dir = d.parent();
+        }
+    }
+    None
+}
+
+/// True when `dir` carries a `.agents/skills`, `.agents/agents`, or
+/// `.agents/commands` directory.
+fn has_agents_content(dir: &Path) -> bool {
+    AGENTS_KINDS
+        .iter()
+        .any(|k| dir.join(".agents").join(k).is_dir())
+}
+
+/// The user's home directory, if one is configured.
+fn home_dir() -> Option<PathBuf> {
+    if let Ok(home) = env::var("HOME") {
+        if !home.trim().is_empty() {
+            return Some(PathBuf::from(home));
+        }
+    }
+    if let Ok(profile) = env::var("USERPROFILE") {
+        if !profile.trim().is_empty() {
+            return Some(PathBuf::from(profile));
+        }
+    }
+    None
+}
+
+/// The user scope: `~/.agents` (platform home, same fallbacks as the
+/// cache root). Skills installed by `npx skills add` land here, and
+/// every harness reads them from here.
+pub fn user_agents_root() -> PathBuf {
+    if let Some(home) = home_dir() {
+        return home.join(".agents");
+    }
+    if let Ok(local) = env::var("LOCALAPPDATA") {
+        if !local.trim().is_empty() {
+            return Path::new(&local).join(".agents");
+        }
+    }
+    env::temp_dir().join(".agents")
 }
 
 /// The directory the embedded source extracts to, keyed by the bundle's

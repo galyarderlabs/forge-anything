@@ -13,7 +13,7 @@ description: Audit cloud costs, optimize API token usage, and evaluate pricing m
 
 ---
 
-**Note**: Use the `saas-finops-optimization` skill (read `docs/skills/saas-finops-optimization/SKILL.md`) and the `finance-based-pricing-advisor` skill (read `docs/skills/finance-based-pricing-advisor/SKILL.md`).
+**Note**: Use the `saas-finops-optimization` skill (read `.agents/skills/saas-finops-optimization/SKILL.md`) and the `finance-based-pricing-advisor` skill (read `.agents/skills/finance-based-pricing-advisor/SKILL.md`).
 
 Operator input:
 

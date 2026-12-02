@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
-"""Render Forge Anything agents for every harness from docs/agents/*/SOUL.md.
+"""Render Forge Anything agents for every harness from .agents/agents/*/SOUL.md.
 
 Usage:
   python3 scripts/sync-agents.py          # rewrite the rendered outputs
   python3 scripts/sync-agents.py --check  # exit 1 on drift, change nothing
 
-The source is docs/agents/<slug>/SOUL.md, the agent's judgment standard, plus
-docs/agents/<slug>/README.md for the short Purpose line. Every harness gets its
+The source is .agents/agents/<slug>/SOUL.md, the agent's judgment standard, plus
+.agents/agents/<slug>/README.md for the short Purpose line. Every harness gets its
 own native agent form from that one source:
 
-  docs/agents/<slug>.md             Claude Code (frontmatter name/description/
-                                 skills; the renders live in the plugin
-                                 root's docs/agents/ folder, which is Claude's
-                                 default scan location, and the manifest
-                                 lists all 54 explicitly under "agents":
-                                 the explicit list replaces the folder
-                                 scan, so the agent folders' SOUL.md /
+  .agents/agents/<slug>.md             Claude Code (frontmatter name/description/
+                                 skills; the flat renders live next to the
+                                 agent folders in .agents/agents/, and the
+                                 manifest lists all 54 explicitly under
+                                 "agents": the explicit list replaces the
+                                 folder scan, so the agent folders' SOUL.md /
                                  README.md / MEMORY.md files are never
                                  registered as subagents, and because
                                  the list covers the folder's files,
@@ -35,7 +34,7 @@ own native agent form from that one source:
                                  directory per agent, the layout
                                  Antigravity's own docs give; the plugin
                                  manifest has no agents path field, and the
-                                 plugin-root docs/agents/ dir collides with the
+                                 renders share .agents/agents/ with the
                                  agent folders, so workspace scope is the form)
 
 The body of every render is the SOUL.md verbatim: the soul IS the system
@@ -53,7 +52,7 @@ at the same server (the `forge-anything` CLI, stdio, local only):
   .cursor/mcp.json               Cursor project MCP config
   .codex/config.toml             Codex project MCP config
   .claude-plugin/plugin.json     lists all 54 renders explicitly under
-                                 "agents" (./agents/<slug>.md). The
+                                 "agents" (./.agents/agents/<slug>.md). The
                                  explicit list replaces Claude's folder
                                  scan: without it the recursive scan
                                  registers every agent folder's SOUL.md,
@@ -71,7 +70,7 @@ at the same server (the `forge-anything` CLI, stdio, local only):
 .opencode/opencode.json) name the same server. Hermes has no agent
 registration API, so Hermes agents are not rendered as files: the
 Forge plugin's /agent command spawns them as native subagents through
-`delegate_task`, reading the soul + memory from docs/agents/<slug>/.
+`delegate_task`, reading the soul + memory from .agents/agents/<slug>/.
 That is documented in docs/INTEGRATION.md, not hidden.
 """
 
@@ -82,9 +81,9 @@ import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-AGENTS_DIR = REPO_ROOT / "docs" / "agents"
+AGENTS_DIR = REPO_ROOT / ".agents" / "agents"
 
-CLAUDE_DIR = REPO_ROOT / "docs" / "agents"
+CLAUDE_DIR = REPO_ROOT / ".agents" / "agents"
 CURSOR_DIR = REPO_ROOT / ".cursor" / "agents"
 OPENCODE_DIR = REPO_ROOT / ".opencode" / "agents"
 CODEX_DIR = REPO_ROOT / ".codex" / "agents"
@@ -111,31 +110,31 @@ EXTERNAL_MCP = [
 
 
 def parse_agent(path: Path) -> dict:
-    """Return (slug, description, skills, soul) for a docs/agents/*/SOUL.md."""
+    """Return (slug, description, skills, soul) for a .agents/agents/*/SOUL.md."""
     slug = path.parent.name
     soul = (path.parent / "SOUL.md").read_text(encoding="utf-8")
     match = re.search(r"^## Vision\n(.*?)(?=^## )", soul, re.M | re.S)
     if not match:
-        raise ValueError(f"docs/agents/{slug}/SOUL.md: no ## Vision section")
+        raise ValueError(f".agents/agents/{slug}/SOUL.md: no ## Vision section")
     paras = [p.strip() for p in match.group(1).strip().split("\n\n") if p.strip()]
     if not paras:
-        raise ValueError(f"docs/agents/{slug}/SOUL.md: empty ## Vision section")
+        raise ValueError(f".agents/agents/{slug}/SOUL.md: empty ## Vision section")
     identity = paras[-1]
     if "Use when" not in identity:
         raise ValueError(
-            f"docs/agents/{slug}/SOUL.md: last Vision paragraph has no 'Use when'"
+            f".agents/agents/{slug}/SOUL.md: last Vision paragraph has no 'Use when'"
         )
     description = " ".join(identity.split())
     if '"' in description or "\\" in description:
         raise ValueError(
-            f"docs/agents/{slug}/SOUL.md: description has a quote or backslash"
+            f".agents/agents/{slug}/SOUL.md: description has a quote or backslash"
         )
     skills_match = re.search(r"^Skills: (.+)$", soul, re.M)
     if not skills_match:
-        raise ValueError(f"docs/agents/{slug}/SOUL.md: no trailing Skills: line")
+        raise ValueError(f".agents/agents/{slug}/SOUL.md: no trailing Skills: line")
     skills = re.findall(r"`([a-z0-9-]+)`", skills_match.group(1))
     if '"""' in soul or "'''" in soul:
-        raise ValueError(f"docs/agents/{slug}/SOUL.md: soul has triple quotes")
+        raise ValueError(f".agents/agents/{slug}/SOUL.md: soul has triple quotes")
     return {
         "slug": slug,
         "description": description,
@@ -266,7 +265,7 @@ def render_cursor_manifest(version: str) -> str:
         "mcpServers": "./mcp.json",
         "name": "forge-anything",
         "repository": "https://github.com/galyarderlabs/forge-anything",
-        "skills": "./docs/skills",
+        "skills": "./.agents/skills",
         "version": version,
     }
     return json.dumps(manifest, indent=4, sort_keys=True) + "\n"
@@ -302,7 +301,7 @@ def claude_manifest_agents(agents: list[dict]) -> list[str]:
     on 4.8.1 proved it). With the list covering the folder's files,
     /plugins shows no ignored-folder warning either.
     """
-    return [f"./docs/agents/{agent['slug']}.md" for agent in agents]
+    return [f"./.agents/agents/{agent['slug']}.md" for agent in agents]
 
 
 def check_claude_manifest(agents: list[dict]) -> list[str]:
@@ -312,7 +311,7 @@ def check_claude_manifest(agents: list[dict]) -> list[str]:
     if manifest.get("agents") != wanted:
         return [
             ".claude-plugin/plugin.json: agents list does not match "
-            "docs/agents/*.md (run `python3 scripts/sync-agents.py`)"
+            ".agents/agents/*.md (run `python3 scripts/sync-agents.py`)"
         ]
     return []
 
@@ -401,7 +400,7 @@ def main() -> None:
         problems += check_external_mcp()
         problems += check_claude_manifest(agents)
         if problems:
-            print("agents: rendered outputs out of sync with docs/agents/*/SOUL.md")
+            print("agents: rendered outputs out of sync with .agents/agents/*/SOUL.md")
             for problem in problems:
                 print(f"  {problem}")
             print("Run `python3 scripts/sync-agents.py`.")
@@ -423,7 +422,7 @@ def main() -> None:
         )
     print(
         f"agents: rendered {len(agents)} agents to {len(outputs)} files "
-        f"(docs/agents/*.md, .cursor/agents, .opencode/agents, .codex/agents, "
+        f"(.agents/agents/*.md, .cursor/agents, .opencode/agents, .codex/agents, "
         f".pi/agents, .omp/agents, .github/agents, .agents/agents, plus "
         f"MCP configs and the Cursor manifest)"
     )

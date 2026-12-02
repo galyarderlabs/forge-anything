@@ -10,7 +10,7 @@ Forge Anything is one system that gives an AI agent the rules and the workflow t
 
 The system has four parts that fit together:
 
-- **Skills**: the rules the agents follow, kept as a curated essential set.
+- **Skills**: the rules the agents follow, kept in `.agents/skills/` and read by the MCP in layers (project, user, binary).
 - **Agents**: the agents that do the work, with coordinators and department leads.
 - **Commands**: shortcuts for common workflows.
 - **The `forge-anything` CLI and the MCP server**: the CLI scaffolds a project and serves the MCP server, which is how a chatbot or an agent gets the tools plus the workflow.
@@ -58,11 +58,11 @@ The missing piece is not another coding agent or a prompt pack. It is the operat
 
 ### Skills, agents, and commands
 
-- **R5 - Reusable skills with a stable contract.** Skills should have a discoverable entry point and manifest entry. `[implemented]` - `docs/skills/*/SKILL.md` and the skills manifest.
+- **R5 - Reusable skills with a stable contract.** Skills should have a discoverable entry point and manifest entry. `[implemented]` - `.agents/skills/*/SKILL.md` and the skills manifest.
 - **R6 - Skill quality review.** New or changed skills should be reviewable against a quality bar before merge. `[implemented]` - `scripts/review-new-skills.sh` was repaired 29 Nov 2026 (the old Tessl + dead `engineering/` auditor paths could never pass) and wired into `smoke-test.yml`, running `--all`: the repo structure test, a Forge Mark check per skill, and Tessl scoring only when Tessl is installed. 176/176 skills pass.
-- **R7 - Slash commands for common workflows.** Common workflows should have commands (`/tdd`, `/review`, `/release`, and others). `[implemented]` - `docs/commands/`.
-- **R8 - Specialty agents with clear roles.** Specialist agents should be documented with role and scope. `[implemented]` - `docs/agents/`.
-- **R9 - Curation to essential only.** The scaffold ships a curated essential skill set; the full repo is long-term curation work to bring down to essential only. `[in progress]` - see `AGENTS.md` and `ROADMAP.md`. The standard was the Essential Skill Registry (Galih's v20 research); its docs were removed once curation finished.
+- **R7 - Slash commands for common workflows.** Common workflows should have commands (`/tdd`, `/review`, `/release`, and others). `[implemented]` - `.agents/commands/`.
+- **R8 - Specialty agents with clear roles.** Specialist agents should be documented with role and scope. `[implemented]` - `.agents/agents/`.
+- **R9 - Curation to essential only.** The library is long-term curation work to bring down to essential only; the scaffold ships no curated set since 4.10.0 (it ships only the project structure, and skills, agents, and commands live in `.agents/`). `[in progress]` - see `AGENTS.md` and `ROADMAP.md`. The standard was the Essential Skill Registry (Galih's v20 research); its docs were removed once curation finished.
 
 ### Installation and distribution
 

@@ -17,7 +17,7 @@
 //! The source is resolved in order: `--source`, `FORGE_SOURCE`, walking up
 //! from the current directory, then next to the executable, then the copy
 //! built into the binary. A source checkout
-//! contains `docs/skills/using-forge-anything/SKILL.md` and `docs/agents/forge-ceo/SOUL.md`.
+//! contains `.agents/skills/using-forge-anything/SKILL.md` and `.agents/agents/forge-ceo/SOUL.md`.
 //!
 //! Exit codes: 0 on success, 1 on usage errors, 2 when the scaffold fails.
 
@@ -94,8 +94,7 @@ fn run() -> Result<(), (u8, String)> {
     let summary = scaffold::scaffold(&src, &target, &name, force).map_err(|e| (2, e))?;
 
     println!(
-        "scaffolded {} into '{}': {} skills, {} agents, {} commands, \
-         {} design specs, {} files total",
+        "scaffolded {} into '{}': {} design specs, {} files total",
         if name.is_empty() {
             target
                 .file_name()
@@ -105,9 +104,6 @@ fn run() -> Result<(), (u8, String)> {
             name
         },
         target.display(),
-        summary.skills,
-        summary.agents,
-        summary.commands,
         summary.design_specs,
         summary.files,
     );
@@ -141,15 +137,16 @@ const HELP: &str = "forge-scaffold: drop a tidy Forge Anything repo into a folde
        --version        Show the version\n\
      \n\
      The scaffolded repo gets the docs structure, the 17 departments with\n\
-     their audit templates, the curated skills and agents, and all slash\n\
-     commands. The scaffold is the project, nothing harness-specific: a\n\
-     harness gets Forge Anything through its own plugin, which wires the\n\
-     MCP server, and the server reads this project's skills and commands\n\
-     when it runs inside the project.\n\
+     their audit templates, and the empty `.agents/` layout for the\n\
+     project's own skills, agents, and commands. The scaffold is the\n\
+     project, nothing harness-specific: a harness gets Forge Anything\n\
+     through its own plugin, which wires the MCP server, and the server\n\
+     reads this project's `.agents/` first, then the user scope, then the\n\
+     copy built into the binary.\n\
      \n\
      Source resolution: --source, FORGE_SOURCE, then walking up from the\n\
      current directory, then next to the executable. A source checkout\n\
-     contains docs/skills/using-forge-anything/SKILL.md and docs/agents/forge-ceo/SOUL.md.\n";
+     contains .agents/skills/using-forge-anything/SKILL.md and .agents/agents/forge-ceo/SOUL.md.\n";
 
 #[cfg(test)]
 mod tests {

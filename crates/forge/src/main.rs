@@ -158,12 +158,8 @@ fn run_scaffold(args: &[String]) -> Result<ExitCode, (u8, String)> {
         name
     };
     println!(
-        "scaffolded {display_name} into '{}': {} skills, {} agents, {} commands, \
-         {} design specs, {} files total",
+        "scaffolded {display_name} into '{}': {} design specs, {} files total",
         target.display(),
-        summary.skills,
-        summary.agents,
-        summary.commands,
         summary.design_specs,
         summary.files,
     );

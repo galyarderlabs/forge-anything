@@ -1,14 +1,14 @@
 # Commands
 
-A command is the operator's one-line entry point. You type it, the work starts. A command dispatches one or more agents as subagents, and each agent reads the skills named in its soul to do the work. Some commands run a skill directly instead of dispatching an agent. Role commands speak to a lead agent. There is no one-to-one map between commands and agents: one command fans out to several agents, and an agent without a command of its own is reached as a subagent through a command, or invoked directly by naming it. The full agent list is in [`docs/agents/`](agents/), the full skill list in [`docs/skills/`](skills/).
+A command is the operator's one-line entry point. You type it, the work starts. A command dispatches one or more agents as subagents, and each agent reads the skills named in its soul to do the work. Some commands run a skill directly instead of dispatching an agent. Role commands speak to a lead agent. There is no one-to-one map between commands and agents: one command fans out to several agents, and an agent without a command of its own is reached as a subagent through a command, or invoked directly by naming it. The full agent list is in [`.agents/agents/`](../.agents/agents/), the full skill list in [`.agents/skills/`](../.agents/skills/).
 
 The commands below follow the workflow: Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop of Ship. One command, `/log`, serves every stage, so it has its own section at the end.
 
 ## Commands on every harness
 
-The source is `docs/commands/*.md` (the Claude Code format). `scripts/sync-commands.py` renders every harness's native form from it, and `--check` in CI keeps the renders in sync. The same 30 commands work everywhere:
+The source is `.agents/commands/*.md` (the Claude Code format). `scripts/sync-commands.py` renders every harness's native form from it, and `--check` in CI keeps the renders in sync. The same 30 commands work everywhere:
 
-- **Claude Code:** `docs/commands/*.md` via `.claude-plugin/plugin.json`.
+- **Claude Code:** `.agents/commands/*.md` via `.claude-plugin/plugin.json`.
 - **Pi / OMP:** the extension registers each command with `registerCommand`.
 - **OpenCode:** `.opencode/commands/*.md`.
 - **Cursor:** `.cursor/commands/*.md`.
@@ -17,7 +17,7 @@ The source is `docs/commands/*.md` (the Claude Code format). `scripts/sync-comma
 - **Hermes:** the plugin registers each command with `ctx.register_command`.
 - **Codex:** no slash commands exist there (custom prompts are deprecated and local-only). Commands reach Codex through the MCP (`read_command`) and the skills.
 
-The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file. Everything else is copied unchanged. The scaffold ships only the project's own `docs/commands/*.md`; the harness forms live in the repo for the plugins, and the commands reach a harness through the plugin's MCP server.
+The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file. Everything else is copied unchanged. The scaffold ships no commands: a project starts with the empty `.agents/commands/` layout; the harness forms live in the repo for the plugins, and the commands reach a harness through the plugin's MCP server.
 
 ## Ideas
 
