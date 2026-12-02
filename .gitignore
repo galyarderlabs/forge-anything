@@ -42,6 +42,8 @@ feedback-export-*
 /.agents/*
 !/.agents/plugins/
 !/.agents/agents/
+!/.agents/skills/
+!/.agents/commands/
 
 # Doc maintenance cursor
 .doc-review-cursor
