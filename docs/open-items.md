@@ -164,8 +164,10 @@ GitHub issues, and Galih's calls.
   metadata advertises the deployed hostname. Gates green (fmt,
   clippy, 88 forge tests), live-verified end to end (register,
   authorize, token, MCP call with the exchanged token).
-- [ ] Company import does not surface company skills/agents at the
-  project root.
+- [x] Company import does not surface company skills/agents at the
+  project root. CLOSED 2 Dec 2026: deliberate design — the imported
+  package stays whole under company/<slug>/, per Galih; not a defect,
+  no surfacing mechanism to decide.
 
 ## Release
 
