@@ -245,5 +245,9 @@ GitHub issues, and Galih's calls.
   (`plugin:forge-anything:forge-anything: forge-anything mcp -
   ✔ Connected`, clean config, plugin from a copy with no root
   `plugin.json`). The version sync and smoke check no longer reference
-  the root manifest. The project hook `.codex/hooks.json` stays as this
+  the root manifest. Post-drop canary, 2 Dec 2026: clean reinstall of
+  the real plugin from committed main shows SessionStart Installed 1
+  in `/hooks`, and the sharp probe quoted
+  `## Forge Anything operating protocols` with no tool call — the hook
+  fires on real installs. The project hook `.codex/hooks.json` stays as this
   repo's own.
