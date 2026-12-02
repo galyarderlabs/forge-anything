@@ -3,8 +3,8 @@
 Get Forge Anything running in a project, then put the MCP on the
 internet and connect a chatbot to it — the whole process, step by
 step. Phases 1-4 run on your own machine and need nothing else.
-Phases 5-6 put the MCP on the internet and need a Cloudflare
-account and a domain.
+Phases 5-6 put the MCP on the internet; all you need is a domain
+on your Cloudflare account.
 
 ## Prerequisites
 
@@ -12,7 +12,6 @@ account and a domain.
 - Node.js 20+ for the skills install (`npx skills add`)
 - Git installed
 - Rust 1.85+ only if you build the Forge Anything CLI ( `forge-anything` ) from source; the prebuilt install below needs no Rust toolchain
-- For phases 5-6 only: `cloudflared` installed ([download](https://developers.cloudflare.com/cloudflare-one/connections/connect/downloads/)), a Cloudflare account, and the domain on it
 
 ## Phase 1: Install the CLI
 
@@ -168,25 +167,23 @@ curl -s http://127.0.0.1:8931/mcp -H "Authorization: Bearer $TOKEN" -H "Content-
 
 ## Phase 5: Put it on the internet
 
-`forge-anything deploy` puts the MCP on the internet through your
-own Cloudflare account: it logs in once (your browser opens),
-creates the tunnel, sets the DNS record for your domain, generates
-the bearer token, and installs the MCP server and the tunnel as
-services that keep running after the terminal closes.
+You need one thing: a domain on your Cloudflare account. Nothing
+to type in: no account id, no api token, no key made by hand. The
+command opens your browser once, you log in there, and it does the
+rest: tunnel, DNS record, token, services. Install `cloudflared`
+first if it is not on your machine yet ([download](https://developers.cloudflare.com/cloudflare-one/connections/connect/downloads/)),
+and add the domain to your Cloudflare account first if it is not
+there yet.
 
 ```bash
 # see the plan first, without creating anything
 forge-anything deploy --domain mcp.example.com --dry-run
-# prints the whole plan: login, tunnel, DNS, token, services, verify
 
-# run it (the first run opens your browser once for the Cloudflare login)
+# run it. the first run opens your browser once for the Cloudflare login.
 forge-anything deploy --domain mcp.example.com
-# prints:
-# MCP is live at https://mcp.example.com/mcp
-# bearer token (printed once, saved in ~/.config/forge-anything/deploy-forge-anything-mcp.json):
-# <64 hex characters>
-# save the token. anyone with it can call the MCP, and the MCP can
-# read and write files and run shell commands, so do not publish the URL.
+# prints the public URL and the bearer token once. save the token:
+# anyone with it can call the MCP, and the MCP can read and write
+# files and run shell commands, so do not publish the URL.
 
 # check the public URL answers over HTTPS: 35 tools
 # (use the token deploy printed, not the local mcp-token from phase 4)
@@ -195,67 +192,31 @@ curl -s https://mcp.example.com/mcp -H "Authorization: Bearer <your-token>" -H "
 # prints: 35
 ```
 
-Full details, including how to stop the services and rotate the
-bearer token, are in [docs/DEPLOY.md](DEPLOY.md).
+How to stop the services and rotate the token is in
+[docs/DEPLOY.md](DEPLOY.md).
 
 ## Phase 6: Connect a chatbot
 
-Point the chatbot at the public URL from phase 5. Browser-based
-chatbots (Gemini, Claude, ChatGPT) cannot send a bearer token
-directly: they need OAuth, and the same server carries a minimal
-OAuth 2.1 shim, so the chatbot walks the flow itself and opens the
-Forge authorize page. The page asks for a secret: paste the bearer
-token from phase 5. Only the operator, who holds the token, can
-approve a client.
+Give the chatbot the public URL from phase 5. Browser chatbots
+cannot send a bearer token directly, so they open the Forge
+authorize page in your browser: paste the bearer token there.
+Only you, who holds the token, can approve a client.
 
-- **Gemini app (gemini.google.com):** Settings, then Connected
-  Apps, then under Custom apps select Add a custom app and enter
-  the MCP server URL. If it asks for a client ID and secret, leave
-  them blank. Select Next, then approve it on the authorize page.
-  In a chat, type `@` and select the custom app.
-- **Claude (claude.ai):** Customize, then Connectors, click Add
-  custom connector, enter a name and the MCP server URL, then
-  Continue. Under Authentication choose Sign in now; under OAuth
-  client choose Register automatically. Click Add, then Connect,
-  then approve it on the authorize page. In a chat, click `+`,
-  then Connectors, and turn the connector on for that conversation.
-- **ChatGPT (chatgpt.com):** Settings, then Connectors, then
-  Advanced, and turn on Developer mode. Back in Settings, then
-  Connectors, click Create, enter a name and the MCP server URL,
-  set Authentication to OAuth, tick the box that says you trust the
-  connector, and click Create. Approve it on the authorize page.
-  In a chat, type `@` and select the connector.
+- **Gemini app:** Settings, Connected Apps, Add a custom app, paste the URL.
+- **Claude:** Customize, Connectors, Add custom connector, paste the URL.
+- **ChatGPT:** Settings, Connectors, Developer mode on, Create, paste the URL, Authentication OAuth.
+- **Terminal bots** (Gemini CLI, Claude Code, Codex): they take the
+  URL with the token as a header — the exact commands are in
+  [docs/CHATBOT.md](CHATBOT.md).
 
-Terminal chatbots (Gemini CLI, Claude Code, Codex) run on your
-machine, so they can use the deployed URL with the bearer token as
-a header:
-
-```bash
-# Gemini CLI
-gemini mcp add --transport http forge https://mcp.example.com/mcp \
-  --header "Authorization: Bearer <your-token>"
-
-# Claude Code (first use opens the OAuth sign-in in your browser;
-# --header skips it and uses the token directly)
-claude mcp add --transport http forge https://mcp.example.com/mcp \
-  --header "Authorization: Bearer <your-token>"
-
-# Codex
-codex mcp add forge --url https://mcp.example.com/mcp
-codex mcp login forge
-```
-
-Check it works. In a fresh chat, ask the chatbot:
+Then ask it, in a fresh chat:
 
 > what Forge skills do you have?
 
 A connected chatbot answers by calling `list_skills` and names the
 skills (for example `using-forge-anything`). If it says it has none,
-or that it cannot reach any tools, the connection did not finish.
-Full per-chatbot steps and the failure cases are in
-[docs/CHATBOT.md](CHATBOT.md). The same checks run automated in the
-repo: from a checkout, `cargo test --test mcp` must pass with
-0 failures.
+the connection did not finish. The full per-chatbot steps and the
+failure cases are in [docs/CHATBOT.md](CHATBOT.md).
 
 ## How the pieces connect
 

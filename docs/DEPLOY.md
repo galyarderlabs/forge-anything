@@ -14,7 +14,9 @@ forge-anything deploy --domain mcp.example.com
 - The `forge-anything` CLI installed (see [docs/MCP.md](MCP.md)).
 - `cloudflared` installed
   ([download](https://developers.cloudflare.com/cloudflare-one/connections/connect/downloads/)).
-- A Cloudflare account, with the domain on it.
+- A Cloudflare account, with the domain on it. You never type any
+  account detail: the first run opens your browser and you log in
+  there.
 
 No API token, no account ID, no key made by hand. The first run
 opens your browser once for the Cloudflare login; after that the
