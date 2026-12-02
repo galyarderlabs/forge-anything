@@ -169,13 +169,13 @@ No working directory is needed: the server uses the copy built into
 the binary. Add `"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (33)
+## The tools (35)
 
 Four groups. The Forge tools read the repo itself; the OpenCode tools
 are the general coding-agent set; the last four are the Forge additions
 on top of that set.
 
-### Forge (5)
+### Forge (7)
 
 | Tool | What it does |
 | --- | --- |
@@ -184,6 +184,8 @@ on top of that set.
 | `read_command` | Read a slash command by name. Returns the command's `.md` file content. Needs `name`. |
 | `scaffold` | Scaffold a new Forge Anything project into a target directory (the curated skills, agents, commands, docs structure, and department folders). Needs `target`. |
 | `company_import` | Import an agent-company package into a project (copies it under `company/<slug>/`, self-contained). Same validation and copy as `forge-anything company import`. Needs `from`. |
+| `list_companies` | List the agent-company packages imported in a project (one line per company: name, slug, description, manifest counts). |
+| `read_company` | Read one imported agent-company package: its full COMPANY.md body, then one line per manifest in the package. Needs `slug`. |
 
 ### Files, shell, and search (OpenCode set)
 
@@ -263,7 +265,7 @@ printf '%s\n' \
 ```
 
 The reply to id 2 carries a `tools` array. Count the `"name"` entries
-in it: **33**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+in it: **35**. The end-to-end tests in `crates/forge/tests/mcp.rs`
 drive the same session (initialize, tools/list, a call for every tool,
 ping, an unknown method, a notification) and must pass with 0 failures:
 

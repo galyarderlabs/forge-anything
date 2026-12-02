@@ -132,6 +132,7 @@ GitHub issues, and Galih's calls.
   its own test called it; a skills-only MCP is coherent). The tool is
   removed, not open. MCP now 33 tools.
 - [x] MCP company import tool. DONE 2 Dec 2026: the `company_import` MCP tool (33 tools) shares the CLI's import code, so an agent connected over MCP imports exactly what the CLI imports (same validation, same copy, same summary). Gates green (99 forge tests).
+- [x] Imported companies are readable (list + read). DONE 2 Dec 2026: the `list_companies` and `read_company` MCP tools (35 tools) share the CLI's `company list` / `company read` code, so an agent connected over MCP lists and reads exactly what the CLI lists and reads (same output). The import alone was a validated copy no tool read; the gap was found by reading the code, and the fix is the read path, not a new claim. Gates green (110 forge tests).
 - [x] MCP HTTP transport + auth. DONE 1 Dec 2026: `forge-anything
   mcp --http` serves the same JSON-RPC at `POST /mcp` (plus
   `GET /health`), always behind a bearer token (`--auth-token` or

@@ -5,10 +5,13 @@
 //! (agentcompanies/v1). `forge-anything company import` copies a package into a
 //! project under `company/<slug>/`. The package stays self-contained there;
 //! its skills are not copied into the project's root `skills/` and its agents
-//! are not copied into the project's root `agents/`. Nothing in Forge reads
-//! the imported package: it lands as one unit the operator can read, update,
-//! or remove. The same import is exposed as the `company_import` MCP tool,
-//! so an agent connected over MCP imports exactly what the CLI imports.
+//! are not copied into the project's root `agents/`. The imported package is
+//! read back with `company list` (one line per company) and `company read
+//! <slug>` (its full COMPANY.md body, then one line per manifest); no tool
+//! activates its agents or skills. The import is exposed as the
+//! `company_import` MCP tool, the list as `list_companies`, and the read as
+//! `read_company`, so an agent connected over MCP imports, lists, and reads
+//! exactly what the CLI does.
 
 use std::env;
 use std::fs;
@@ -27,6 +30,8 @@ pub fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
             Ok(ExitCode::from(0))
         }
         Some("import") => run_import(&rest),
+        Some("list") => run_list(&rest),
+        Some("read") => run_read(&rest),
         Some(other) => {
             eprintln!("[ERR] Unknown company action: {other}");
             print!("{COMPANY_HELP}");
@@ -100,6 +105,95 @@ fn run_import(args: &[String]) -> Result<ExitCode, (u8, String)> {
     };
     let summary = import_company(&from, &target, force)?;
     println!("{summary}");
+    Ok(ExitCode::from(0))
+}
+
+/// `forge-anything company list [dir]`.
+/// No dir means the current directory; a dir argument is honored.
+fn run_list(args: &[String]) -> Result<ExitCode, (u8, String)> {
+    let mut dir: Option<PathBuf> = None;
+    for arg in args {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                print!("{LIST_HELP}");
+                return Ok(ExitCode::from(0));
+            }
+            _ if arg.starts_with('-') => {
+                return Err((
+                    1,
+                    format!("company list: unknown option '{arg}' (see --help)"),
+                ));
+            }
+            _ => {
+                if dir.is_some() {
+                    return Err((
+                        1,
+                        "company list: expected at most one directory".to_string(),
+                    ));
+                }
+                dir = Some(PathBuf::from(arg));
+            }
+        }
+    }
+    let dir = match dir {
+        Some(d) => d,
+        None => {
+            env::current_dir().map_err(|e| (2, format!("cannot read current directory: {e}")))?
+        }
+    };
+    let listing = list_companies(&dir)?;
+    println!("{listing}");
+    Ok(ExitCode::from(0))
+}
+
+/// `forge-anything company read <slug> [dir]`.
+/// No dir means the current directory; a dir argument is honored.
+fn run_read(args: &[String]) -> Result<ExitCode, (u8, String)> {
+    let mut slug: Option<String> = None;
+    let mut dir: Option<PathBuf> = None;
+    for arg in args {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                print!("{READ_HELP}");
+                return Ok(ExitCode::from(0));
+            }
+            _ if arg.starts_with('-') => {
+                return Err((
+                    1,
+                    format!("company read: unknown option '{arg}' (see --help)"),
+                ));
+            }
+            _ => {
+                if slug.is_none() {
+                    slug = Some(arg.clone());
+                } else if dir.is_none() {
+                    dir = Some(PathBuf::from(arg));
+                } else {
+                    return Err((
+                        1,
+                        "company read: expected a slug and at most one directory".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+    let slug = match slug {
+        Some(s) => s,
+        None => {
+            return Err((
+                1,
+                "company read: <slug> is required (see --help)".to_string(),
+            ));
+        }
+    };
+    let dir = match dir {
+        Some(d) => d,
+        None => {
+            env::current_dir().map_err(|e| (2, format!("cannot read current directory: {e}")))?
+        }
+    };
+    let text = read_company(&dir, &slug)?;
+    println!("{text}");
     Ok(ExitCode::from(0))
 }
 
@@ -210,6 +304,176 @@ pub fn import_company(from: &Path, target: &Path, force: bool) -> Result<String,
         counts.3,
         counts.4,
     ))
+}
+
+/// List the companies imported in a project: one line per company with its
+/// name, slug, description, and manifest counts, or a plain line when none
+/// are imported. Shared by the `company list` CLI and the `list_companies`
+/// MCP tool, so an agent connected over MCP lists exactly what the CLI lists.
+pub fn list_companies(dir: &Path) -> Result<String, (u8, String)> {
+    let dir = absolute(dir)?;
+    let companies_dir = dir.join("company");
+    if !companies_dir.is_dir() {
+        return Ok(format!("No companies imported in {}.", dir.display()));
+    }
+    let mut entries: Vec<PathBuf> = fs::read_dir(&companies_dir)
+        .map_err(|e| {
+            (
+                2,
+                format!("company list: cannot read {}: {e}", companies_dir.display()),
+            )
+        })?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    entries.sort();
+    let mut lines = vec![format!("Companies imported in {}:", dir.display())];
+    for entry in entries {
+        let name = entry
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        let company_md = entry.join("COMPANY.md");
+        if !company_md.is_file() {
+            lines.push(format!("{name}: no COMPANY.md"));
+            continue;
+        }
+        let text = match fs::read_to_string(&company_md) {
+            Ok(t) => t,
+            Err(e) => {
+                lines.push(format!("{name}: cannot read COMPANY.md: {e}"));
+                continue;
+            }
+        };
+        match parse_company_frontmatter(&text) {
+            Ok(meta) => {
+                let counts = count_kinds(&entry);
+                let description = frontmatter_field(&text, "description").unwrap_or_default();
+                lines.push(format!(
+                    "{} ({}): {}. {} agents, {} teams, {} projects, {} tasks, {} skills.",
+                    meta.name,
+                    meta.slug,
+                    description,
+                    counts.0,
+                    counts.1,
+                    counts.2,
+                    counts.3,
+                    counts.4
+                ));
+            }
+            Err(e) => lines.push(format!("{name}: COMPANY.md unreadable: {e}")),
+        }
+    }
+    if lines.len() == 1 {
+        return Ok(format!("No companies imported in {}.", dir.display()));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Read one imported company: its full COMPANY.md body, then one line per
+/// manifest in the package (agents, teams, projects, tasks, skills).
+/// Shared by the `company read` CLI and the `read_company` MCP tool, so an
+/// agent connected over MCP reads exactly what the CLI reads.
+pub fn read_company(dir: &Path, slug: &str) -> Result<String, (u8, String)> {
+    if slug.is_empty() || !is_valid_slug(slug) {
+        return Err((
+            1,
+            format!(
+                "company read: slug '{slug}' is not URL-safe (lowercase letters, digits, and hyphens only)"
+            ),
+        ));
+    }
+    let dir = absolute(dir)?;
+    let dest = dir.join("company").join(slug);
+    if !dest.is_dir() {
+        return Err((
+            1,
+            format!(
+                "company read: no company '{slug}' imported in {}",
+                dir.display()
+            ),
+        ));
+    }
+    let company_md = dest.join("COMPANY.md");
+    let body = fs::read_to_string(&company_md).map_err(|e| {
+        (
+            2,
+            format!("company read: cannot read {}: {e}", company_md.display()),
+        )
+    })?;
+    let mut manifests: Vec<(String, String, String, String)> = Vec::new();
+    collect_manifests(&dest, &dest, &mut manifests);
+    manifests.sort();
+    let mut out = body.trim_end().to_string();
+    out.push_str("\n\nManifests:\n");
+    if manifests.is_empty() {
+        out.push_str("(none)\n");
+    } else {
+        for (rel, kind, name, description) in manifests {
+            if description.is_empty() {
+                out.push_str(&format!("{rel} ({kind}): {name}\n"));
+            } else {
+                out.push_str(&format!("{rel} ({kind}): {name} - {description}\n"));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Collect the manifests under a package directory: (relative path, kind,
+/// name, description) for each AGENTS.md, TEAM.md, PROJECT.md, TASK.md,
+/// and SKILL.md file. COMPANY.md is the body itself, not listed.
+fn collect_manifests(dir: &Path, root: &Path, out: &mut Vec<(String, String, String, String)>) {
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_manifests(&path, root, out);
+        } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            let kind = match name {
+                "AGENTS.md" => "agent",
+                "TEAM.md" => "team",
+                "PROJECT.md" => "project",
+                "TASK.md" => "task",
+                "SKILL.md" => "skill",
+                _ => continue,
+            };
+            let rel = path
+                .strip_prefix(root)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| name.to_string());
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            let manifest_name = frontmatter_field(&text, "name").unwrap_or_default();
+            let description = frontmatter_field(&text, "description").unwrap_or_default();
+            out.push((rel, kind.to_string(), manifest_name, description));
+        }
+    }
+}
+
+/// Read one `key: value` line from a frontmatter block. Only simple lines
+/// are read; list items and nested blocks are skipped. Returns None when
+/// the block is missing, unclosed, or has no such key.
+fn frontmatter_field(text: &str, key: &str) -> Option<String> {
+    let mut lines = text.lines();
+    if lines.next()?.trim() != "---" {
+        return None;
+    }
+    for line in lines {
+        if line.trim() == "---" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim() == key {
+                return Some(unquote(v.trim()));
+            }
+        }
+    }
+    None
 }
 
 fn take_value(args: &[String], i: usize, flag: &str) -> Result<PathBuf, (u8, String)> {
@@ -377,13 +641,31 @@ const COMPANY_HELP: &str = "forge-anything company: work with agent-company pack
      \n\
      Actions:\n\
      \x20 import   Import an agent-company package into a project\n\
+     \x20 list     List the companies imported in a project\n\
+     \x20 read     Read one imported company package\n\
      \x20 help     Show this help message\n\
      \n\
      Examples:\n\
      \x20 forge-anything company import --from ./my-company\n\
      \x20 forge-anything company import --from ./my-company ./my-project --force\n\
+     \x20 forge-anything company list ./my-project\n\
+     \x20 forge-anything company read lean-dev-shop ./my-project\n\
      \n\
      Run 'forge-anything company import --help' for the import options. for the import options.\n";
+
+const LIST_HELP: &str = "forge-anything company list: list the companies imported in a project.\n\
+     \n\
+     Usage: forge-anything company list [dir]\n\
+     \n\
+     The project directory defaults to the current directory. Each imported\n\
+     company is listed with its name, slug, description, and manifest counts.\n";
+
+const READ_HELP: &str = "forge-anything company read: read one imported company package.\n\
+     \n\
+     Usage: forge-anything company read <slug> [dir]\n\
+     \n\
+     The project directory defaults to the current directory. Prints the\n\
+     company's full COMPANY.md body, then one line per manifest in the package.\n";
 
 const IMPORT_HELP: &str = "forge-anything company import: import an agent-company package into a project.\n\
      \n\
@@ -512,5 +794,122 @@ mod tests {
         for bad in ["", "Bad Slug", "lean_dev_shop", "lean/dev/shop", "LEAN"] {
             assert!(!is_valid_slug(bad), "slug {bad} is invalid");
         }
+    }
+
+    fn write_test_package(dir: &Path) {
+        let write = |path: &Path, content: &str| {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("create parent dirs");
+            }
+            fs::write(path, content).expect("write file");
+        };
+        write(
+            &dir.join("COMPANY.md"),
+            "---\nname: Lean Dev Shop\ndescription: Small engineering-focused AI company\nslug: lean-dev-shop\nschema: agentcompanies/v1\n---\n\nLean Dev Shop builds software.\n",
+        );
+        write(
+            &dir.join("agents/ceo/AGENTS.md"),
+            "---\nname: CEO\ntitle: Chief Executive Officer\nreportsTo: null\nskills:\n  - forge\n---\n\nYou are the CEO.\n",
+        );
+        write(
+            &dir.join("skills/code-review/SKILL.md"),
+            "---\nname: code-review\ndescription: Thorough code review skill\n---\n\nReview code changes.\n",
+        );
+    }
+
+    fn test_tmp(name: &str) -> PathBuf {
+        let tmp =
+            std::env::temp_dir().join(format!("forge-company-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create test tmp");
+        tmp
+    }
+
+    #[test]
+    fn lists_no_companies_in_an_empty_project() {
+        let tmp = test_tmp("list-empty");
+        let listing = list_companies(&tmp).expect("list succeeds");
+        assert!(
+            listing.contains("No companies imported"),
+            "listing: {listing}"
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn lists_an_imported_company() {
+        let tmp = test_tmp("list-one");
+        let pkg = tmp.join("lean-dev-shop");
+        write_test_package(&pkg);
+        let target = tmp.join("my-project");
+        import_company(&pkg, &target, false).expect("import succeeds");
+        let listing = list_companies(&target).expect("list succeeds");
+        assert!(
+            listing
+                .contains("Lean Dev Shop (lean-dev-shop): Small engineering-focused AI company."),
+            "listing: {listing}"
+        );
+        assert!(listing.contains("1 agents"), "listing: {listing}");
+        assert!(listing.contains("1 skills"), "listing: {listing}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn lists_a_package_with_an_unreadable_company_md() {
+        let tmp = test_tmp("list-broken");
+        let target = tmp.join("my-project");
+        let broken = target.join("company").join("broken-shop");
+        fs::create_dir_all(&broken).expect("create broken package");
+        fs::write(broken.join("COMPANY.md"), "no frontmatter here\n").expect("write file");
+        let listing = list_companies(&target).expect("list succeeds");
+        assert!(
+            listing.contains("broken-shop: COMPANY.md unreadable"),
+            "listing: {listing}"
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn reads_an_imported_company() {
+        let tmp = test_tmp("read-one");
+        let pkg = tmp.join("lean-dev-shop");
+        write_test_package(&pkg);
+        let target = tmp.join("my-project");
+        import_company(&pkg, &target, false).expect("import succeeds");
+        let text = read_company(&target, "lean-dev-shop").expect("read succeeds");
+        assert!(
+            text.contains("Lean Dev Shop builds software."),
+            "read: {text}"
+        );
+        assert!(
+            text.contains("agents/ceo/AGENTS.md (agent): CEO"),
+            "read: {text}"
+        );
+        assert!(
+            text.contains(
+                "skills/code-review/SKILL.md (skill): code-review - Thorough code review skill"
+            ),
+            "read: {text}"
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn read_rejects_an_unknown_slug() {
+        let tmp = test_tmp("read-unknown");
+        let err = read_company(&tmp, "no-such-shop").unwrap_err();
+        assert!(
+            err.1.contains("no company 'no-such-shop' imported"),
+            "err: {err:?}"
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn read_rejects_a_bad_slug() {
+        let tmp = test_tmp("read-bad-slug");
+        let err = read_company(&tmp, "Bad Slug").unwrap_err();
+        assert!(err.1.contains("not URL-safe"), "err: {err:?}");
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -18,7 +18,7 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (33): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! Tools (35): the Forge tools (`list_skills`, `read_skill`, `read_command`,
 //! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
 //! with `session-interrupt` and `task-status`), web tools (`webfetch`, `websearch`,
@@ -417,6 +417,8 @@ impl Server {
             "read_command" => self.read_command(arg_str(args, "name")),
             "scaffold" => self.tool_scaffold(args),
             "company_import" => self.tool_company_import(args),
+            "list_companies" => self.tool_list_companies(args),
+            "read_company" => self.tool_read_company(args),
             "read" => self.tool_read(args),
             "write" => self.tool_write(args),
             "edit" => self.tool_edit(args),
@@ -604,6 +606,38 @@ impl Server {
             absolutize(&dir)
         };
         crate::company::import_company(&from_path, &target, force).map_err(|(_, message)| message)
+    }
+
+    /// `list_companies`: list the agent-company packages imported in a
+    /// project. Relative paths resolve against the server's working
+    /// directory; no `dir` means the working directory.
+    fn tool_list_companies(&self, args: &Json) -> Result<String, String> {
+        let dir = arg_str(args, "dir").unwrap_or_default();
+        let target = if dir.is_empty() {
+            std::env::current_dir()
+                .map_err(|e| format!("list_companies: cannot read current directory: {e}"))?
+        } else {
+            absolutize(&dir)
+        };
+        crate::company::list_companies(&target).map_err(|(_, message)| message)
+    }
+
+    /// `read_company`: read one imported agent-company package: its full
+    /// COMPANY.md body, then one line per manifest in the package.
+    /// Relative paths resolve against the server's working directory; no
+    /// `dir` means the working directory.
+    fn tool_read_company(&self, args: &Json) -> Result<String, String> {
+        let slug = arg_str(args, "slug").ok_or(
+            "read_company needs a 'slug' argument (string: the slug of the imported company)",
+        )?;
+        let dir = arg_str(args, "dir").unwrap_or_default();
+        let target = if dir.is_empty() {
+            std::env::current_dir()
+                .map_err(|e| format!("read_company: cannot read current directory: {e}"))?
+        } else {
+            absolutize(&dir)
+        };
+        crate::company::read_company(&target, &slug).map_err(|(_, message)| message)
     }
 
     // -- File tools ---------------------------------------------------------
@@ -1962,6 +1996,8 @@ const TOOL_NAMES: &[&str] = &[
     "read_command",
     "scaffold",
     "company_import",
+    "list_companies",
+    "read_company",
     "read",
     "write",
     "edit",
@@ -1992,7 +2028,7 @@ const TOOL_NAMES: &[&str] = &[
     "execute",
 ];
 
-/// The `tools/list` payload: all 33 tools with their input schemas.
+/// The `tools/list` payload: all 35 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -2126,6 +2162,27 @@ fn tools_list() -> Json {
                 ),
             ],
             vec!["from"],
+        ),
+        tool(
+            "list_companies",
+            "List the agent-company packages imported in a project (one line per company: name, slug, description, manifest counts).",
+            vec![(
+                "dir",
+                str_prop("The project directory (default: the server's working directory)."),
+            )],
+            vec![],
+        ),
+        tool(
+            "read_company",
+            "Read one imported agent-company package: its full COMPANY.md body, then one line per manifest in the package.",
+            vec![
+                ("slug", str_prop("The slug of the imported company.")),
+                (
+                    "dir",
+                    str_prop("The project directory (default: the server's working directory)."),
+                ),
+            ],
+            vec!["slug"],
         ),
         tool(
             "read",
@@ -2607,8 +2664,9 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 33 tools: list_skills,\n\
-     read_skill, read_command, scaffold, company_import, read, write, edit, patch, glob,\n\
+     initialize, ping, tools/list, tools/call. 35 tools: list_skills,\n\
+     read_skill, read_command, scaffold, company_import, list_companies,\n\
+     read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, webfetch,\n\
      websearch, image-generate, video-generate, skill, subagent, todo,\n\
      question, session-search, opencode, mcp-events, mcp-resource,\n\

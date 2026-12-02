@@ -1,6 +1,6 @@
 # Import a company package
 
-`forge-anything company import` copies an agent-company package into a project, under `company/<slug>/`. The package lands there self-contained, as one unit the operator can read, update, or remove. Nothing in Forge reads the imported package: no tool lists it or activates its agents and skills.
+`forge-anything company import` copies an agent-company package into a project, under `company/<slug>/`. The package lands there self-contained, as one unit the operator can read, update, or remove. The imported package is read back with `forge-anything company list` and `forge-anything company read <slug>` (and the `list_companies` / `read_company` MCP tools). No tool activates its agents or skills.
 
 ## What a company package is
 
@@ -59,6 +59,24 @@ The package lands in `<dir>/company/<slug>/`, self-contained. Its skills are not
 
 `forge-anything company` with no action, `forge-anything company help`, and `forge-anything company import --help` print help. An unknown action prints an error and the help, and exits 1.
 
+## List and read
+
+An imported company is read back, not activated. List what a project holds:
+
+```
+forge-anything company list [dir]
+```
+
+One line per company, with its name, slug, description, and manifest counts; a project with no imported company prints `No companies imported in <dir>.` No dir means the current directory.
+
+Read one company:
+
+```
+forge-anything company read <slug> [dir]
+```
+
+It prints the company's full COMPANY.md body, then one line per manifest in the package (agents, teams, projects, tasks, skills, with their names and descriptions where the frontmatter has them). An unknown slug is an error: `company read: no company '<slug>' imported in <dir>`.
+
 ## Via MCP
 
 The same import is a tool on the MCP server, `company_import`, so an
@@ -86,6 +104,12 @@ Imported Lean Dev Shop (lean-dev-shop) into /projects/my-project/company/lean-de
 A failed check is a tool error (`isError: true`) with the same message
 the CLI prints, and nothing is copied. The tool needs no source
 checkout: it works from any working directory.
+
+The list and the read are tools too: `list_companies` (no required
+arguments; `dir` optional, default the server's working directory) and
+`read_company` (`slug` required, `dir` optional). Same output as the
+CLI: one line per company for the list, the COMPANY.md body plus one
+line per manifest for the read.
 
 ## Validation
 

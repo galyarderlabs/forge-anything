@@ -21,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/i
 Or install a specific version:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.5.0
+curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.6.0
 ```
 
 The script downloads the binary for your platform from the latest GitHub
@@ -66,20 +66,20 @@ locally; nothing here touches the internet or your Cloudflare account.
 ```bash
 # 1. the CLI answers
 forge-anything --version
-# prints: Forge Anything v4.5.0 (or newer)
+# prints: Forge Anything v4.6.0 (or newer)
 
 # 2. scaffold a throwaway project and check the structure lands
 mkdir -p /tmp/forge-local-test && cd /tmp/forge-local-test
 forge-anything scaffold
 ls skills/using-forge-anything/SKILL.md agents/forge-ceo/SOUL.md commands/plan.md
 
-# 3. the MCP server answers over stdio: tools/list shows 33 tools
+# 3. the MCP server answers over stdio: tools/list shows 35 tools
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
   | forge-anything mcp | grep '"id":2' | grep -o '"name":"[^"]*"' | wc -l
-# prints: 33
+# prints: 35
 ```
 
 Make a minimal company package to import (1 agent, 1 skill), then import
@@ -135,7 +135,25 @@ printf '%s\n' \
 # the id 2 reply carries: Imported Lean Dev Shop (lean-dev-shop) into .../company/lean-dev-shop: 1 agents, 0 teams, 0 projects, 0 tasks, 1 skills.
 ls company/lean-dev-shop/COMPANY.md
 
-# 7. the deploy plan, without touching anything (no Cloudflare account needed)
+# 7. list and read the imported company, both ways
+cd /tmp/forge-project-a
+forge-anything company list .
+# prints: Companies imported in /tmp/forge-project-a:
+#          Lean Dev Shop (lean-dev-shop): Small engineering-focused AI company. 1 agents, 0 teams, 0 projects, 0 tasks, 1 skills.
+forge-anything company read lean-dev-shop .
+# prints the full COMPANY.md body, then:
+# Manifests:
+# agents/ceo/AGENTS.md (agent): CEO
+# skills/code-review/SKILL.md (skill): code-review - Thorough code review skill
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_companies","arguments":{"dir":"/tmp/forge-project-b"}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_company","arguments":{"slug":"lean-dev-shop","dir":"/tmp/forge-project-b"}}}' \
+  | forge-anything mcp
+# the id 2 reply lists the company; the id 3 reply carries its COMPANY.md body and manifest lines.
+
+# 8. the deploy plan, without touching anything (no Cloudflare account needed)
 forge-anything deploy --domain mcp.example.com --dry-run
 # prints the whole plan: login, tunnel, DNS, token, services, verify
 ```
@@ -148,7 +166,7 @@ must pass with 0 failures.
 ## How the pieces connect
 
 1. **Forge Anything** provides the agents, skills, commands, and workflow.
-2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server (`forge-anything mcp`). The MCP server reads the skills and agents from a Forge Anything source checkout when one is found, otherwise from the copy built into the binary, so it works from any working directory; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only points it at a different checkout. The full MCP reference, with all 33 tools and step-by-step install, is in [docs/MCP.md](MCP.md).
+2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server (`forge-anything mcp`). The MCP server reads the skills and agents from a Forge Anything source checkout when one is found, otherwise from the copy built into the binary, so it works from any working directory; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only points it at a different checkout. The full MCP reference, with all 35 tools and step-by-step install, is in [docs/MCP.md](MCP.md).
 3. **Your harness plugin** loads the skills, commands, and MCP server into the agent you already use.
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.

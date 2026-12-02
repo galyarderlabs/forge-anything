@@ -107,13 +107,15 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 33 tools.
+    // tools/list: all 35 tools.
     for tool in [
         "list_skills",
         "read_skill",
         "read_command",
         "scaffold",
         "company_import",
+        "list_companies",
+        "read_company",
         "read",
         "write",
         "edit",
@@ -352,6 +354,108 @@ fn mcp_company_import_tool_works() {
         lines[4].contains("needs a 'from' argument"),
         "missing from message: {}",
         lines[4]
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn mcp_company_list_and_read_tools_work() {
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-company-list-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let pkg = tmp.join("lean-dev-shop");
+    write_mcp_company_package(&pkg);
+    let target = tmp.join("my-project");
+    let empty_target = tmp.join("empty-project");
+    let pkg_json = pkg.to_string_lossy().replace('\\', "\\\\");
+    let target_json = target.to_string_lossy().replace('\\', "\\\\");
+    let empty_json = empty_target.to_string_lossy().replace('\\', "\\\\");
+
+    let requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        tool_call(2, "company_import", &format!("{{\"from\":\"{pkg_json}\",\"dir\":\"{target_json}\"}}")),
+        tool_call(3, "list_companies", &format!("{{\"dir\":\"{target_json}\"}}")),
+        tool_call(4, "read_company", &format!("{{\"slug\":\"lean-dev-shop\",\"dir\":\"{target_json}\"}}")),
+        tool_call(5, "read_company", &format!("{{\"slug\":\"no-such-shop\",\"dir\":\"{target_json}\"}}")),
+        tool_call(6, "list_companies", &format!("{{\"dir\":\"{empty_json}\"}}")),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session(&req_refs);
+
+    // The notification gets no reply: 7 requests -> 6 responses.
+    assert_eq!(
+        lines.len(),
+        6,
+        "one response per request except the notification"
+    );
+
+    // list_companies: the imported company, with name, slug, and counts.
+    assert!(
+        lines[2].contains("\"isError\":false"),
+        "list succeeds: {}",
+        lines[2]
+    );
+    assert!(
+        lines[2].contains("Lean Dev Shop (lean-dev-shop)"),
+        "list shows the company: {}",
+        lines[2]
+    );
+    assert!(
+        lines[2].contains("1 agents"),
+        "list counts agents: {}",
+        lines[2]
+    );
+    assert!(
+        lines[2].contains("1 skills"),
+        "list counts skills: {}",
+        lines[2]
+    );
+
+    // read_company: the COMPANY.md body plus one line per manifest.
+    assert!(
+        lines[3].contains("\"isError\":false"),
+        "read succeeds: {}",
+        lines[3]
+    );
+    assert!(
+        lines[3].contains("Lean Dev Shop builds software."),
+        "read shows the body: {}",
+        lines[3]
+    );
+    assert!(
+        lines[3].contains("agents/ceo/AGENTS.md (agent): CEO"),
+        "read lists the agent: {}",
+        lines[3]
+    );
+    assert!(
+        lines[3].contains("skills/code-review/SKILL.md (skill): code-review"),
+        "read lists the skill: {}",
+        lines[3]
+    );
+
+    // Unknown slug: a tool error, not a crash.
+    assert!(
+        lines[4].contains("\"isError\":true"),
+        "unknown slug isError: {}",
+        lines[4]
+    );
+    assert!(
+        lines[4].contains("no company 'no-such-shop' imported"),
+        "unknown slug message: {}",
+        lines[4]
+    );
+
+    // Empty project: a plain "none" line, not an error.
+    assert!(
+        lines[5].contains("\"isError\":false"),
+        "empty list succeeds: {}",
+        lines[5]
+    );
+    assert!(
+        lines[5].contains("No companies imported"),
+        "empty list message: {}",
+        lines[5]
     );
 
     let _ = fs::remove_dir_all(&tmp);
@@ -725,7 +829,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 33"),
+        response_for(&lines, 33).contains("tools: 35"),
         "opencode tool count: {}",
         response_for(&lines, 33)
     );

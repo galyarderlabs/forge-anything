@@ -115,6 +115,8 @@ fn company_help_lists_the_actions() {
     assert!(text.contains("forge-anything company"));
     assert!(text.contains("import"));
     assert!(text.contains("forge-anything company import --from"));
+    assert!(text.contains("forge-anything company list"));
+    assert!(text.contains("forge-anything company read lean-dev-shop"));
 }
 
 #[test]
@@ -201,6 +203,119 @@ fn company_import_defaults_to_current_directory() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(target.join("company/lean-dev-shop/COMPANY.md").is_file());
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn company_list_shows_an_imported_company() {
+    let tmp = company_tmp("list-shows");
+    let pkg = tmp.join("lean-dev-shop");
+    write_company_package(&pkg, "lean-dev-shop", "Lean Dev Shop");
+    let target = tmp.join("my-project");
+    let out = run_forge(&[
+        "company",
+        "import",
+        "--from",
+        pkg.to_str().unwrap(),
+        target.to_str().unwrap(),
+    ]);
+    assert!(out.status.success());
+    let out = run_forge(&["company", "list", target.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "list failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("Lean Dev Shop (lean-dev-shop)"),
+        "list: {text}"
+    );
+    assert!(
+        text.contains("2 agents, 1 teams, 1 projects, 2 tasks, 1 skills"),
+        "list: {text}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn company_list_on_an_empty_project_says_none() {
+    let tmp = company_tmp("list-empty");
+    let target = tmp.join("my-project");
+    fs::create_dir_all(&target).expect("create target");
+    let out = run_forge(&["company", "list", target.to_str().unwrap()]);
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("No companies imported"), "list: {text}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn company_read_shows_the_body_and_the_manifests() {
+    let tmp = company_tmp("read-shows");
+    let pkg = tmp.join("lean-dev-shop");
+    write_company_package(&pkg, "lean-dev-shop", "Lean Dev Shop");
+    let target = tmp.join("my-project");
+    let out = run_forge(&[
+        "company",
+        "import",
+        "--from",
+        pkg.to_str().unwrap(),
+        target.to_str().unwrap(),
+    ]);
+    assert!(out.status.success());
+    let out = run_forge(&["company", "read", "lean-dev-shop", target.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "read failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("Lean Dev Shop builds software."),
+        "read: {text}"
+    );
+    assert!(
+        text.contains("agents/ceo/AGENTS.md (agent): CEO"),
+        "read: {text}"
+    );
+    assert!(
+        text.contains(
+            "teams/engineering/TEAM.md (team): Engineering - Product and platform engineering team"
+        ),
+        "read: {text}"
+    );
+    assert!(
+        text.contains(
+            "projects/q2-launch/PROJECT.md (project): Q2 Launch - Ship the Q2 product launch"
+        ),
+        "read: {text}"
+    );
+    assert!(
+        text.contains("tasks/weekly-review/TASK.md (task): Weekly Review"),
+        "read: {text}"
+    );
+    assert!(
+        text.contains(
+            "skills/code-review/SKILL.md (skill): code-review - Thorough code review skill"
+        ),
+        "read: {text}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn company_read_of_an_unknown_slug_exits_1() {
+    let tmp = company_tmp("read-unknown");
+    let target = tmp.join("my-project");
+    fs::create_dir_all(&target).expect("create target");
+    let out = run_forge(&["company", "read", "no-such-shop", target.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("no company 'no-such-shop' imported"),
+        "err: {err}"
+    );
     let _ = fs::remove_dir_all(&tmp);
 }
 
