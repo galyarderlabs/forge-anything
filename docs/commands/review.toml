@@ -1,4 +1,4 @@
-description = "Break down an existing video shot by shot for a remake, with per-shot classification, evidence, and a remake plan."
+description = "Perform a principal-level code review of the current changes against the PRD and Design System."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `video-analyst` agent (read `agents/video-analyst/SOUL.md`). This analyzes an existing video; /video produces one.
+**Note**: Act as the `code-reviewer` agent: read `docs/agents/code-reviewer/SOUL.md` and follow it.
 """

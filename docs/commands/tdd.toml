@@ -1,4 +1,4 @@
-description = "Ship the current version end to end: verify the gates, run the release, push the tag, and confirm the release went out."
+description = "Enforce test-driven development workflow. Scaffold interfaces, generate tests FIRST, then implement minimal code to pass. Ensure 80%+ coverage."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `release-manager` agent (read `agents/release-manager/SOUL.md`) and run the release through `scripts/release.sh`.
+**Note**: Use the `test-driven-development` skill: read `docs/skills/test-driven-development/SKILL.md` and follow it.
 """

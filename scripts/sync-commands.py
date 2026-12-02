@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Render Forge Anything commands for every harness from commands/*.md.
+"""Render Forge Anything commands for every harness from docs/commands/*.md.
 
 Usage:
   python3 scripts/sync-commands.py          # rewrite the rendered outputs
   python3 scripts/sync-commands.py --check  # exit 1 on drift, change nothing
 
-The source is commands/*.md, the Claude Code slash-command format. Every
+The source is docs/commands/*.md, the Claude Code slash-command format. Every
 other harness gets its own native render from that one source:
 
-  commands/<name>.toml          Antigravity CLI (.toml, description + prompt)
-  commands/rendered.json        Pi, Hermes, Copilot CLI (read at runtime)
+  docs/commands/<name>.toml          Antigravity CLI (.toml, description + prompt)
+  docs/commands/rendered.json        Pi, Hermes, Copilot CLI (read at runtime)
   .opencode/commands/<name>.md  OpenCode (.md, description frontmatter)
   .cursor/commands/<name>.md    Cursor (.md, plain prompt)
 
-Claude Code reads commands/*.md directly through .claude-plugin/plugin.json,
+Claude Code reads docs/commands/*.md directly through .claude-plugin/plugin.json,
 so it needs no render. Codex has no slash-command system (custom prompts are
 deprecated and local-only), so it reaches commands through the MCP
 (read_command) and the skills; nothing is rendered for it.
@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-COMMANDS_DIR = REPO_ROOT / "commands"
+COMMANDS_DIR = REPO_ROOT / "docs" / "commands"
 OPENCODE_DIR = REPO_ROOT / ".opencode" / "commands"
 CURSOR_DIR = REPO_ROOT / ".cursor" / "commands"
 
@@ -46,9 +46,9 @@ NOTE_RULES = [
             r"explicit approval for that exact order\.$"
         ),
         lambda m: (
-            f"Act as the `{m.group(1)}` agent (read `agents/{m.group(1)}/SOUL.md`) "
+            f"Act as the `{m.group(1)}` agent (read `docs/agents/{m.group(1)}/SOUL.md`) "
             f"for the signal and the `{m.group(2)}` agent "
-            f"(read `agents/{m.group(2)}/SOUL.md`) for the gate and execution. "
+            f"(read `docs/agents/{m.group(2)}/SOUL.md`) for the gate and execution. "
             f"No order goes out without the operator's explicit approval for "
             f"that exact order."
         ),
@@ -59,7 +59,7 @@ NOTE_RULES = [
             r"to run the release through `scripts/release\.sh`\.$"
         ),
         lambda m: (
-            f"Act as the `{m.group(1)}` agent (read `agents/{m.group(1)}/SOUL.md`) "
+            f"Act as the `{m.group(1)}` agent (read `docs/agents/{m.group(1)}/SOUL.md`) "
             f"and run the release through `scripts/release.sh`."
         ),
     ),
@@ -69,7 +69,7 @@ NOTE_RULES = [
             r"with the security skills\.$"
         ),
         lambda m: (
-            f"Act as the `{m.group(1)}` agent (read `agents/{m.group(1)}/SOUL.md`) "
+            f"Act as the `{m.group(1)}` agent (read `docs/agents/{m.group(1)}/SOUL.md`) "
             f"with the security skills."
         ),
     ),
@@ -79,7 +79,7 @@ NOTE_RULES = [
             r"This analyzes an existing video; /video produces one\.$"
         ),
         lambda m: (
-            f"Act as the `{m.group(1)}` agent (read `agents/{m.group(1)}/SOUL.md`). "
+            f"Act as the `{m.group(1)}` agent (read `docs/agents/{m.group(1)}/SOUL.md`). "
             f"This analyzes an existing video; /video produces one."
         ),
     ),
@@ -90,7 +90,7 @@ NOTE_RULES = [
             r"department's docs, with the agent's memory updated too\.$"
         ),
         lambda m: (
-            f"Act as the `{m.group(1)}` agent (read `agents/{m.group(1)}/SOUL.md`). "
+            f"Act as the `{m.group(1)}` agent (read `docs/agents/{m.group(1)}/SOUL.md`). "
             f"The entry follows the Decision Log Template and lands in the owning "
             f"department's docs, with the agent's memory updated too."
         ),
@@ -101,7 +101,7 @@ NOTE_RULES = [
         ),
         lambda m: (
             f"Act as the `{m.group(1)}` agent: "
-            f"read `agents/{m.group(1)}/SOUL.md` and follow it."
+            f"read `docs/agents/{m.group(1)}/SOUL.md` and follow it."
         ),
     ),
     (
@@ -110,8 +110,8 @@ NOTE_RULES = [
             r"and `(?:forge-anything:)?([a-z0-9-]+)` skills\.$"
         ),
         lambda m: (
-            f"Use the `{m.group(1)}` skill (read `skills/{m.group(1)}/SKILL.md`) "
-            f"and the `{m.group(2)}` skill (read `skills/{m.group(2)}/SKILL.md`)."
+            f"Use the `{m.group(1)}` skill (read `docs/skills/{m.group(1)}/SKILL.md`) "
+            f"and the `{m.group(2)}` skill (read `docs/skills/{m.group(2)}/SKILL.md`)."
         ),
     ),
     (
@@ -120,7 +120,7 @@ NOTE_RULES = [
         ),
         lambda m: (
             f"Use the `{m.group(1)}` skill: "
-            f"read `skills/{m.group(1)}/SKILL.md` and follow it."
+            f"read `docs/skills/{m.group(1)}/SKILL.md` and follow it."
         ),
     ),
     (
@@ -129,14 +129,14 @@ NOTE_RULES = [
         ),
         lambda m: (
             f"Act as the `{m.group(1)}` agent: "
-            f"read `agents/{m.group(1)}/SOUL.md` and follow it."
+            f"read `docs/agents/{m.group(1)}/SOUL.md` and follow it."
         ),
     ),
 ]
 
 
 def parse_command(path: Path) -> tuple[str, str, str]:
-    """Return (name, description, body) for a commands/*.md source file."""
+    """Return (name, description, body) for a docs/commands/*.md source file."""
     text = path.read_text(encoding="utf-8")
     match = re.match(r"^---\n(.*?)\n---\n([\s\S]*)$", text, re.DOTALL)
     if not match:
@@ -185,11 +185,11 @@ def rewrite_note(name: str, body: str) -> str:
 
 def check_refs(name: str, body: str) -> None:
     """Every agent/skill the rewritten body names must exist in the repo."""
-    for slug in re.findall(r"`agents/([a-z0-9-]+)/SOUL\.md`", body):
-        if not (REPO_ROOT / "agents" / slug / "SOUL.md").is_file():
+    for slug in re.findall(r"`docs/agents/([a-z0-9-]+)/SOUL\.md`", body):
+        if not (REPO_ROOT / "docs" / "agents" / slug / "SOUL.md").is_file():
             raise ValueError(f"commands/{name}.md: no such agent: {slug}")
-    for slug in re.findall(r"`skills/([a-z0-9-]+)/SKILL\.md`", body):
-        if not (REPO_ROOT / "skills" / slug / "SKILL.md").is_file():
+    for slug in re.findall(r"`docs/skills/([a-z0-9-]+)/SKILL\.md`", body):
+        if not (REPO_ROOT / "docs" / "skills" / slug / "SKILL.md").is_file():
             raise ValueError(f"commands/{name}.md: no such skill: {slug}")
 
 
@@ -284,7 +284,7 @@ def main() -> None:
         for path in stale_files(set(outputs)):
             problems.append(f"stale: {path.relative_to(REPO_ROOT)}")
         if problems:
-            print("commands: rendered outputs out of sync with commands/*.md")
+            print("commands: rendered outputs out of sync with docs/commands/*.md")
             for problem in problems:
                 print(f"  {problem}")
             print("Run `python3 scripts/sync-commands.py`.")
@@ -300,7 +300,7 @@ def main() -> None:
     print(
         f"commands: rendered {len(commands)} commands to "
         f"{len(outputs)} files "
-        f"(commands/*.toml, commands/rendered.json, "
+        f"(docs/commands/*.toml, docs/commands/rendered.json, "
         f".opencode/commands/*.md, .cursor/commands/*.md)"
     )
 

@@ -13,7 +13,7 @@ description: Programmatic video generation specialist using React and Remotion.
 
 ---
 
-**Note**: Act as the `videomaker` agent: read `agents/videomaker/SOUL.md` and follow it.
+**Note**: Act as the `videomaker` agent: read `docs/agents/videomaker/SOUL.md` and follow it.
 
 Operator input:
 

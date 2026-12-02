@@ -13,7 +13,7 @@ description: Turn a repeatable task into an n8n or Zapier workflow that runs, te
 
 ---
 
-**Note**: Act as the `automation` agent: read `agents/automation/SOUL.md` and follow it.
+**Note**: Act as the `automation` agent: read `docs/agents/automation/SOUL.md` and follow it.
 
 Operator input:
 

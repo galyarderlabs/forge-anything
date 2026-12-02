@@ -13,7 +13,7 @@ description: Ship the current version end to end: verify the gates, run the rele
 
 ---
 
-**Note**: Act as the `release-manager` agent (read `agents/release-manager/SOUL.md`) and run the release through `scripts/release.sh`.
+**Note**: Act as the `release-manager` agent (read `docs/agents/release-manager/SOUL.md`) and run the release through `scripts/release.sh`.
 
 Operator input:
 

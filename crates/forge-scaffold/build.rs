@@ -1,7 +1,7 @@
 //! Build the embedded Forge Anything source bundle.
 //!
 //! The `forge-anything` binary carries a copy of the source it reads from
-//! (skills, agents, commands, harness renders, MCP configs, hooks, and the
+//! (docs/skills, docs/agents, docs/commands, harness renders, MCP configs, hooks, and the
 //! top-level docs the scaffold copies), so the MCP server and the scaffold
 //! work from any working directory with no checkout on disk. This script
 //! walks the repo root at compile time, collects those files, and emits
@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 
 /// Directories (relative to the repo root) bundled whole.
 const BUNDLE_DIRS: &[&str] = &[
-    "skills",
-    "agents",
-    "commands",
+    "docs/skills",
+    "docs/agents",
+    "docs/commands",
     "docs/templates",
     ".claude/agents",
     ".cursor/agents",
@@ -55,8 +55,8 @@ const BUNDLE_FILES: &[&str] = &[
 /// Marker files that must be in the bundle, or the build fails loudly
 /// instead of shipping a binary that cannot serve skills.
 const MARKERS: &[&str] = &[
-    "skills/using-forge-anything/SKILL.md",
-    "agents/forge-ceo/SOUL.md",
+    "docs/skills/using-forge-anything/SKILL.md",
+    "docs/agents/forge-ceo/SOUL.md",
 ];
 
 /// FNV-1a 64-bit, std-only. The hash keys the extraction cache dir, so a

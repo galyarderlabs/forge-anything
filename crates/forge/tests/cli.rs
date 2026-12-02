@@ -178,8 +178,8 @@ fn company_import_succeeds() {
     assert!(dest.join("tasks/weekly-review/TASK.md").is_file());
     assert!(dest.join("skills/code-review/SKILL.md").is_file());
     // The package stays self-contained; nothing lands in the project root.
-    assert!(!target.join("skills").exists());
-    assert!(!target.join("agents").exists());
+    assert!(!target.join("docs").join("skills").exists());
+    assert!(!target.join("docs").join("agents").exists());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("Imported Lean Dev Shop (lean-dev-shop)"));
     assert!(text.contains("2 agents, 1 teams, 1 projects, 2 tasks, 1 skills"));
@@ -631,18 +631,28 @@ fn scaffold_through_cli_produces_a_ready_repo() {
     assert!(target.join("README.md").is_file());
     assert!(
         target
-            .join("skills/using-forge-anything/SKILL.md")
+            .join("docs/skills/using-forge-anything/SKILL.md")
             .is_file()
     );
-    assert!(target.join("agents/forge-ceo/SOUL.md").is_file());
-    assert!(target.join("commands/plan.md").is_file());
+    assert!(target.join("docs/agents/forge-ceo/SOUL.md").is_file());
+    assert!(target.join("docs/commands/plan.md").is_file());
     assert!(
         target
             .join("docs/departments/Executive/README.md")
             .is_file()
     );
-    assert_eq!(fs::read_dir(target.join("skills")).unwrap().count(), 37);
-    assert_eq!(fs::read_dir(target.join("agents")).unwrap().count(), 24);
+    assert_eq!(
+        fs::read_dir(target.join("docs").join("skills"))
+            .unwrap()
+            .count(),
+        37
+    );
+    assert_eq!(
+        fs::read_dir(target.join("docs").join("agents"))
+            .unwrap()
+            .count(),
+        24
+    );
     let count_ext = |dir: &Path, ext: &str| {
         fs::read_dir(dir)
             .unwrap()
@@ -652,9 +662,9 @@ fn scaffold_through_cli_produces_a_ready_repo() {
             })
             .count()
     };
-    assert_eq!(count_ext(&target.join("commands"), "md"), 30);
+    assert_eq!(count_ext(&target.join("docs/commands"), "md"), 30);
     assert!(
-        !target.join("commands/rendered.json").exists(),
+        !target.join("docs/commands/rendered.json").exists(),
         "rendered.json is harness-extension input, not project content"
     );
     // The scaffold is the project, nothing harness-specific: no

@@ -13,7 +13,7 @@ description: Dead code cleanup and consolidation specialist. Removes unused code
 
 ---
 
-**Note**: Act as the `software-engineer` agent: read `agents/software-engineer/SOUL.md` and follow it.
+**Note**: Act as the `software-engineer` agent: read `docs/agents/software-engineer/SOUL.md` and follow it.
 
 Operator input:
 

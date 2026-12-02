@@ -1,4 +1,4 @@
-description = "Documentation and codemap specialist. Generates codemaps, updates READMEs, and syncs documentation with the source code."
+description = "Ship the current version end to end: verify the gates, run the release, push the tag, and confirm the release went out."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Use the `doc-maintenance` skill: read `skills/doc-maintenance/SKILL.md` and follow it.
+**Note**: Act as the `release-manager` agent (read `docs/agents/release-manager/SOUL.md`) and run the release through `scripts/release.sh`.
 """

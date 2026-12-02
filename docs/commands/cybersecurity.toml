@@ -1,4 +1,4 @@
-description = "Perform a principal-level code review of the current changes against the PRD and Design System."
+description = "Perform an advanced offensive security audit and attack simulation on the current features."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `code-reviewer` agent: read `agents/code-reviewer/SOUL.md` and follow it.
+**Note**: Act as the `perseus` agent (read `docs/agents/perseus/SOUL.md`) with the security skills.
 """

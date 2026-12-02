@@ -1,4 +1,4 @@
-description = "Systematically investigate and fix build errors, TypeScript errors, or test failures with minimal diffs."
+description = "Documentation and codemap specialist. Generates codemaps, updates READMEs, and syncs documentation with the source code."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Use the `systematic-debugging` skill: read `skills/systematic-debugging/SKILL.md` and follow it.
+**Note**: Use the `doc-maintenance` skill: read `docs/skills/doc-maintenance/SKILL.md` and follow it.
 """

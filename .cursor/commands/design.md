@@ -9,4 +9,4 @@
 
 ---
 
-**Note**: Act as the `design-engineer` agent: read `agents/design-engineer/SOUL.md` and follow it.
+**Note**: Act as the `design-engineer` agent: read `docs/agents/design-engineer/SOUL.md` and follow it.

@@ -13,7 +13,7 @@ description: End-to-end testing specialist using Playwright. Generates and runs 
 
 ---
 
-**Note**: Use the `verification-before-completion` skill (read `skills/verification-before-completion/SKILL.md`) and the `systematic-debugging` skill (read `skills/systematic-debugging/SKILL.md`).
+**Note**: Use the `verification-before-completion` skill (read `docs/skills/verification-before-completion/SKILL.md`) and the `systematic-debugging` skill (read `docs/skills/systematic-debugging/SKILL.md`).
 
 Operator input:
 

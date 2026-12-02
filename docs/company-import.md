@@ -4,16 +4,16 @@
 
 ## What a company package is
 
-A company package is a directory that follows the Agent Companies specification (agentcompanies/v1). It holds a company structure: the company itself, its teams, its agents, its projects, its tasks, and its skills. The company-creator skill (`skills/company-creator/`) builds these packages, either from scratch (it interviews you first) or from an existing git repo or skills collection. The skill creates the package; this command imports it into a project.
+A company package is a directory that follows the Agent Companies specification (agentcompanies/v1). It holds a company structure: the company itself, its teams, its agents, its projects, its tasks, and its skills. The company-creator skill (`docs/skills/company-creator/`) builds these packages, either from scratch (it interviews you first) or from an existing git repo or skills collection. The skill creates the package; this command imports it into a project.
 
-The normative spec is at https://agentcompanies.io/specification. The local reference is `skills/company-creator/references/companies-spec.md`.
+The normative spec is at https://agentcompanies.io/specification. The local reference is `docs/skills/company-creator/references/companies-spec.md`.
 
 ## Package format
 
 ```
 company-package/
   COMPANY.md
-  agents/
+  docs/agents/
     <slug>/AGENTS.md
   teams/
     <slug>/TEAM.md
@@ -24,7 +24,7 @@ company-package/
         <slug>/TASK.md
   tasks/
     <slug>/TASK.md
-  skills/
+  docs/skills/
     <slug>/SKILL.md
   assets/
   scripts/
@@ -43,7 +43,7 @@ schema: agentcompanies/v1
 
 Optional fields: `version`, `license`, `authors`, `goals`, `includes`, `requirements.secrets`. The slug must be URL-safe: lowercase letters, digits, and hyphens only.
 
-Each agent (`agents/<slug>/AGENTS.md`) has a name, a title, who it reports to, and the skills it uses (by shortname, resolved to `skills/<shortname>/SKILL.md`). The body of the file is the agent's default instructions. Each team (`teams/<slug>/TEAM.md`) groups agents and skills. Each project (`projects/<slug>/PROJECT.md`) groups planned work, with tasks under `tasks/`. A task (`tasks/<slug>/TASK.md`) is a portable starter task with an assignee and a project.
+Each agent (`docs/agents/<slug>/AGENTS.md`) has a name, a title, who it reports to, and the skills it uses (by shortname, resolved to `docs/skills/<shortname>/SKILL.md`). The body of the file is the agent's default instructions. Each team (`teams/<slug>/TEAM.md`) groups agents and skills. Each project (`projects/<slug>/PROJECT.md`) groups planned work, with tasks under `tasks/`. A task (`tasks/<slug>/TASK.md`) is a portable starter task with an assignee and a project.
 
 ## The command
 
@@ -55,7 +55,7 @@ forge-anything company import --from <path> [dir] [--force]
 - `[dir]` (optional): the target project directory. No dir means the current directory.
 - `--force` / `-f`: overwrite the company if it is already imported.
 
-The package lands in `<dir>/company/<slug>/`, self-contained. Its skills are not copied into the project's root `skills/` and its agents are not copied into the project's root `agents/`. That is deliberate: the package stays whole under `company/<slug>/`, so the company is one unit you can read, update, or remove.
+The package lands in `<dir>/company/<slug>/`, self-contained. Its skills are not copied into the project's root `docs/skills/` and its agents are not copied into the project's root `docs/agents/`. That is deliberate: the package stays whole under `company/<slug>/`, so the company is one unit you can read, update, or remove.
 
 `forge-anything company` with no action, `forge-anything company help`, and `forge-anything company import --help` print help. An unknown action prints an error and the help, and exits 1.
 
@@ -135,7 +135,7 @@ With `--force`, the previous import is removed first, then the package is copied
 
 ## Worked example
 
-Import the Lean Dev Shop example (slug `lean-dev-shop`: 3 agents, 1 team, 1 project, 1 task, 1 skill). The example package is in `skills/company-creator/references/example-company.md`.
+Import the Lean Dev Shop example (slug `lean-dev-shop`: 3 agents, 1 team, 1 project, 1 task, 1 skill). The example package is in `docs/skills/company-creator/references/example-company.md`.
 
 ```bash
 forge-anything company import --from ./lean-dev-shop /projects/my-project
@@ -154,7 +154,7 @@ my-project/
   company/
     lean-dev-shop/
       COMPANY.md
-      agents/
+      docs/agents/
         ceo/AGENTS.md
         cto/AGENTS.md
         engineer/AGENTS.md
@@ -165,7 +165,7 @@ my-project/
           PROJECT.md
           tasks/
             monday-review/TASK.md
-      skills/
+      docs/skills/
         code-review/SKILL.md
 ```
 

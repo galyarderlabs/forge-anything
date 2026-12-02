@@ -13,7 +13,7 @@ description: Diagnose and audit SEO issues. Injects Schema.org markup and optimi
 
 ---
 
-**Note**: Use the `seo-audit` skill: read `skills/seo-audit/SKILL.md` and follow it.
+**Note**: Use the `seo-audit` skill: read `docs/skills/seo-audit/SKILL.md` and follow it.
 
 Operator input:
 

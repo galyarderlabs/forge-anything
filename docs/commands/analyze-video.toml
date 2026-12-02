@@ -1,4 +1,4 @@
-description = "Programmatic video generation specialist using React and Remotion."
+description = "Break down an existing video shot by shot for a remake, with per-shot classification, evidence, and a remake plan."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `videomaker` agent: read `agents/videomaker/SOUL.md` and follow it.
+**Note**: Act as the `video-analyst` agent (read `docs/agents/video-analyst/SOUL.md`). This analyzes an existing video; /video produces one.
 """

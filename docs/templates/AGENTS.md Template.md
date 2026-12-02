@@ -12,13 +12,13 @@ production-sensitive actions need your approval.
 
 ## What is in this project
 
-- `agents/`: the agents that do the work. Each agent is a folder
+- `docs/agents/`: the agents that do the work. Each agent is a folder
   with a soul (its judgment standard) and a memory. The soul names
   the skills it reads for method, never pasting procedure steps.
-- `skills/`: the rules the agents follow. Each skill is a folder
+- `docs/skills/`: the rules the agents follow. Each skill is a folder
   with a `SKILL.md` that states when it applies and how the work
   is done.
-- `commands/`: the shortcuts. Each command is one file that says
+- `docs/commands/`: the shortcuts. Each command is one file that says
   what it does, who runs it, and what comes out.
 - `docs/`: the work itself. Plans, specs, reports, decisions, and
   the design guide live here.

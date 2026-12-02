@@ -1,4 +1,4 @@
-description = "Produce a trading signal or token research memo with explicit risk parameters, then gate any entry and execute only what the operator approved."
+description = "Turn a repeatable task into an n8n or Zapier workflow that runs, tested end to end."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `trading-quant` agent (read `agents/trading-quant/SOUL.md`) for the signal and the `trading-discipline` agent (read `agents/trading-discipline/SOUL.md`) for the gate and execution. No order goes out without the operator's explicit approval for that exact order.
+**Note**: Act as the `automation` agent: read `docs/agents/automation/SOUL.md` and follow it.
 """

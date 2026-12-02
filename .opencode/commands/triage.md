@@ -13,7 +13,7 @@ description: Triage a bug or issue. Explore the codebase to find root cause, the
 
 ---
 
-**Note**: Use the `systematic-debugging` skill: read `skills/systematic-debugging/SKILL.md` and follow it.
+**Note**: Use the `systematic-debugging` skill: read `docs/skills/systematic-debugging/SKILL.md` and follow it.
 
 Operator input:
 

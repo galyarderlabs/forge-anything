@@ -13,7 +13,7 @@ description: Build design and motion as code, with animations, diagrams, and vis
 
 ---
 
-**Note**: Act as the `design-engineer` agent: read `agents/design-engineer/SOUL.md` and follow it.
+**Note**: Act as the `design-engineer` agent: read `docs/agents/design-engineer/SOUL.md` and follow it.
 
 Operator input:
 

@@ -1,4 +1,4 @@
-description = "Generate TOS/Privacy policies, audit GDPR compliance, and review licenses."
+description = "End-to-end testing specialist using Playwright. Generates and runs user journey tests."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Use the `legal-tos-privacy` skill (read `skills/legal-tos-privacy/SKILL.md`) and the `gdpr-compliance` skill (read `skills/gdpr-compliance/SKILL.md`).
+**Note**: Use the `verification-before-completion` skill (read `docs/skills/verification-before-completion/SKILL.md`) and the `systematic-debugging` skill (read `docs/skills/systematic-debugging/SKILL.md`).
 """

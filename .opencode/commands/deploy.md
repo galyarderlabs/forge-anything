@@ -13,7 +13,7 @@ description: Infrastructure and CI/CD specialist. Automates deployments to Verce
 
 ---
 
-**Note**: Act as the `devops-engineer` agent: read `agents/devops-engineer/SOUL.md` and follow it.
+**Note**: Act as the `devops-engineer` agent: read `docs/agents/devops-engineer/SOUL.md` and follow it.
 
 Operator input:
 

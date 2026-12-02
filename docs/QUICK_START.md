@@ -86,7 +86,7 @@ forge-anything --version
 mkdir -p ~/forge-local-test/my-project
 cd ~/forge-local-test/my-project
 forge-anything scaffold
-ls skills/using-forge-anything/SKILL.md agents/forge-ceo/SOUL.md commands/plan.md
+ls docs/skills/using-forge-anything/SKILL.md docs/agents/forge-ceo/SOUL.md docs/commands/plan.md
 
 # 3. a minimal company package (this is the spec's example name, not a real company)
 mkdir -p ~/forge-local-test/lean-dev-shop/agents/ceo ~/forge-local-test/lean-dev-shop/skills/code-review
@@ -253,4 +253,4 @@ Run `forge-anything scaffold` inside the project directory, then install your ha
 
 ### MCP reports no source checkout
 
-`forge-anything mcp` no longer needs a checkout: it uses the copy built into the binary. The `no Forge Anything source found` warning now appears only when that copy cannot be extracted (for example no writable home directory), or when an explicit `--source` or `FORGE_SOURCE` points at a directory that is not a checkout. A checkout contains `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`; get one with `git clone https://github.com/galyarderlabs/forge-anything.git`.
+`forge-anything mcp` no longer needs a checkout: it uses the copy built into the binary. The `no Forge Anything source found` warning now appears only when that copy cannot be extracted (for example no writable home directory), or when an explicit `--source` or `FORGE_SOURCE` points at a directory that is not a checkout. A checkout contains `docs/skills/using-forge-anything/SKILL.md` and `docs/agents/forge-ceo/SOUL.md`; get one with `git clone https://github.com/galyarderlabs/forge-anything.git`.

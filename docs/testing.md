@@ -16,7 +16,7 @@ bash scripts/smoke.sh
 
 It runs 8 checks:
 
-1. Runtime integrity: the canonical `agents/`, `skills/`, and `commands/` directories and the root `AGENTS.md` are present.
+1. Runtime integrity: the canonical `docs/agents/`, `docs/skills/`, and `docs/commands/` directories and the root `AGENTS.md` are present.
 2. CLI accessibility: the `forge-anything` binary is reachable in PATH.
 3. Workspace maturity: the department structure exists in a scaffolded project.
 4. Manifest parity: the plugin manifests agree with the canonical runtime.
@@ -195,7 +195,7 @@ find ~/.claude/projects -name "*.jsonl" -mmin -60 | sort -r | head -5
 **Solutions**:
 1. Ensure you are running from the forge-anything directory: `cd /path/to/forge-anything && tests/...`
 2. Check `~/.claude/settings.json` has `"forge-anything@forge-anything-marketplace": true` in `enabledPlugins`.
-3. Verify the skill exists in the `skills/` directory.
+3. Verify the skill exists in the `docs/skills/` directory.
 
 ### Permission errors
 

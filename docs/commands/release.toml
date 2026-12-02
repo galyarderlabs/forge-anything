@@ -1,4 +1,4 @@
-description = "Enforce test-driven development workflow. Scaffold interfaces, generate tests FIRST, then implement minimal code to pass. Ensure 80%+ coverage."
+description = "Orchestrate the launch process, bump versions, and generate changelogs."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Use the `test-driven-development` skill: read `skills/test-driven-development/SKILL.md` and follow it.
+**Note**: Use the `finishing-a-development-branch` skill (read `docs/skills/finishing-a-development-branch/SKILL.md`) and the `writing-skills` skill (read `docs/skills/writing-skills/SKILL.md`).
 """

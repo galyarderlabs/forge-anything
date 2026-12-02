@@ -52,7 +52,7 @@ forge-anything mcp
 ```
 
 A checkout is a directory that contains
-`skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`.
+`docs/skills/using-forge-anything/SKILL.md` and `docs/agents/forge-ceo/SOUL.md`.
 A scaffolded project counts too: `forge-anything scaffold` copies the
 skills and agents into the project, so running the server from inside
 that project reads the project's own copy.
@@ -219,7 +219,7 @@ on top of that set.
 | `todo` | The server's todo list (add, list, complete, clear). Needs `op`. |
 | `question` | Ask the operator a clarifying question (returns the question + options for the client to present). Needs `question`. |
 | `session-search` | Search this server's session history (the tool-call event log) for a query string. Needs `query`. |
-| `opencode` | This server's session info (name, version, working directory, source, tool count, uptime). |
+| `forge` | This server's session info (name, version, working directory, source, tool count, uptime). |
 | `mcp-events` | This server's event log (one line per tool call). |
 | `mcp-resource` | Read a Forge resource by URI: `forge://skills/<name>`, `forge://commands/<name>`, `forge://agents/<slug>`. Needs `uri`. |
 | `artifact` | Write a durable output file (a report, a note, a generated doc) and return its path. Needs `path`, `content`. |

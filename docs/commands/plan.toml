@@ -1,4 +1,4 @@
-description = "Audit cloud costs, optimize API token usage, and evaluate pricing models."
+description = "Restate requirements, assess risks, and create a step-by-step implementation plan with Vertical Slices (Tracer Bullets)."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Use the `saas-finops-optimization` skill (read `skills/saas-finops-optimization/SKILL.md`) and the `finance-based-pricing-advisor` skill (read `skills/finance-based-pricing-advisor/SKILL.md`).
+**Note**: Use the `writing-plans` skill: read `docs/skills/writing-plans/SKILL.md` and follow it.
 """

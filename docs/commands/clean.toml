@@ -1,4 +1,4 @@
-description = "Build design and motion as code, with animations, diagrams, and visual themes that render and can be tested."
+description = "Dead code cleanup and consolidation specialist. Removes unused code, duplicates, and refactors for maintainability."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `design-engineer` agent: read `agents/design-engineer/SOUL.md` and follow it.
+**Note**: Act as the `software-engineer` agent: read `docs/agents/software-engineer/SOUL.md` and follow it.
 """

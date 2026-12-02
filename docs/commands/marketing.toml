@@ -1,4 +1,4 @@
-description = "Turn a repeatable task into an n8n or Zapier workflow that runs, tested end to end."
+description = "Growth, SEO, and Copywriting specialist. Use this to optimize for Revenue (Cuan)."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `automation` agent: read `agents/automation/SOUL.md` and follow it.
+**Note**: Use the `seo-audit` skill: read `docs/skills/seo-audit/SKILL.md` and follow it.
 """

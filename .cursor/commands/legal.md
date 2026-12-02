@@ -9,4 +9,4 @@
 
 ---
 
-**Note**: Use the `legal-tos-privacy` skill (read `skills/legal-tos-privacy/SKILL.md`) and the `gdpr-compliance` skill (read `skills/gdpr-compliance/SKILL.md`).
+**Note**: Use the `legal-tos-privacy` skill (read `docs/skills/legal-tos-privacy/SKILL.md`) and the `gdpr-compliance` skill (read `docs/skills/gdpr-compliance/SKILL.md`).

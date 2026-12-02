@@ -58,10 +58,10 @@ The missing piece is not another coding agent or a prompt pack. It is the operat
 
 ### Skills, agents, and commands
 
-- **R5 - Reusable skills with a stable contract.** Skills should have a discoverable entry point and manifest entry. `[implemented]` - `skills/*/SKILL.md` and the skills manifest.
+- **R5 - Reusable skills with a stable contract.** Skills should have a discoverable entry point and manifest entry. `[implemented]` - `docs/skills/*/SKILL.md` and the skills manifest.
 - **R6 - Skill quality review.** New or changed skills should be reviewable against a quality bar before merge. `[implemented]` - `scripts/review-new-skills.sh` was repaired 29 Nov 2026 (the old Tessl + dead `engineering/` auditor paths could never pass) and wired into `smoke-test.yml`, running `--all`: the repo structure test, a Forge Mark check per skill, and Tessl scoring only when Tessl is installed. 176/176 skills pass.
-- **R7 - Slash commands for common workflows.** Common workflows should have commands (`/tdd`, `/review`, `/release`, and others). `[implemented]` - `commands/`.
-- **R8 - Specialty agents with clear roles.** Specialist agents should be documented with role and scope. `[implemented]` - `agents/`.
+- **R7 - Slash commands for common workflows.** Common workflows should have commands (`/tdd`, `/review`, `/release`, and others). `[implemented]` - `docs/commands/`.
+- **R8 - Specialty agents with clear roles.** Specialist agents should be documented with role and scope. `[implemented]` - `docs/agents/`.
 - **R9 - Curation to essential only.** The scaffold ships a curated essential skill set; the full repo is long-term curation work to bring down to essential only. `[in progress]` - see `AGENTS.md` and `ROADMAP.md`. The standard was the Essential Skill Registry (Galih's v20 research); its docs were removed once curation finished.
 
 ### Installation and distribution

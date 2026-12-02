@@ -6,7 +6,7 @@
 //! own business, through its plugin (installed once per harness from the
 //! Forge Anything repo, see docs/INTEGRATION.md): the plugin wires the
 //! `forge-anything` MCP server, and the MCP server reads the project's
-//! own `skills/`, `agents/`, and `commands/` when it runs inside the
+//! own `docs/skills/`, `docs/agents/`, and `docs/commands/` when it runs inside the
 //! project (the source resolution walks up from the working directory and
 //! a scaffolded project carries the markers), falling back to the copy
 //! built into the binary. That is the whole separation: the scaffold
@@ -17,9 +17,9 @@
 //!   (`AGENTS.md` and `WORKFLOW.md` come from the generic templates in
 //!   `docs/templates/`, not from the repo's own files, which describe
 //!   Forge Anything itself)
-//! - `skills/<curated>/` - the curated skills, copied whole from the source
-//! - `agents/<curated>/` - the curated agents (SOUL.md + MEMORY.md + README.md)
-//! - `commands/` - all slash commands (`.md` source only)
+//! - `docs/skills/<curated>/` - the curated skills, copied whole from the source
+//! - `docs/agents/<curated>/` - the curated agents (SOUL.md + MEMORY.md + README.md)
+//! - `docs/commands/` - all slash commands (`.md` source only)
 //! - `docs/` - reports, design, and the 17 departments with a README and
 //!   an audit template each. Only folders with content in them are created:
 //!   no empty specs, plans, or templates folders.
@@ -108,16 +108,16 @@ pub fn scaffold(
     write_file(target.join("skills.json"), &skills_manifest(), &mut s)?;
 
     // --- Curated skills -------------------------------------------------
-    // Root skills/ is the project's own copy. No harness reads it
+    // docs/skills/ is the project's own copy. No harness reads it
     // directly (Codex reads .agents/skills/, Claude Code reads
     // .claude/skills/); the project's skills reach a harness through the
     // plugin's MCP server, which reads this folder when it runs inside
     // the project. skills.json maps it.
     for skill in curated::CURATED_SKILLS {
-        let src = source.join("skills").join(skill);
-        let dst = target.join("skills").join(skill);
+        let src = source.join("docs").join("skills").join(skill);
+        let dst = target.join("docs").join("skills").join(skill);
         if !src.join("SKILL.md").is_file() {
-            return Err(format!("source is missing skills/{skill}/SKILL.md"));
+            return Err(format!("source is missing docs/skills/{skill}/SKILL.md"));
         }
         copy_dir(&src, &dst, &mut s)?;
         s.skills += 1;
@@ -125,10 +125,10 @@ pub fn scaffold(
 
     // --- Curated agents -------------------------------------------------
     for agent in curated::CURATED_AGENTS {
-        let src = source.join("agents").join(agent);
-        let dst = target.join("agents").join(agent);
+        let src = source.join("docs").join("agents").join(agent);
+        let dst = target.join("docs").join("agents").join(agent);
         if !src.join("SOUL.md").is_file() {
-            return Err(format!("source is missing agents/{agent}/SOUL.md"));
+            return Err(format!("source is missing docs/agents/{agent}/SOUL.md"));
         }
         copy_dir(&src, &dst, &mut s)?;
         s.agents += 1;
@@ -141,8 +141,8 @@ pub fn scaffold(
     // reads this folder when it runs inside the project. rendered.json
     // is not copied either; it is consumed only by harness extensions,
     // which live in the plugin, not in the project.
-    let commands_src = source.join("commands");
-    let commands_dst = target.join("commands");
+    let commands_src = source.join("docs").join("commands");
+    let commands_dst = target.join("docs").join("commands");
     for entry in read_dir_sorted(&commands_src)? {
         let path = entry.path();
         let is_md = path.extension().is_some_and(|e| e == "md");
@@ -214,15 +214,15 @@ fn readme(project_name: &str) -> String {
          \n\
          ## Structure\n\
          \n\
-         - `skills/` - the curated Forge Anything skills (reusable AI-agent\n\
+         - `docs/skills/` - the curated Forge Anything skills (reusable AI-agent\n\
          rules). `using-forge-anything` is the entry point; the rest cover\n\
          the core loop (plan, build, verify, ship) and the seventeen\n\
          departments.\n\
-         - `agents/` - the Forge agents plus the lead role agent per\n\
+         - `docs/agents/` - the Forge agents plus the lead role agent per\n\
          department. Each agent is a folder with its soul, its memory, and\n\
          its readme; Hermes' `/agent` command reads the soul and memory\n\
          straight from here.\n\
-         - `commands/` - slash commands (`/plan`, `/docs`, `/release`, ...),\n\
+         - `docs/commands/` - slash commands (`/plan`, `/docs`, `/release`, ...),\n\
          the project's own shortcuts.\n\
          - `docs/` - reports, design, and\n\
          `docs/departments/` (one folder per department, with its audit\n\
@@ -260,7 +260,7 @@ fn department_readme(department: &str) -> String {
     )
 }
 
-/// The generated `skills.json`: skill name -> `skills/<name>/SKILL.md`.
+/// The generated `skills.json`: skill name -> `docs/skills/<name>/SKILL.md`.
 fn skills_manifest() -> String {
     let mut out = String::from("{\n");
     let mut first = true;
@@ -269,7 +269,7 @@ fn skills_manifest() -> String {
             out.push_str(",\n");
         }
         first = false;
-        out.push_str(&format!("  \"{skill}\": \"skills/{skill}/SKILL.md\""));
+        out.push_str(&format!("  \"{skill}\": \"docs/skills/{skill}/SKILL.md\""));
     }
     out.push_str("\n}\n");
     out

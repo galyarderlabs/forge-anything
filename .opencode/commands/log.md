@@ -13,7 +13,7 @@ description: Record a decision as a durable log entry in the department docs, wi
 
 ---
 
-**Note**: Act as the `doc-updater` agent (read `agents/doc-updater/SOUL.md`). The entry follows the Decision Log Template and lands in the owning department's docs, with the agent's memory updated too.
+**Note**: Act as the `doc-updater` agent (read `docs/agents/doc-updater/SOUL.md`). The entry follows the Decision Log Template and lands in the owning department's docs, with the agent's memory updated too.
 
 Operator input:
 

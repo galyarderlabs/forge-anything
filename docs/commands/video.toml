@@ -1,4 +1,4 @@
-description = "Research a topic across the live web and turn it into a grounded summary with citations, or a structured dataset from search."
+description = "Programmatic video generation specialist using React and Remotion."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `research` agent: read `agents/research/SOUL.md` and follow it.
+**Note**: Act as the `videomaker` agent: read `docs/agents/videomaker/SOUL.md` and follow it.
 """

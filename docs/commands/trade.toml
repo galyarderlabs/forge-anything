@@ -1,4 +1,4 @@
-description = "Perform an advanced offensive security audit and attack simulation on the current features."
+description = "Produce a trading signal or token research memo with explicit risk parameters, then gate any entry and execute only what the operator approved."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `perseus` agent (read `agents/perseus/SOUL.md`) with the security skills.
+**Note**: Act as the `trading-quant` agent (read `docs/agents/trading-quant/SOUL.md`) for the signal and the `trading-discipline` agent (read `docs/agents/trading-discipline/SOUL.md`) for the gate and execution. No order goes out without the operator's explicit approval for that exact order.
 """

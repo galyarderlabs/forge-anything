@@ -1,14 +1,14 @@
 # Commands
 
-A command is the operator's one-line entry point. You type it, the work starts. A command dispatches one or more agents as subagents, and each agent reads the skills named in its soul to do the work. Some commands run a skill directly instead of dispatching an agent. Role commands speak to a lead agent. There is no one-to-one map between commands and agents: one command fans out to several agents, and an agent without a command of its own is reached as a subagent through a command, or invoked directly by naming it. The full agent list is in [`agents/`](../agents/), the full skill list in [`skills/`](../skills/).
+A command is the operator's one-line entry point. You type it, the work starts. A command dispatches one or more agents as subagents, and each agent reads the skills named in its soul to do the work. Some commands run a skill directly instead of dispatching an agent. Role commands speak to a lead agent. There is no one-to-one map between commands and agents: one command fans out to several agents, and an agent without a command of its own is reached as a subagent through a command, or invoked directly by naming it. The full agent list is in [`docs/agents/`](agents/), the full skill list in [`docs/skills/`](skills/).
 
 The commands below follow the workflow: Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop of Ship. One command, `/log`, serves every stage, so it has its own section at the end.
 
 ## Commands on every harness
 
-The source is `commands/*.md` (the Claude Code format). `scripts/sync-commands.py` renders every harness's native form from it, and `--check` in CI keeps the renders in sync. The same 30 commands work everywhere:
+The source is `docs/commands/*.md` (the Claude Code format). `scripts/sync-commands.py` renders every harness's native form from it, and `--check` in CI keeps the renders in sync. The same 30 commands work everywhere:
 
-- **Claude Code:** `commands/*.md` via `.claude-plugin/plugin.json`.
+- **Claude Code:** `docs/commands/*.md` via `.claude-plugin/plugin.json`.
 - **Pi / OMP:** the extension registers each command with `registerCommand`.
 - **OpenCode:** `.opencode/commands/*.md`.
 - **Cursor:** `.cursor/commands/*.md`.
@@ -17,33 +17,33 @@ The source is `commands/*.md` (the Claude Code format). `scripts/sync-commands.p
 - **Hermes:** the plugin registers each command with `ctx.register_command`.
 - **Codex:** no slash commands exist there (custom prompts are deprecated and local-only). Commands reach Codex through the MCP (`read_command`) and the skills.
 
-The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file. Everything else is copied unchanged. The scaffold ships only the project's own `commands/*.md`; the harness forms live in the repo for the plugins, and the commands reach a harness through the plugin's MCP server.
+The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file. Everything else is copied unchanged. The scaffold ships only the project's own `docs/commands/*.md`; the harness forms live in the repo for the plugins, and the commands reach a harness through the plugin's MCP server.
 
 ## Ideas
 
 A spark becomes something worth building. Most of Ideas is a conversation, not a typed job. The one command here grounds the idea in evidence before anything is planned.
 
-### [/research](../commands/research.md)
+### [/research](commands/research.md)
 
 - **When:** a topic needs grounding from the live web before a decision.
-- **Agent:** [`research`](../agents/research/SOUL.md)
+- **Agent:** [`research`](agents/research/SOUL.md)
 - **Example:** `/research compare RAG vs fine-tuning for Niyatna, sources from the last 30 days`
 - **Most valuable:** every claim carries a citation you can open, so the research is checkable, not asserted.
 - **Expected output:** a grounded summary with citations, or a structured dataset from search.
 
 ## Goal
 
-Say what you want in plain words, then plan it. The Goal agent, [`product-manager`](../agents/product-manager/SOUL.md), has no command of its own; it is reached by naming it directly, and `/plan` carries the planning skill.
+Say what you want in plain words, then plan it. The Goal agent, [`product-manager`](agents/product-manager/SOUL.md), has no command of its own; it is reached by naming it directly, and `/plan` carries the planning skill.
 
-### [/plan](../commands/plan.md)
+### [/plan](commands/plan.md)
 
 - **When:** requirements are clear enough to turn into a plan.
-- **Skill:** [`writing-plans`](../skills/writing-plans/SKILL.md)
+- **Skill:** [`writing-plans`](skills/writing-plans/SKILL.md)
 - **Example:** `/plan build /image from scratch`
 - **Most valuable:** the plan is vertical slices with risks assessed, so work starts on something that runs.
 - **Expected output:** a step-by-step implementation plan with vertical slices and a risk assessment.
 
-### [/linear](../commands/linear.md)
+### [/linear](commands/linear.md)
 
 - **When:** a PRD is done and needs breaking into trackable work.
 - **Agent:** none named in the file.
@@ -51,42 +51,42 @@ Say what you want in plain words, then plan it. The Goal agent, [`product-manage
 - **Most valuable:** the PRD becomes work you can track instead of a document you reread.
 - **Expected output:** Linear epics and issues.
 
-### [/ceo](../commands/ceo.md)
+### [/ceo](commands/ceo.md)
 
 - **When:** a direction call is needed.
-- **Agent:** [`forge-ceo`](../agents/forge-ceo/SOUL.md) (role persona; no dispatch statement in the file)
+- **Agent:** [`forge-ceo`](agents/forge-ceo/SOUL.md) (role persona; no dispatch statement in the file)
 - **Example:** `/ceo what should Forge focus on this month`
 - **Most valuable:** one accountable voice for direction.
 - **Expected output:** the CEO's decision and reasoning.
 
-### [/cfo](../commands/cfo.md)
+### [/cfo](commands/cfo.md)
 
 - **When:** financial state, runway, or ROI needs judging.
-- **Agent:** [`forge-cfo`](../agents/forge-cfo/SOUL.md) (role persona; CFO-only since the 29 Nov 2026 split, `/coo` is the new COO command)
+- **Agent:** [`forge-cfo`](agents/forge-cfo/SOUL.md) (role persona; CFO-only since the 29 Nov 2026 split, `/coo` is the new COO command)
 - **Example:** `/cfo how long is our runway`
 - **Most valuable:** finance state with runway and ROI, not vibes.
 - **Expected output:** a financial state assessment.
 
-### [/coo](../commands/coo.md)
+### [/coo](commands/coo.md)
 
 - **When:** delivery, uptime, or the compliance gate needs judging.
-- **Agent:** [`forge-coo`](../agents/forge-coo/SOUL.md) (role persona; new command from the 29 Nov 2026 split)
+- **Agent:** [`forge-coo`](agents/forge-coo/SOUL.md) (role persona; new command from the 29 Nov 2026 split)
 - **Example:** `/coo is delivery on track and is the compliance gate clear`
 - **Most valuable:** delivery, uptime, and cadence current and checkable, with the compliance gate enforced before any feature handling user data runs.
 - **Expected output:** an operational state assessment with a Clear or Block verdict.
 
-### [/cmo](../commands/cmo.md)
+### [/cmo](commands/cmo.md)
 
 - **When:** marketing and growth direction needs judging.
-- **Agent:** [`forge-cmo`](../agents/forge-cmo/SOUL.md) (role persona; no dispatch statement in the file)
+- **Agent:** [`forge-cmo`](agents/forge-cmo/SOUL.md) (role persona; no dispatch statement in the file)
 - **Example:** `/cmo how do we position the launch`
 - **Most valuable:** positioning tied to the audience, not generic marketing.
 - **Expected output:** marketing direction and reasoning.
 
-### [/cto](../commands/cto.md)
+### [/cto](commands/cto.md)
 
 - **When:** a technical direction or architecture call is needed.
-- **Agent:** [`forge-cto`](../agents/forge-cto/SOUL.md) (role persona; no dispatch statement in the file)
+- **Agent:** [`forge-cto`](agents/forge-cto/SOUL.md) (role persona; no dispatch statement in the file)
 - **Example:** `/cto should we adopt X for the gateway`
 - **Most valuable:** technical calls with the tradeoff stated.
 - **Expected output:** a technical decision and reasoning.
@@ -95,122 +95,122 @@ Say what you want in plain words, then plan it. The Goal agent, [`product-manage
 
 Plan it, build it, check it against evidence, ship it. This is the inner loop, and it holds most of the commands, because it holds most of the typed work.
 
-### [/triage](../commands/triage.md)
+### [/triage](commands/triage.md)
 
 - **When:** a bug or issue has an unknown root cause.
-- **Skill:** [`systematic-debugging`](../skills/systematic-debugging/SKILL.md)
+- **Skill:** [`systematic-debugging`](skills/systematic-debugging/SKILL.md)
 - **Example:** `/triage login fails on the laptop`
 - **Most valuable:** root cause first, fix plan second, so the fix lands on the real cause.
 - **Expected output:** the root cause and a fix plan.
 
-### [/build-fix](../commands/build-fix.md)
+### [/build-fix](commands/build-fix.md)
 
 - **When:** a build error, a TypeScript error, or a test failure.
-- **Skill:** [`systematic-debugging`](../skills/systematic-debugging/SKILL.md)
+- **Skill:** [`systematic-debugging`](skills/systematic-debugging/SKILL.md)
 - **Example:** `/build-fix cargo test fails in cli.rs`
 - **Most valuable:** minimal diffs, test first.
 - **Expected output:** a diagnosis and a fix with a minimal diff.
 
-### [/tdd](../commands/tdd.md)
+### [/tdd](commands/tdd.md)
 
 - **When:** building a feature test first.
-- **Skill:** [`test-driven-development`](../skills/test-driven-development/SKILL.md)
+- **Skill:** [`test-driven-development`](skills/test-driven-development/SKILL.md)
 - **Example:** `/tdd build function X`
 - **Most valuable:** a failing test exists before the fix, so the test proves something.
 - **Expected output:** a failing test, then minimal implementation that passes, at 80 percent coverage or more.
 
-### [/e2e](../commands/e2e.md)
+### [/e2e](commands/e2e.md)
 
 - **When:** a feature is done and needs end-to-end proof before it counts as complete.
-- **Skills:** [`verification-before-completion`](../skills/verification-before-completion/SKILL.md) and [`systematic-debugging`](../skills/systematic-debugging/SKILL.md)
+- **Skills:** [`verification-before-completion`](skills/verification-before-completion/SKILL.md) and [`systematic-debugging`](skills/systematic-debugging/SKILL.md)
 - **Example:** `/e2e the checkout flow`
 - **Most valuable:** the user journey is proven in a real run, not asserted from unit tests.
 - **Expected output:** Playwright user-journey tests run, with a verification report.
 
-### [/review](../commands/review.md)
+### [/review](commands/review.md)
 
 - **When:** changes are ready for review.
-- **Agent:** [`code-reviewer`](../agents/code-reviewer/SOUL.md)
+- **Agent:** [`code-reviewer`](agents/code-reviewer/SOUL.md)
 - **Example:** `/review this PR against the PRD and the design system`
 - **Most valuable:** a principal-level verdict with severity (Critical, Required, Optional, Nit) and APPROVE or REQUEST CHANGES, judged against the PRD and the design system.
 - **Expected output:** a review with severities and a verdict.
 
-### [/clean](../commands/clean.md)
+### [/clean](commands/clean.md)
 
 - **When:** dead code and duplicates pile up.
-- **Agent:** [`software-engineer`](../agents/software-engineer/SOUL.md)
+- **Agent:** [`software-engineer`](agents/software-engineer/SOUL.md)
 - **Example:** `/clean remove the dead code in this repo`
 - **Most valuable:** the codebase stays maintainable, and deletions are the deliverable.
 - **Expected output:** unused code removed and duplicates consolidated.
 
-### [/docs](../commands/docs.md)
+### [/docs](commands/docs.md)
 
 - **When:** docs drifted from the code.
-- **Skill:** [`doc-maintenance`](../skills/doc-maintenance/SKILL.md)
+- **Skill:** [`doc-maintenance`](skills/doc-maintenance/SKILL.md)
 - **Example:** `/docs sync the README with the code`
 - **Most valuable:** docs stay true to what shipped.
 - **Expected output:** READMEs and codemaps updated and in sync with the source.
 
-### [/deploy](../commands/deploy.md)
+### [/deploy](commands/deploy.md)
 
 - **When:** shipping to Vercel, Docker, or AWS.
-- **Agent:** [`devops-engineer`](../agents/devops-engineer/SOUL.md)
+- **Agent:** [`devops-engineer`](agents/devops-engineer/SOUL.md)
 - **Example:** `/deploy to Vercel`
 - **Most valuable:** the deployment is automated end to end, not a manual checklist.
 - **Expected output:** the deployment done.
 
-### [/release](../commands/release.md)
+### [/release](commands/release.md)
 
 - **When:** launching, bumping a version, writing a changelog.
-- **Skills:** [`finishing-a-development-branch`](../skills/finishing-a-development-branch/SKILL.md) and [`writing-skills`](../skills/writing-skills/SKILL.md)
+- **Skills:** [`finishing-a-development-branch`](skills/finishing-a-development-branch/SKILL.md) and [`writing-skills`](skills/writing-skills/SKILL.md)
 - **Example:** `/release prepare the 3.0.3 launch`
 - **Most valuable:** version, changelog, and launch notes come from one orchestrated pass.
 - **Expected output:** the version bumped and the changelog generated.
 
-### [/ship](../commands/ship.md)
+### [/ship](commands/ship.md)
 
 - **When:** shipping the version end to end.
-- **Agent:** [`release-manager`](../agents/release-manager/SOUL.md), running `scripts/release.sh`
+- **Agent:** [`release-manager`](agents/release-manager/SOUL.md), running `scripts/release.sh`
 - **Example:** `/ship`
 - **Most valuable:** gates verified, tag pushed, release confirmed out. The release is proven out, not assumed.
 - **Expected output:** gates verified, release run, tag pushed, release confirmed.
 
-### [/design](../commands/design.md)
+### [/design](commands/design.md)
 
 - **When:** animations, diagrams, or themes are needed as code.
-- **Agent:** [`design-engineer`](../agents/design-engineer/SOUL.md)
+- **Agent:** [`design-engineer`](agents/design-engineer/SOUL.md)
 - **Example:** `/design build the architecture diagram for Forge`
 - **Most valuable:** design that renders and can be tested, not a mock.
 - **Expected output:** animations, diagrams, or themes rendered and tested.
 
-### [/video](../commands/video.md)
+### [/video](commands/video.md)
 
 - **When:** producing a video from code.
-- **Agent:** [`videomaker`](../agents/videomaker/SOUL.md)
+- **Agent:** [`videomaker`](agents/videomaker/SOUL.md)
 - **Example:** `/video make the launch video`
 - **Most valuable:** video generated programmatically, reproducible from code.
 - **Expected output:** the video.
 
-### [/analyze-video](../commands/analyze-video.md)
+### [/analyze-video](commands/analyze-video.md)
 
 - **When:** an existing video needs breaking down for a remake.
-- **Agent:** [`video-analyst`](../agents/video-analyst/SOUL.md)
+- **Agent:** [`video-analyst`](agents/video-analyst/SOUL.md)
 - **Example:** `/analyze-video break down this video shot by shot`
 - **Most valuable:** per-shot classification with evidence, so the remake plan is grounded in the actual video.
 - **Expected output:** a breakdown report and a remake plan.
 
-### [/automate](../commands/automate.md)
+### [/automate](commands/automate.md)
 
 - **When:** a repeatable task should become a workflow.
-- **Agent:** [`automation`](../agents/automation/SOUL.md)
+- **Agent:** [`automation`](agents/automation/SOUL.md)
 - **Example:** `/automate send new issues to Discord`
 - **Most valuable:** the workflow is tested end to end, not just built in the editor.
 - **Expected output:** an n8n or Zapier workflow that runs, tested end to end.
 
-### [/cybersecurity](../commands/cybersecurity.md)
+### [/cybersecurity](commands/cybersecurity.md)
 
 - **When:** an offensive security audit is needed.
-- **Agent:** [`perseus`](../agents/perseus/SOUL.md)
+- **Agent:** [`perseus`](agents/perseus/SOUL.md)
 - **Example:** `/cybersecurity audit the login feature`
 - **Most valuable:** attack simulation against the real features, not a checklist scan.
 - **Expected output:** an offensive audit and attack simulation results.
@@ -219,39 +219,39 @@ Plan it, build it, check it against evidence, ship it. This is the inner loop, a
 
 The shipped work is priced, sold, and collected.
 
-### [/trade](../commands/trade.md)
+### [/trade](commands/trade.md)
 
 - **When:** a trading signal, token research, or execution is needed.
-- **Agents:** [`trading-quant`](../agents/trading-quant/SOUL.md) for the signal and [`trading-discipline`](../agents/trading-discipline/SOUL.md) for the gate and execution.
+- **Agents:** [`trading-quant`](agents/trading-quant/SOUL.md) for the signal and [`trading-discipline`](agents/trading-discipline/SOUL.md) for the gate and execution.
 - **Example:** `/trade analyze token X, give me the signal and the risk`
 - **Most valuable:** the signal carries explicit risk parameters and a backtest, and no order goes out without the operator's explicit approval for that exact order.
 - **Expected output:** a trading signal or token memo with risk parameters. Execution only on approval.
 
-### [/finops](../commands/finops.md)
+### [/finops](commands/finops.md)
 
 - **When:** cloud costs or API token usage need auditing, or a pricing model needs evaluating.
-- **Skills:** [`saas-finops-optimization`](../skills/saas-finops-optimization/SKILL.md) and [`finance-based-pricing-advisor`](../skills/finance-based-pricing-advisor/SKILL.md)
+- **Skills:** [`saas-finops-optimization`](skills/saas-finops-optimization/SKILL.md) and [`finance-based-pricing-advisor`](skills/finance-based-pricing-advisor/SKILL.md)
 - **Example:** `/finops audit our cloud spend`
 - **Most valuable:** cost and pricing decisions from the actual numbers.
 - **Expected output:** a cost audit, token-usage optimization, and a pricing evaluation.
 
-### [/seo](../commands/seo.md)
+### [/seo](commands/seo.md)
 
 - **When:** SEO issues need diagnosing.
-- **Skill:** [`seo-audit`](../skills/seo-audit/SKILL.md)
+- **Skill:** [`seo-audit`](skills/seo-audit/SKILL.md)
 - **Example:** `/seo audit the landing page`
 - **Most valuable:** diagnosis plus Schema.org markup and answer-engine optimization, not just a score.
 - **Expected output:** an SEO audit with markup and answer-engine optimization.
 
-### [/marketing](../commands/marketing.md)
+### [/marketing](commands/marketing.md)
 
 - **When:** growth, SEO, or copy is needed for revenue.
-- **Skill:** [`seo-audit`](../skills/seo-audit/SKILL.md)
+- **Skill:** [`seo-audit`](skills/seo-audit/SKILL.md)
 - **Example:** `/marketing grow signups for the launch`
 - **Most valuable:** growth work aimed at revenue, not traffic.
 - **Expected output:** growth, SEO, and copy optimization.
 
-### [/cro](../commands/cro.md)
+### [/cro](commands/cro.md)
 
 - **When:** onboarding, paywalls, or signup flows need optimizing.
 - **Agent:** none named in the file.
@@ -259,24 +259,24 @@ The shipped work is priced, sold, and collected.
 - **Most valuable:** conversion measured on the flows that earn, not on vanity metrics.
 - **Expected output:** conversion recommendations and changes for onboarding, paywall, and signup.
 
-### [/legal](../commands/legal.md)
+### [/legal](commands/legal.md)
 
 - **When:** terms of service, privacy, GDPR compliance, or licenses need work.
-- **Skills:** [`legal-tos-privacy`](../skills/legal-tos-privacy/SKILL.md) and [`gdpr-compliance`](../skills/gdpr-compliance/SKILL.md)
+- **Skills:** [`legal-tos-privacy`](skills/legal-tos-privacy/SKILL.md) and [`gdpr-compliance`](skills/gdpr-compliance/SKILL.md)
 - **Example:** `/legal review our privacy policy for GDPR`
 - **Most valuable:** the policy and the compliance audit come from the same pass.
 - **Expected output:** terms and privacy policies, a GDPR audit, and a license review.
 
 ## Give back
 
-No command serves Give back, because it is not a typed job. Give back is journaling, reflecting, and sharing skills, content, tools, time, and money. The skills are held by [`mind`](../agents/mind/SOUL.md) (`journal-framework`, `reflective-listening`, `faith-practice`) and [`money`](../agents/money/SOUL.md) (`personal-finance`), invoked directly. Decisions made along the way are recorded with `/log` below.
+No command serves Give back, because it is not a typed job. Give back is journaling, reflecting, and sharing skills, content, tools, time, and money. The skills are held by [`mind`](agents/mind/SOUL.md) (`journal-framework`, `reflective-listening`, `faith-practice`) and [`money`](agents/money/SOUL.md) (`personal-finance`), invoked directly. Decisions made along the way are recorded with `/log` below.
 
 ## Across the whole flow
 
-### [/log](../commands/log.md)
+### [/log](commands/log.md)
 
 - **When:** a decision lands, at any stage.
-- **Agent:** [`doc-updater`](../agents/doc-updater/SOUL.md)
+- **Agent:** [`doc-updater`](agents/doc-updater/SOUL.md)
 - **Example:** `/log we decided to delete all 18 bundles`
 - **Most valuable:** the rationale and the tradeoffs are preserved, so the debate does not repeat.
 - **Expected output:** a decision-log entry in the owning department's docs, with the agent's memory updated too.

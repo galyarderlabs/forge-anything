@@ -166,7 +166,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "todo",
         "question",
         "session-search",
-        "opencode",
+        "forge",
         "mcp-events",
         "mcp-resource",
         "artifact",
@@ -198,8 +198,9 @@ fn mcp_session_answers_initialize_list_and_calls() {
     );
 
     // read_skill using-forge-anything: the skill's actual SKILL.md text, not a summary.
-    let skill_md = fs::read_to_string(repo_root().join("skills/using-forge-anything/SKILL.md"))
-        .expect("read using-forge-anything SKILL.md");
+    let skill_md =
+        fs::read_to_string(repo_root().join("docs/skills/using-forge-anything/SKILL.md"))
+            .expect("read using-forge-anything SKILL.md");
     let first_line = skill_md.lines().nth(4).unwrap_or("").trim();
     assert!(
         !first_line.is_empty(),
@@ -243,16 +244,16 @@ fn mcp_session_answers_initialize_list_and_calls() {
     );
     assert!(
         target
-            .join("skills/using-forge-anything/SKILL.md")
+            .join("docs/skills/using-forge-anything/SKILL.md")
             .is_file(),
         "scaffolded skills land"
     );
     assert!(
-        target.join("agents/forge-ceo/SOUL.md").is_file(),
+        target.join("docs/agents/forge-ceo/SOUL.md").is_file(),
         "scaffolded agents land"
     );
     assert!(
-        target.join("commands/plan.md").is_file(),
+        target.join("docs/commands/plan.md").is_file(),
         "scaffolded commands land"
     );
 
@@ -629,7 +630,7 @@ fn mcp_file_and_workflow_tools_work() {
         tool_call(30, "subagent", "{\"agent\":\"software-engineer\",\"goal\":\"test goal\"}"),
         tool_call(31, "skill", "{\"name\":\"using-forge-anything\"}"),
         tool_call(32, "execute", &format!("{{\"calls\":[{{\"tool\":\"read\",\"arguments\":{{\"path\":\"{}\"}}}},{{\"tool\":\"todo\",\"arguments\":{{\"op\":\"list\"}}}}]}}", note.display())),
-        tool_call(33, "opencode", "{}"),
+        tool_call(33, "forge", "{}"),
         tool_call(34, "image-generate", "{\"prompt\":\"x\"}"),
         tool_call(35, "video-generate", "{\"prompt\":\"x\"}"),
         tool_call(36, "webfetch", "{\"url\":\"ftp://example.com/x\"}"),
@@ -856,12 +857,12 @@ fn mcp_file_and_workflow_tools_work() {
     );
     assert!(
         response_for(&lines, 33).contains("server: forge-anything"),
-        "opencode: {}",
+        "forge: {}",
         response_for(&lines, 33)
     );
     assert!(
         response_for(&lines, 33).contains("tools: 35"),
-        "opencode tool count: {}",
+        "forge tool count: {}",
         response_for(&lines, 33)
     );
     assert!(

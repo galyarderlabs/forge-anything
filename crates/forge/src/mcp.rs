@@ -24,7 +24,7 @@
 //! with `session-interrupt` and `task-status`), web tools (`webfetch`, `websearch`,
 //! `image-generate`, `video-generate` — the last two need an API key),
 //! and the workflow tools (`skill`, `subagent`, `todo`, `question`,
-//! `session-search`, `opencode`, `mcp-events`, `mcp-resource`, `artifact`,
+//! `session-search`, `forge`, `mcp-events`, `mcp-resource`, `artifact`,
 //! `automation`, `machine`, `lsp`, `plan`, `execute`).
 //!
 //! The server is local only by default: it never listens on a port. The
@@ -45,7 +45,7 @@
 //! The source checkout is resolved exactly like `forge-anything scaffold` does
 //! (`forge-scaffold::source::resolve`: explicit `--source`, `FORGE_SOURCE`,
 //! walk up from the cwd, walk up from the executable directory; a source
-//! has `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`).
+//! has `docs/skills/using-forge-anything/SKILL.md` and `docs/agents/forge-ceo/SOUL.md`).
 //! When no checkout is found the server uses the copy built into the binary
 //! (extracted once to a cache dir), so it serves skills from any working
 //! directory. Only when that extraction fails does the server still answer
@@ -581,7 +581,7 @@ impl Server {
             "todo" => self.tool_todo(args),
             "question" => self.tool_question(args),
             "session-search" => self.tool_session_search(args),
-            "opencode" => self.tool_opencode(args),
+            "forge" => self.tool_forge(args),
             "mcp-events" => self.tool_mcp_events(args),
             "mcp-resource" => self.tool_mcp_resource(args),
             "artifact" => self.tool_artifact(args),
@@ -630,14 +630,14 @@ impl Server {
              forge-anything checkout, pass --source <dir> to `forge-anything mcp`, or set \
              FORGE_SOURCE to the checkout directory. Get a checkout with: git clone \
              https://github.com/galyarderlabs/forge-anything.git. A source checkout contains \
-             skills/using-forge-anything/SKILL.md and agents/forge-ceo/SOUL.md."
+             docs/skills/using-forge-anything/SKILL.md and docs/agents/forge-ceo/SOUL.md."
                 .to_string()
         })
     }
 
     fn list_skills(&self) -> Result<String, String> {
         let src = self.require_source()?;
-        let dir = src.join("skills");
+        let dir = src.join("docs").join("skills");
         let entries = read_dir_sorted(&dir)?;
         let mut skills = Vec::new();
         for entry in entries {
@@ -666,16 +666,24 @@ impl Server {
         let name = name.ok_or("read_skill needs a 'name' argument (string)")?;
         let clean = clean_name(&name, "skill")?;
         let src = self.require_source()?;
-        let skill_md = src.join("skills").join(&clean).join("SKILL.md");
+        let skill_md = src
+            .join("docs")
+            .join("skills")
+            .join(&clean)
+            .join("SKILL.md");
         if !skill_md.is_file() {
             return Err(format!(
                 "skill '{clean}' not found in '{}'. Use list_skills to see the available skills.",
-                src.join("skills").display()
+                src.join("docs").join("skills").display()
             ));
         }
         let content = fs::read_to_string(&skill_md)
             .map_err(|e| format!("cannot read '{}': {e}", skill_md.display()))?;
-        let refs_dir = src.join("skills").join(&clean).join("references");
+        let refs_dir = src
+            .join("docs")
+            .join("skills")
+            .join(&clean)
+            .join("references");
         let mut out = content;
         if refs_dir.is_dir() {
             let files = read_dir_sorted(&refs_dir)?;
@@ -698,7 +706,10 @@ impl Server {
         let name = name.ok_or("read_command needs a 'name' argument (string)")?;
         let clean = clean_name(&name, "command")?;
         let src = self.require_source()?;
-        let path = src.join("commands").join(format!("{clean}.md"));
+        let path = src
+            .join("docs")
+            .join("commands")
+            .join(format!("{clean}.md"));
         read_named_file(&path, "command", &clean)
     }
 
@@ -1348,14 +1359,18 @@ impl Server {
         let goal = arg_str(args, "goal").ok_or("subagent needs a 'goal' argument (string)")?;
         let clean = clean_name(&agent, "agent")?;
         let src = self.require_source()?;
-        let soul = src.join("agents").join(&clean).join("SOUL.md");
+        let soul = src.join("docs").join("agents").join(&clean).join("SOUL.md");
         if !soul.is_file() {
             return Err(format!(
                 "agent '{clean}' not found. The agents live in '{}'.",
-                src.join("agents").display()
+                src.join("docs").join("agents").display()
             ));
         }
-        let memory = src.join("agents").join(&clean).join("MEMORY.md");
+        let memory = src
+            .join("docs")
+            .join("agents")
+            .join(&clean)
+            .join("MEMORY.md");
         let soul_text = fs::read_to_string(&soul)
             .map_err(|e| format!("cannot read '{}': {e}", soul.display()))?;
         let memory_text = if memory.is_file() {
@@ -1467,10 +1482,9 @@ impl Server {
         Ok(hits.join("\n"))
     }
 
-    /// `opencode`: this server's session info (the Forge equivalent of
-    /// OpenCode's session tool): name, version, working directory,
-    /// source checkout, tool count, and uptime.
-    fn tool_opencode(&self, _args: &Json) -> Result<String, String> {
+    /// `forge`: this server's session info (name, version, working directory,
+    /// source checkout, tool count, and uptime).
+    fn tool_forge(&self, _args: &Json) -> Result<String, String> {
         let locked = self
             .state
             .lock()
@@ -1521,15 +1535,17 @@ impl Server {
         let path = match kind {
             "skills" => {
                 let clean = clean_name(name, "skill")?;
-                src.join("skills").join(clean).join("SKILL.md")
+                src.join("docs").join("skills").join(clean).join("SKILL.md")
             }
             "commands" => {
                 let clean = clean_name(name, "command")?;
-                src.join("commands").join(format!("{clean}.md"))
+                src.join("docs")
+                    .join("commands")
+                    .join(format!("{clean}.md"))
             }
             "agents" => {
                 let clean = clean_name(name, "agent")?;
-                src.join("agents").join(clean).join("SOUL.md")
+                src.join("docs").join("agents").join(clean).join("SOUL.md")
             }
             _ => {
                 return Err(format!(
@@ -2156,7 +2172,7 @@ const TOOL_NAMES: &[&str] = &[
     "todo",
     "question",
     "session-search",
-    "opencode",
+    "forge",
     "mcp-events",
     "mcp-resource",
     "artifact",
@@ -2533,7 +2549,7 @@ fn tools_list() -> Json {
             vec!["query"],
         ),
         tool(
-            "opencode",
+            "forge",
             "This server's session info (name, version, working directory, source, tool count, uptime).",
             vec![],
             vec![],
@@ -2822,7 +2838,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, webfetch,\n\
      websearch, image-generate, video-generate, skill, subagent, todo,\n\
-     question, session-search, opencode, mcp-events, mcp-resource,\n\
+     question, session-search, forge, mcp-events, mcp-resource,\n\
      artifact, automation, machine, lsp, plan, execute. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\

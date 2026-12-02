@@ -1,7 +1,7 @@
 //! Where the scaffold's source material lives.
 //!
 //! The scaffold copies from a Forge Anything checkout (the repo that ships
-//! `skills/`, `agents/`, `commands/`, `docs/templates/` and the host
+//! `docs/skills/`, `docs/agents/`, `docs/commands/`, `docs/templates/` and the host
 //! manifests). The binary also carries an embedded copy of that source
 //! (built by `build.rs` from the checkout at compile time), so the scaffold
 //! and the MCP server work from any working directory with no checkout on
@@ -18,7 +18,7 @@
 //!    cache dir.
 //!
 //! A directory counts as a source when it contains
-//! `skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`. If
+//! `docs/skills/using-forge-anything/SKILL.md` and `docs/agents/forge-ceo/SOUL.md`. If
 //! nothing is found and the embedded copy cannot be extracted, the error
 //! tells the user exactly how to point the scaffold at a source.
 
@@ -33,8 +33,8 @@ use std::path::{Path, PathBuf};
 
 /// Marker files that identify a Forge Anything source checkout.
 const MARKERS: &[&str] = &[
-    "skills/using-forge-anything/SKILL.md",
-    "agents/forge-ceo/SOUL.md",
+    "docs/skills/using-forge-anything/SKILL.md",
+    "docs/agents/forge-ceo/SOUL.md",
 ];
 
 /// True when `dir` looks like a Forge Anything source checkout.
@@ -110,7 +110,7 @@ pub fn resolve(explicit: Option<&Path>) -> Result<PathBuf, String> {
          Run this from inside a forge-anything checkout, pass --source <dir>, \
          or set FORGE_SOURCE to the checkout directory.\n\
          Get a checkout with: git clone https://github.com/galyarderlabs/forge-anything.git\n\
-         A source checkout contains skills/using-forge-anything/SKILL.md and agents/forge-ceo/SOUL.md."
+         A source checkout contains docs/skills/using-forge-anything/SKILL.md and docs/agents/forge-ceo/SOUL.md."
         .to_string())
 }
 

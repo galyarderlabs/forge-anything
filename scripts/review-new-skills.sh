@@ -3,7 +3,7 @@
 #
 # Usage:
 #   ./scripts/review-new-skills.sh                    # Review all changed skills (vs main)
-#   ./scripts/review-new-skills.sh skills/prd-flow   # Review specific skill
+#   ./scripts/review-new-skills.sh docs/skills/prd-flow   # Review specific skill
 #   ./scripts/review-new-skills.sh --all              # Review ALL skills
 #   ./scripts/review-new-skills.sh --threshold 80     # Set minimum Tessl score (default: 70)
 #
@@ -75,7 +75,7 @@ elif [ "$MODE" = "changed" ] && [ ${#SKILL_DIRS[@]} -eq 0 ]; then
   SEEN=()
   while IFS= read -r file; do
     case "$file" in
-      skills/*) dir=$(echo "$file" | cut -d'/' -f1-2) ;;
+      docs/skills/*) dir=$(echo "$file" | cut -d'/' -f1-3) ;;
       *) continue ;;
     esac
     if [ -f "$REPO_ROOT/$dir/SKILL.md" ] && [[ ! " ${SEEN[*]:-} " =~ " $dir " ]]; then

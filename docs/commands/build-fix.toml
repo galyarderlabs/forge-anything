@@ -1,4 +1,4 @@
-description = "Record a decision as a durable log entry in the department docs, with the options considered, the rationale, and the risks accepted."
+description = "Systematically investigate and fix build errors, TypeScript errors, or test failures with minimal diffs."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `doc-updater` agent (read `agents/doc-updater/SOUL.md`). The entry follows the Decision Log Template and lands in the owning department's docs, with the agent's memory updated too.
+**Note**: Use the `systematic-debugging` skill: read `docs/skills/systematic-debugging/SKILL.md` and follow it.
 """

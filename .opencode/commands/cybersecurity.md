@@ -13,7 +13,7 @@ description: Perform an advanced offensive security audit and attack simulation 
 
 ---
 
-**Note**: Act as the `perseus` agent (read `agents/perseus/SOUL.md`) with the security skills.
+**Note**: Act as the `perseus` agent (read `docs/agents/perseus/SOUL.md`) with the security skills.
 
 Operator input:
 

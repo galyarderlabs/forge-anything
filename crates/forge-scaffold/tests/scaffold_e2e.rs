@@ -85,7 +85,7 @@ fn scaffold_produces_a_ready_repo() {
     let source = repo_root();
     assert!(
         source
-            .join("skills/using-forge-anything/SKILL.md")
+            .join("docs/skills/using-forge-anything/SKILL.md")
             .is_file(),
         "source checkout has the using-forge-anything skill"
     );
@@ -125,7 +125,13 @@ fn scaffold_produces_a_ready_repo() {
     // is the harness's own plugin, not the project. The MCP server reads
     // this folder when it runs inside the project.
     for skill in curated::CURATED_SKILLS {
-        assert_file(&target.join("skills").join(skill).join("SKILL.md"));
+        assert_file(
+            &target
+                .join("docs")
+                .join("skills")
+                .join(skill)
+                .join("SKILL.md"),
+        );
     }
     // No harness directories at all in the scaffolded project.
     for d in [
@@ -146,7 +152,13 @@ fn scaffold_produces_a_ready_repo() {
 
     // Curated agents.
     for agent in curated::CURATED_AGENTS {
-        assert_file(&target.join("agents").join(agent).join("SOUL.md"));
+        assert_file(
+            &target
+                .join("docs")
+                .join("agents")
+                .join(agent)
+                .join("SOUL.md"),
+        );
     }
 
     // All slash commands: the .md source only. No per-harness copies, no
@@ -162,12 +174,12 @@ fn scaffold_produces_a_ready_repo() {
             .count()
     };
     assert_eq!(
-        count_ext(&target.join("commands"), "md"),
+        count_ext(&target.join("docs").join("commands"), "md"),
         30,
         "all 30 commands copied"
     );
     assert!(
-        !target.join("commands/rendered.json").exists(),
+        !target.join("docs/commands/rendered.json").exists(),
         "rendered.json is harness-extension input, not project content"
     );
 
@@ -234,7 +246,7 @@ fn scaffold_produces_a_ready_repo() {
     let manifest = fs::read_to_string(target.join("skills.json")).expect("read skills.json");
     for skill in curated::CURATED_SKILLS {
         assert!(
-            manifest.contains(&format!("\"{skill}\": \"skills/{skill}/SKILL.md\"")),
+            manifest.contains(&format!("\"{skill}\": \"docs/skills/{skill}/SKILL.md\"")),
             "skills.json lists {skill}"
         );
     }
@@ -295,13 +307,23 @@ fn curated_lists_all_exist_in_source() {
     let source = repo_root();
     for skill in curated::CURATED_SKILLS {
         assert!(
-            source.join("skills").join(skill).join("SKILL.md").is_file(),
+            source
+                .join("docs")
+                .join("skills")
+                .join(skill)
+                .join("SKILL.md")
+                .is_file(),
             "curated skill missing from source: {skill}"
         );
     }
     for agent in curated::CURATED_AGENTS {
         assert!(
-            source.join("agents").join(agent).join("SOUL.md").is_file(),
+            source
+                .join("docs")
+                .join("agents")
+                .join(agent)
+                .join("SOUL.md")
+                .is_file(),
             "curated agent missing from source: {agent}"
         );
     }

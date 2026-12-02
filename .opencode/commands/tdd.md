@@ -13,7 +13,7 @@ description: Enforce test-driven development workflow. Scaffold interfaces, gene
 
 ---
 
-**Note**: Use the `test-driven-development` skill: read `skills/test-driven-development/SKILL.md` and follow it.
+**Note**: Use the `test-driven-development` skill: read `docs/skills/test-driven-development/SKILL.md` and follow it.
 
 Operator input:
 

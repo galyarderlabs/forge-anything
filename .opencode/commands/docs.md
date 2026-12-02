@@ -13,7 +13,7 @@ description: Documentation and codemap specialist. Generates codemaps, updates R
 
 ---
 
-**Note**: Use the `doc-maintenance` skill: read `skills/doc-maintenance/SKILL.md` and follow it.
+**Note**: Use the `doc-maintenance` skill: read `docs/skills/doc-maintenance/SKILL.md` and follow it.
 
 Operator input:
 

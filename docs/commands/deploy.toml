@@ -1,4 +1,4 @@
-description = "Growth, SEO, and Copywriting specialist. Use this to optimize for Revenue (Cuan)."
+description = "Infrastructure and CI/CD specialist. Automates deployments to Vercel, Docker, or AWS."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Use the `seo-audit` skill: read `skills/seo-audit/SKILL.md` and follow it.
+**Note**: Act as the `devops-engineer` agent: read `docs/agents/devops-engineer/SOUL.md` and follow it.
 """

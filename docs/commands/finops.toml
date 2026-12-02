@@ -1,4 +1,4 @@
-description = "Infrastructure and CI/CD specialist. Automates deployments to Vercel, Docker, or AWS."
+description = "Audit cloud costs, optimize API token usage, and evaluate pricing models."
 
 prompt = """
 ## Forge Anything operating protocols
@@ -12,5 +12,5 @@ prompt = """
 
 ---
 
-**Note**: Act as the `devops-engineer` agent: read `agents/devops-engineer/SOUL.md` and follow it.
+**Note**: Use the `saas-finops-optimization` skill (read `docs/skills/saas-finops-optimization/SKILL.md`) and the `finance-based-pricing-advisor` skill (read `docs/skills/finance-based-pricing-advisor/SKILL.md`).
 """
