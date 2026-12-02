@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Repo-wide structural checks for every skill in skills/. Behavior is tested
+# Repo-wide structural checks for every skill in docs/skills/. Behavior is tested
 # by scenario evals and the skill tests under tests/; this script only checks
 # the things a shell can check: frontmatter, referenced files exist, and no
 # local paths leaked into shipped files.
@@ -20,7 +20,7 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-SKILLS_DIR="$REPO_ROOT/skills"
+SKILLS_DIR="$REPO_ROOT/docs/skills"
 
 PASSES=0
 FAILURES=0
