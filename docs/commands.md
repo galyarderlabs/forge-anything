@@ -12,12 +12,12 @@ The source is `commands/*.md` (the Claude Code format). `scripts/sync-commands.p
 - **Pi / OMP:** the extension registers each command with `registerCommand`.
 - **OpenCode:** `.opencode/commands/*.md`.
 - **Cursor:** `.cursor/commands/*.md`.
-- **Antigravity:** `commands/*.toml`.
+- **Antigravity:** no verified project path (the Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD). Commands reach it through the MCP (`read_command`) and the skills.
 - **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs`.
 - **Hermes:** the plugin registers each command with `ctx.register_command`.
 - **Codex:** no slash commands exist there (custom prompts are deprecated and local-only). Commands reach Codex through the MCP (`read_command`) and the skills.
 
-The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file. Everything else is copied unchanged. The scaffold seeds every form into new projects.
+The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file. Everything else is copied unchanged. The scaffold seeds every form with a verified reader into new projects.
 
 ## Ideas
 

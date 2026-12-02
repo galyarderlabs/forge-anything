@@ -8,7 +8,7 @@ The framework ships native plugins for these harnesses:
 
 1.  **Claude Code**: Advanced CLI marketplace integration.
 2.  **OMP/Pi (Oh My Pi)**: Native Pi extension; OMP is a fork of Pi.
-3.  **OpenAI Codex**: Native plugin; Codex reads the root `skills/` directly.
+3.  **OpenAI Codex**: Native plugin; Codex reads skills from `.agents/skills/`.
 4.  **Cursor**: Native plugin (portable root `plugin.json`).
 5.  **Antigravity**: Native plugin.
 6.  **OpenCode**: Specialized plugin ecosystem.
@@ -24,9 +24,9 @@ Nothing is silently missing.
 
 | Feature | Claude Code | OMP / Pi | Codex | Cursor | Antigravity | OpenCode | Copilot CLI | Hermes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Skills | manifest | extension + package.json | manifest | manifest | manifest path | plugin config | spec discovery | native loader |
+| Skills | `.claude/skills/` | `.omp/skills/`, `.agents/skills/` | `.agents/skills/` | `.agents/skills/`, `.cursor/skills/` | `.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/` | native loader |
 | Agents | `.claude/agents/` via manifest | `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` + config injection | `.github/agents/` project files | `/agent` command via `delegate_task` |
-| Commands | `commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | `commands/*.toml` | `.opencode/commands/` | extension `joinSession` | `ctx.register_command` |
+| Commands | `commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | none verified (via MCP + skills) | `.opencode/commands/` | extension `joinSession` | `ctx.register_command` |
 | Hooks | `hooks/hooks.json` | extension lifecycle | `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
 | MCP | `.mcp.json` | root `mcp.json` | inline in plugin | `mcp.json` via manifest | `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
 | CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same |
@@ -46,7 +46,7 @@ is proven: 29 Nov 2026 the TUI canary answered FORGE-BOOTSTRAP-SEEN
 after the `hooks.json` contract fix. Note that `codex exec` never
 fires SessionStart hooks, so canary runs must use the interactive TUI.
 Antigravity agents ship at workspace scope only
-(`.agents/agents/` in scaffolded projects): the plugin manifest has no
+(`.agents/agents/<slug>/agent.md` in scaffolded projects): the plugin manifest has no
 agents path field, and the only plugin-root agents dir collides with
 the agent folders. Copilot plugin-scope agents are unverified (the SDK
 shape is not confirmed), so Copilot agents ship as project files.
@@ -105,7 +105,7 @@ codex plugin marketplace add galyarderlabs/forge-anything
 codex plugin add forge-anything@forge-anything
 ```
 
-Delivers the skills (Codex reads the root `skills/` directly), the agents
+Delivers the skills (Codex reads `.agents/skills/`), the agents
 (`.codex/agents/*.toml`), and the Forge Anything MCP server (`forge-anything mcp`). Codex has no slash-command system (custom prompts are deprecated and local-only), so Forge commands reach Codex through the MCP (`read_command`) and the skills, not as `/commands`.
 
 ### Cursor
@@ -124,7 +124,7 @@ Or search for "forge-anything" in the plugin marketplace. Delivers the skills, t
 agy plugin install https://github.com/galyarderlabs/forge-anything
 ```
 
-Delivers the skills, the agents (`.agents/agents/*.md`, workspace scope only), the commands (`commands/*.toml`), the MCP server (`.antigravity-plugin/mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start).
+Delivers the skills, the agents (`.agents/agents/<slug>/agent.md`, workspace scope only, one directory per agent, the layout Antigravity's own docs give), the MCP server (`.antigravity-plugin/mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start). Commands reach Antigravity through the MCP (`read_command`) and the skills: no verified Antigravity project command path exists (the Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD), so the scaffold ships no `commands/*.toml` renders.
 
 ### OpenCode
 
@@ -185,7 +185,7 @@ The repository is organized into 17 departments. Skills and agents live flat so 
 - **Pi / OMP:** `.pi/extensions/forge-anything.ts` reads `commands/rendered.json` and registers each command with `registerCommand`.
 - **OpenCode:** `.opencode/commands/*.md`, frontmatter plus the body as the prompt template.
 - **Cursor:** `.cursor/commands/*.md`, plain prompt files.
-- **Antigravity:** `commands/*.toml`, description plus prompt.
+- **Antigravity:** no verified project path. The Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD, so Forge commands reach it through the MCP (`read_command`) and the skills, and the scaffold ships no `commands/*.toml` renders.
 - **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs` reads `commands/rendered.json` and registers each command with the extension SDK.
 - **Hermes:** `.hermes-plugin/__init__.py` reads `commands/rendered.json` and registers each command with `ctx.register_command`.
 - **Codex:** no render. Codex has no slash-command system (custom prompts are deprecated and local-only), so commands reach Codex through the MCP (`read_command`) and the skills.
@@ -200,7 +200,7 @@ Agents start from one source, `agents/<slug>/SOUL.md`, and `scripts/sync-agents.
 - **Pi / OMP:** `.omp/agents/<slug>.md` project files, discovered by Pi core itself and spawned with the built-in `task` tool by name. The extension adds a `/agent <slug> <goal>` command that does the spawn in one command. `.pi/agents/<slug>.md` holds the same definitions in the form third-party subagent extensions read; `.claude/agents/` is also read by them as a fallback.
 - **OpenCode:** `.opencode/agents/<slug>.md`, frontmatter description plus `mode: subagent`. The plugin also injects them at runtime as `config.agents`, so they are native subagents without reading files.
 - **Cursor:** `.cursor/agents/<slug>.md` project subagents, wired through `.cursor-plugin/plugin.json` (explicit paths replace folder discovery).
-- **Antigravity:** `.agents/agents/<slug>.md` workspace agents, seeded by the scaffold. The plugin manifest has no agents path field, and the only plugin-root agents dir collides with the agent folders, so there is no plugin-scope agent form.
+- **Antigravity:** `.agents/agents/<slug>/agent.md` workspace agents, seeded by the scaffold. The plugin manifest has no agents path field, and the only plugin-root agents dir collides with the agent folders, so there is no plugin-scope agent form.
 - **Copilot CLI:** `.github/agents/<slug>.agent.md` project agents. Plugin-scope agents through the extension SDK are unverified, so they are not shipped.
 - **Hermes:** no render. Hermes has no agent registry, so the plugin's `/agent <slug> <goal>` command spawns the agent as a native subagent through `delegate_task`, reading its soul and memory from `agents/<slug>/`.
 - **Codex:** `.codex/agents/<slug>.toml`, with the soul as `developer_instructions`.
@@ -228,7 +228,7 @@ Silo/
 ├── skills/             # Strategic SOPs + Aesthetic Design
 ├── .agents/skills/     # Same skills, where harnesses natively look (shared Agent Skills location)
 ├── .claude/skills/     # Same skills, where Claude Code natively looks
-├── commands/           # Slash commands: *.md source, *.toml Antigravity renders, rendered.json
+├── commands/           # Slash commands: *.md source, rendered.json
 ├── .claude/commands/   # Claude Code commands (read on entry)
 ├── .claude/agents/     # Claude Code agents (manifest lists them explicitly)
 ├── .cursor/agents/     # Cursor project subagents
@@ -237,7 +237,7 @@ Silo/
 ├── .pi/agents/         # Pi / OMP project agents (third-party subagent extensions)
 ├── .omp/agents/         # Pi / OMP core project agents (task tool)
 ├── .github/agents/     # Copilot CLI project agents
-├── .agents/agents/     # Antigravity workspace agents
+├── .agents/agents/     # Antigravity workspace agents (<slug>/agent.md)
 ├── .codex/hooks.json    # Codex SessionStart hook
 ├── hooks/session-start  # SessionStart script (Claude, Codex, Antigravity)
 ├── .opencode/commands/ # OpenCode command files

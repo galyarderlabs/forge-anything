@@ -653,7 +653,11 @@ fn scaffold_through_cli_produces_a_ready_repo() {
             .count()
     };
     assert_eq!(count_ext(&target.join("commands"), "md"), 30);
-    assert_eq!(count_ext(&target.join("commands"), "toml"), 30);
+    assert_eq!(
+        count_ext(&target.join("commands"), "toml"),
+        0,
+        "no Antigravity .toml renders are scaffolded (no harness reads them)"
+    );
     assert!(target.join("commands/rendered.json").is_file());
     assert_eq!(
         fs::read_dir(target.join(".opencode/commands"))
@@ -683,7 +687,20 @@ fn scaffold_through_cli_produces_a_ready_repo() {
         fs::read_dir(target.join(".github/agents")).unwrap().count(),
         24
     );
-    assert_eq!(count_ext(&target.join(".agents/agents"), "md"), 24);
+    // Antigravity workspace agents: one directory per agent, the layout
+    // Antigravity's own docs give (<slug>/agent.md), not a flat .md file.
+    let antigravity_agents: Vec<_> = fs::read_dir(target.join(".agents/agents"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .collect();
+    assert_eq!(antigravity_agents.len(), 24);
+    for entry in &antigravity_agents {
+        assert!(
+            entry.path().join("agent.md").is_file(),
+            "Antigravity agent {} must be a directory with agent.md",
+            entry.file_name().to_string_lossy()
+        );
+    }
     // Project MCP configs for every harness that reads them.
     assert!(target.join(".mcp.json").is_file());
     assert!(target.join("mcp.json").is_file());

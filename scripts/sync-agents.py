@@ -21,7 +21,9 @@ own native agent form from that one source:
                                  discovers them itself and spawns them with
                                  the built-in `task` tool by name)
   .github/agents/<slug>.agent.md Copilot CLI (project agents)
-  .agents/agents/<slug>.md      Antigravity (workspace agents; the plugin
+  .agents/agents/<slug>/agent.md Antigravity (workspace agents, one
+                                 directory per agent, the layout
+                                 Antigravity's own docs give; the plugin
                                  manifest has no agents path field, and the
                                  plugin-root agents/ dir collides with the
                                  agent folders, so workspace scope is the form)
@@ -261,7 +263,7 @@ def build_outputs(agents: list[dict]) -> dict[Path, str]:
         outputs[PI_DIR / f"{slug}.md"] = render_pi(agent)
         outputs[OMP_DIR / f"{slug}.md"] = render_omp(agent)
         outputs[COPILOT_DIR / f"{slug}.agent.md"] = render_copilot(agent)
-        outputs[ANTIGRAVITY_WS_DIR / f"{slug}.md"] = render_antigravity_ws(agent)
+        outputs[ANTIGRAVITY_WS_DIR / slug / "agent.md"] = render_antigravity_ws(agent)
     outputs[REPO_ROOT / ".mcp.json"] = render_mcp_claude()
     outputs[REPO_ROOT / "mcp.json"] = render_mcp_plugins()
     outputs[REPO_ROOT / ".cursor" / "mcp.json"] = render_mcp_cursor()
@@ -313,7 +315,7 @@ def check_stale(wanted: set[Path]) -> list[str]:
         (PI_DIR, "*.md"),
         (OMP_DIR, "*.md"),
         (COPILOT_DIR, "*.agent.md"),
-        (ANTIGRAVITY_WS_DIR, "*.md"),
+        (ANTIGRAVITY_WS_DIR, "*/agent.md"),
     ]:
         if not directory.is_dir():
             continue

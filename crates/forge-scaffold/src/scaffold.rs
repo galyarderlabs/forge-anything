@@ -7,8 +7,11 @@
 //!   Forge Anything itself)
 //! - `skills/<curated>/` - the curated skills, copied whole from the source
 //! - `agents/<curated>/` - the curated agents (SOUL.md + MEMORY.md + README.md)
-//! - `commands/` - all slash commands (`.md` source plus the Antigravity
-//!   `.toml` renders and `rendered.json`)
+//! - `commands/` - all slash commands (`.md` source plus `rendered.json`).
+//!   The Antigravity `.toml` renders are NOT seeded: no verified
+//!   Antigravity project path reads them (the Gemini CLI lineage reads
+//!   `.gemini/commands/*.toml`; Antigravity's own command format is TBD),
+//!   so the commands reach Antigravity through the MCP and the skills.
 //! - `.claude/commands/`, `.opencode/commands/` and `.cursor/commands/` -
 //!   the same commands in each harness's native file form, so every
 //!   harness reads the slash commands on entry
@@ -30,11 +33,14 @@
 //!   an audit template each. Only folders with content in them are created:
 //!   no empty specs, plans, or templates folders.
 //!
-//! Skills stay host-agnostic in the root `skills/` folder, and the scaffold
-//! also seeds them where harnesses natively look (`.agents/skills/`,
-//! `.claude/skills/`). Commands and agents ship in each harness's native
-//! form. The full `integrations/` tree stays in the Forge Anything repo
-//! itself; the scaffold ships only what a new project needs to work.
+//! The root `skills/` folder is the canonical source; the scaffold
+//! also seeds the skills where harnesses natively look (`.agents/skills/`,
+//! `.claude/skills/`), because no harness reads the root folder directly:
+//! Codex, Cursor, OpenCode, OMP, Copilot, and Antigravity read
+//! `.agents/skills/`; Claude Code reads `.claude/skills/`. Commands and
+//! agents ship in each harness's native form. The full `integrations/`
+//! tree stays in the Forge Anything repo itself; the scaffold ships only
+//! what a new project needs to work.
 
 use crate::curated;
 use std::fs;
@@ -157,21 +163,21 @@ pub fn scaffold(
     }
 
     // --- All slash commands ---------------------------------------------
-    // The .md files are the Claude Code source; the .toml files are the
-    // Antigravity renders and rendered.json feeds Pi, Hermes, and Copilot
-    // CLI at runtime. All three come from scripts/sync-commands.py.
+    // The .md files are the Claude Code source; rendered.json feeds Pi,
+    // Hermes, and Copilot CLI at runtime. The Antigravity .toml renders
+    // are NOT copied: no verified Antigravity project path reads them
+    // (the Gemini CLI lineage reads .gemini/commands/*.toml; Antigravity's
+    // own command format is TBD). All three forms come from
+    // scripts/sync-commands.py.
     let commands_src = source.join("commands");
     let commands_dst = target.join("commands");
     for entry in read_dir_sorted(&commands_src)? {
         let path = entry.path();
         let is_md = path.extension().is_some_and(|e| e == "md");
-        let is_toml = path.extension().is_some_and(|e| e == "toml");
-        if is_md || is_toml {
+        if is_md {
             let name = entry.file_name().to_string_lossy().into_owned();
             copy_file(path, commands_dst.join(name), &mut s)?;
-            if is_md {
-                s.commands += 1;
-            }
+            s.commands += 1;
         }
     }
     let rendered = commands_src.join("rendered.json");
@@ -276,9 +282,9 @@ pub fn scaffold(
                 format!("{agent}.agent.md"),
             ),
             (
-                source.join(".agents").join("agents"),
-                target.join(".agents").join("agents"),
-                format!("{agent}.md"),
+                source.join(".agents").join("agents").join(agent),
+                target.join(".agents").join("agents").join(agent),
+                "agent.md".to_string(),
             ),
         ] {
             let src_file = src_dir.join(&file_name);
@@ -406,17 +412,21 @@ fn readme(project_name: &str) -> String {
          - `agents/` - the Forge agents plus the lead role agent per\n\
          department.\n\
          - `commands/` - slash commands (`/plan`, `/docs`, `/release`, ...),\n\
-         rendered for every harness: `commands/*.toml` (Antigravity),\n\
+         rendered for every harness with a verified project path:\n\
          `.claude/commands/` (Claude Code), `.opencode/commands/` (OpenCode),\n\
          `.cursor/commands/` (Cursor),\n\
          `.github/extensions/forge-anything/` (Copilot CLI), and\n\
          `commands/rendered.json` (Pi, Hermes, Copilot CLI at runtime).\n\
+         Antigravity has no verified project command path yet (the Gemini\n\
+         CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own\n\
+         command format is TBD), so its commands reach it through the MCP\n\
+         and the skills.\n\
          - `agents/` in every harness's native form too: `.claude/agents/`,\n\
          `.cursor/agents/`, `.opencode/agents/`, `.codex/agents/`,\n\
          `.pi/agents/`, `.omp/agents/`, `.github/agents/`,\n\
-         `.agents/agents/` (Antigravity workspace scope), so any harness\n\
-         can delegate to the agents directly instead of only through\n\
-         commands.\n\
+         `.agents/agents/<slug>/agent.md` (Antigravity workspace scope), so\n\
+         any harness can delegate to the agents directly instead of only\n\
+         through commands.\n\
          - `.mcp.json`, `mcp.json`, `.cursor/mcp.json`,\n\
          `.codex/config.toml`, `.opencode/opencode.json` - the `forge-anything` MCP\n\
          server in each harness's project config form. These call bare\n\
@@ -429,10 +439,14 @@ fn readme(project_name: &str) -> String {
          - `AGENTS.md` - the operating rules. `WORKFLOW.md` - the workflow.\n\
          - `skills.json` - the manifest of the skills in this repo.\n\
          \n\
-         Any agent or host reads `skills/` and `agents/` straight from this\n\
-         folder. Commands and agents ship in each harness's native form; the\n\
-         renders come from `scripts/sync-commands.py` and\n\
-         `scripts/sync-agents.py` in the Forge Anything repo.\n\
+         Skills are discovered from `.agents/skills/` (Codex, Cursor,\n\
+         OpenCode, OMP, Copilot, Antigravity) and `.claude/skills/`\n\
+         (Claude Code); no harness reads the root `skills/` folder\n\
+         directly. `agents/` is read by Hermes' `/agent` command; every\n\
+         other harness reads its own rendered copy in the dot-directories\n\
+         above. The root `skills/` and `agents/` folders are the canonical\n\
+         source the renders come from (`scripts/sync-commands.py` and\n\
+         `scripts/sync-agents.py` in the Forge Anything repo).\n\
          \n\
          ## Working here\n\
          \n\
