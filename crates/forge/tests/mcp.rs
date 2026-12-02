@@ -39,8 +39,23 @@ fn run_session_cwd(requests: &[&str], cwd: &Path) -> Vec<String> {
 }
 
 fn run_session_cwd_env(requests: &[&str], cwd: &Path, extra_env: &[(&str, &str)]) -> Vec<String> {
+    run_session_cwd_env_args(requests, cwd, extra_env, &[])
+}
+
+/// Run one MCP session with extra CLI arguments on the server process
+/// (after `mcp`), for the image/video flag tests: the flags are the
+/// CLI way to set the key, base URL, and model.
+fn run_session_cwd_env_args(
+    requests: &[&str],
+    cwd: &Path,
+    extra_env: &[(&str, &str)],
+    extra_args: &[&str],
+) -> Vec<String> {
     let mut cmd = Command::new(forge_bin());
     cmd.arg("mcp").current_dir(cwd);
+    for a in extra_args {
+        cmd.arg(a);
+    }
     // The image/video error-path tests need the keys absent, whatever
     // the developer's environment holds.
     cmd.env_remove("FORGE_IMAGE_API_KEY")
@@ -1297,6 +1312,174 @@ fn mcp_video_generate_uses_configured_base_url() {
     assert_eq!(
         bytes, b"fake-video-bytes",
         "saved video is the fake content"
+    );
+    server.join().expect("fake server exits");
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+fn mcp_image_generate_uses_flag_base_url() {
+    // Same proof, through the CLI flags: --image-api-key and
+    // --image-api-base, with no environment variables set at all. The
+    // flags are the CLI way to point the tools at an OpenAI-compatible
+    // endpoint (your own gateway, not api.openai.com).
+    let work = std::env::temp_dir().join(format!("forge-mcp-image-flag-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).expect("make temp dir");
+    let out = work.join("out.png");
+    let body = format!("{{\"data\":[{{\"b64_json\":\"{TINY_PNG_B64}\"}}]}}").into_bytes();
+    let (base, server) = fake_media_server(
+        vec![(
+            "POST",
+            "/v1/images/generations",
+            200,
+            body,
+            "application/json",
+        )],
+        1,
+    );
+    let args = format!(
+        "{{\"prompt\":\"a red circle\",\"output\":\"{}\"}}",
+        out.to_string_lossy().replace('\\', "\\\\")
+    );
+    let requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        tool_call(2, "image-generate", &args),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env_args(
+        &req_refs,
+        &repo_root(),
+        &[],
+        &["--image-api-key", "flag-key", "--image-api-base", &base],
+    );
+    assert_eq!(
+        lines.len(),
+        2,
+        "one response per request except the notification"
+    );
+    assert!(
+        lines[1].contains("saved 68 bytes"),
+        "image-generate must save the fake PNG from the flag base URL: {}",
+        lines[1]
+    );
+    server.join().expect("fake server exits");
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+fn mcp_image_generate_flag_beats_env_base_url() {
+    // Precedence: a flag beats the matching environment variable. The
+    // env points at a dead URL (nothing listens there); the flag points
+    // at the fake server. If the env won, the tool would fail.
+    let work = std::env::temp_dir().join(format!("forge-mcp-image-prec-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).expect("make temp dir");
+    let out = work.join("out.png");
+    let body = format!("{{\"data\":[{{\"b64_json\":\"{TINY_PNG_B64}\"}}]}}").into_bytes();
+    let (base, server) = fake_media_server(
+        vec![(
+            "POST",
+            "/v1/images/generations",
+            200,
+            body,
+            "application/json",
+        )],
+        1,
+    );
+    let args = format!(
+        "{{\"prompt\":\"a red circle\",\"output\":\"{}\"}}",
+        out.to_string_lossy().replace('\\', "\\\\")
+    );
+    let requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        tool_call(2, "image-generate", &args),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env_args(
+        &req_refs,
+        &repo_root(),
+        &[
+            ("FORGE_IMAGE_API_KEY", "env-key"),
+            ("FORGE_IMAGE_API_BASE", "http://127.0.0.1:1/v1"),
+        ],
+        &["--image-api-key", "flag-key", "--image-api-base", &base],
+    );
+    assert_eq!(
+        lines.len(),
+        2,
+        "one response per request except the notification"
+    );
+    assert!(
+        lines[1].contains("saved 68 bytes"),
+        "the flag base URL must win over the env base URL: {}",
+        lines[1]
+    );
+    server.join().expect("fake server exits");
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+fn mcp_video_generate_uses_flag_base_url() {
+    // Same proof for video through the flags (takes ~10s: the tool
+    // sleeps 10s before the first poll).
+    let work = std::env::temp_dir().join(format!("forge-mcp-video-flag-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).expect("make temp dir");
+    let out = work.join("out.mp4");
+    let (base, server) = fake_media_server(
+        vec![
+            (
+                "POST",
+                "/v1/videos",
+                200,
+                br#"{"id":"job-1"}"#.to_vec(),
+                "application/json",
+            ),
+            (
+                "GET",
+                "/v1/videos/job-1",
+                200,
+                br#"{"status":"completed"}"#.to_vec(),
+                "application/json",
+            ),
+            (
+                "GET",
+                "/v1/videos/job-1/content",
+                200,
+                b"fake-video-bytes".to_vec(),
+                "video/mp4",
+            ),
+        ],
+        3,
+    );
+    let args = format!(
+        "{{\"prompt\":\"a cat walking\",\"output\":\"{}\"}}",
+        out.to_string_lossy().replace('\\', "\\\\")
+    );
+    let requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        tool_call(2, "video-generate", &args),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env_args(
+        &req_refs,
+        &repo_root(),
+        &[],
+        &["--video-api-key", "flag-key", "--video-api-base", &base],
+    );
+    assert_eq!(
+        lines.len(),
+        2,
+        "one response per request except the notification"
+    );
+    assert!(
+        lines[1].contains("saved 16 bytes"),
+        "video-generate must save the fake video from the flag base URL: {}",
+        lines[1]
     );
     server.join().expect("fake server exits");
     let _ = fs::remove_dir_all(&work);

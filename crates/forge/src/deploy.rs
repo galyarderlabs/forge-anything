@@ -90,6 +90,12 @@ struct DeployArgs {
     force: bool,
     dry_run: bool,
     service: ServiceMode,
+    image_key: Option<String>,
+    image_base: Option<String>,
+    image_model: Option<String>,
+    video_key: Option<String>,
+    video_base: Option<String>,
+    video_model: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
@@ -105,6 +111,12 @@ fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
         force: false,
         dry_run: false,
         service: ServiceMode::Auto,
+        image_key: None,
+        image_base: None,
+        image_model: None,
+        video_key: None,
+        video_base: None,
+        video_model: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -143,6 +155,30 @@ fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
                 i += 1;
                 parsed.cloudflared = take_string(args, i, "--cloudflared")?;
             }
+            "--image-api-key" => {
+                i += 1;
+                parsed.image_key = Some(take_string(args, i, "--image-api-key")?);
+            }
+            "--image-api-base" => {
+                i += 1;
+                parsed.image_base = Some(take_string(args, i, "--image-api-base")?);
+            }
+            "--image-model" => {
+                i += 1;
+                parsed.image_model = Some(take_string(args, i, "--image-model")?);
+            }
+            "--video-api-key" => {
+                i += 1;
+                parsed.video_key = Some(take_string(args, i, "--video-api-key")?);
+            }
+            "--video-api-base" => {
+                i += 1;
+                parsed.video_base = Some(take_string(args, i, "--video-api-base")?);
+            }
+            "--video-model" => {
+                i += 1;
+                parsed.video_model = Some(take_string(args, i, "--video-model")?);
+            }
             _ if arg.starts_with("--domain=") => {
                 parsed.domain = arg.trim_start_matches("--domain=").to_string();
             }
@@ -166,6 +202,24 @@ fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
             }
             _ if arg.starts_with("--cloudflared=") => {
                 parsed.cloudflared = arg.trim_start_matches("--cloudflared=").to_string();
+            }
+            _ if arg.starts_with("--image-api-key=") => {
+                parsed.image_key = Some(arg.trim_start_matches("--image-api-key=").to_string());
+            }
+            _ if arg.starts_with("--image-api-base=") => {
+                parsed.image_base = Some(arg.trim_start_matches("--image-api-base=").to_string());
+            }
+            _ if arg.starts_with("--image-model=") => {
+                parsed.image_model = Some(arg.trim_start_matches("--image-model=").to_string());
+            }
+            _ if arg.starts_with("--video-api-key=") => {
+                parsed.video_key = Some(arg.trim_start_matches("--video-api-key=").to_string());
+            }
+            _ if arg.starts_with("--video-api-base=") => {
+                parsed.video_base = Some(arg.trim_start_matches("--video-api-base=").to_string());
+            }
+            _ if arg.starts_with("--video-model=") => {
+                parsed.video_model = Some(arg.trim_start_matches("--video-model=").to_string());
             }
             _ if arg.starts_with('-') => {
                 return Err(format!("unknown option '{arg}' (see --help)"));
@@ -439,7 +493,7 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let media = media_env();
+    let media = media_env(args);
     if let Err(e) = write_env_file(&env_path, &mcp_token, tunnel_token.as_deref(), &media) {
         eprintln!("forge-anything deploy: {e}");
         return ExitCode::from(1);
@@ -447,7 +501,7 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
     if !media.is_empty() {
         let names: Vec<&str> = media.iter().map(|(n, _)| n.as_str()).collect();
         println!(
-            "image/video keys from this shell were written to {} ({}); the deployed server can use image-generate/video-generate.",
+            "image/video keys (flags or this shell) were written to {} ({}); the deployed server can use image-generate/video-generate.",
             env_path.display(),
             names.join(", ")
         );
@@ -609,10 +663,10 @@ fn print_dry_run(args: &DeployArgs) {
         "[dry-run] the MCP server runs as: forge-anything mcp --http --host {} --port {} --public-url https://{}",
         args.host, args.port, args.domain
     );
-    let media = media_env();
+    let media = media_env(args);
     if media.is_empty() {
         println!(
-            "[dry-run] no image/video keys in this shell; the deployed server's image-generate/video-generate will report not configured until FORGE_IMAGE_API_KEY / FORGE_VIDEO_API_KEY are set (set them in the shell and redeploy, or edit {} and restart the service).",
+            "[dry-run] no image/video keys (flags or this shell); the deployed server's image-generate/video-generate will report not configured until a key is set (pass --image-api-key / --video-api-key, or set FORGE_IMAGE_API_KEY / FORGE_VIDEO_API_KEY in the shell and redeploy, or edit {} and restart the service).",
             env_path(&args.name)
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|_| "the deploy env file".to_string())
@@ -620,7 +674,7 @@ fn print_dry_run(args: &DeployArgs) {
     } else {
         let names: Vec<&str> = media.iter().map(|(n, _)| n.as_str()).collect();
         println!(
-            "[dry-run] image/video keys found in this shell ({}) will be written to the deploy env file, so the deployed server can use image-generate/video-generate.",
+            "[dry-run] image/video keys found ({}) will be written to the deploy env file, so the deployed server can use image-generate/video-generate.",
             names.join(", ")
         );
     }
@@ -951,14 +1005,30 @@ fn write_env_file(
 /// for the deploy env file. Only set, non-empty values pass through;
 /// an empty value would make the tool send an empty key and fail with
 /// 401, which is worse than the clear "not configured" error.
-fn media_env() -> Vec<(String, String)> {
+fn media_env(args: &DeployArgs) -> Vec<(String, String)> {
+    // A flag beats the matching environment variable; without either,
+    // the variable is not written and the deployed server reports the
+    // tool as not configured.
     MEDIA_ENV_VARS
         .iter()
         .filter_map(|name| {
-            env::var(name)
-                .ok()
+            let flag: &Option<String> = match *name {
+                "FORGE_IMAGE_API_KEY" => &args.image_key,
+                "FORGE_IMAGE_API_BASE" => &args.image_base,
+                "FORGE_IMAGE_MODEL" => &args.image_model,
+                "FORGE_VIDEO_API_KEY" => &args.video_key,
+                "FORGE_VIDEO_API_BASE" => &args.video_base,
+                _ => &args.video_model,
+            };
+            flag.as_ref()
                 .filter(|v| !v.trim().is_empty())
-                .map(|v| (name.to_string(), v))
+                .map(|v| (name.to_string(), v.clone()))
+                .or_else(|| {
+                    env::var(name)
+                        .ok()
+                        .filter(|v| !v.trim().is_empty())
+                        .map(|v| (name.to_string(), v))
+                })
         })
         .collect()
 }
@@ -1432,6 +1502,18 @@ const DEPLOY_HELP: &str = "forge-anything deploy: put the MCP server on the inte
        --account-id <id> Cloudflare account ID (or CLOUDFLARE_ACCOUNT_ID);\n\
                          only used with --api-token\n\
        --cloudflared <p> cloudflared binary (default cloudflared)\n\
+      --image-api-key <k>\n\
+                         API key for image-generate on the deployed server\n\
+                         (or FORGE_IMAGE_API_KEY in this shell)\n\
+      --image-api-base <u>\n\
+                         Base URL for image-generate (or FORGE_IMAGE_API_BASE)\n\
+      --image-model <m> Model for image-generate (or FORGE_IMAGE_MODEL)\n\
+      --video-api-key <k>\n\
+                         API key for video-generate on the deployed server\n\
+                         (or FORGE_VIDEO_API_KEY in this shell)\n\
+      --video-api-base <u>\n\
+                         Base URL for video-generate (or FORGE_VIDEO_API_BASE)\n\
+      --video-model <m> Model for video-generate (or FORGE_VIDEO_MODEL)\n\
        --service         Install the systemd user services (the default\n\
                          when systemd is available)\n\
        --no-service      Run the MCP server and the tunnel in the\n\
@@ -1672,6 +1754,43 @@ mod tests {
         assert!(!text.contains("FORGE_IMAGE_API_KEY"), "{text}");
         assert!(!text.contains("FORGE_VIDEO_API_KEY"), "{text}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn media_env_takes_flag_values() {
+        // The deploy flags are the CLI way to set the image/video keys
+        // for the deployed server: they land in the deploy env file
+        // (media_env), where the service reads them.
+        let parsed = parse_args(&[
+            "--domain".to_string(),
+            "mcp.example.com".to_string(),
+            "--image-api-key".to_string(),
+            "flag-img-key".to_string(),
+            "--image-api-base".to_string(),
+            "https://img.example.com/v1".to_string(),
+            "--video-api-key".to_string(),
+            "flag-vid-key".to_string(),
+        ])
+        .expect("parse deploy flags");
+        assert_eq!(parsed.image_key.as_deref(), Some("flag-img-key"));
+        assert_eq!(
+            parsed.image_base.as_deref(),
+            Some("https://img.example.com/v1")
+        );
+        assert_eq!(parsed.video_key.as_deref(), Some("flag-vid-key"));
+        let media = media_env(&parsed);
+        let get = |name: &str| {
+            media
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(get("FORGE_IMAGE_API_KEY").as_deref(), Some("flag-img-key"));
+        assert_eq!(
+            get("FORGE_IMAGE_API_BASE").as_deref(),
+            Some("https://img.example.com/v1")
+        );
+        assert_eq!(get("FORGE_VIDEO_API_KEY").as_deref(), Some("flag-vid-key"));
     }
 
     #[test]

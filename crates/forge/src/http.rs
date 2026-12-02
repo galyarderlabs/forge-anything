@@ -472,7 +472,7 @@ mod tests {
 
     fn test_server() -> Server {
         // No source: initialize, ping, and tools/list answer without one.
-        Server::new(None)
+        Server::new(None, crate::mcp::MediaConfig::default())
     }
 
     fn test_oauth() -> OAuthState {

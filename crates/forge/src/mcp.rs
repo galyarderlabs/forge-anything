@@ -29,13 +29,16 @@
 //!
 //! The server is local only by default: it never listens on a port. The
 //! web tools fetch through the local `curl` binary, and the image/video
-//! tools need an API key in the environment. The image/video tools each
-//! take their key (`FORGE_IMAGE_API_KEY` / `FORGE_VIDEO_API_KEY`), an
-//! optional base URL (`FORGE_IMAGE_API_BASE` / `FORGE_VIDEO_API_BASE`,
-//! default `https://api.openai.com/v1`), and an optional model
-//! (`FORGE_IMAGE_MODEL`, default `dall-e-3` / `FORGE_VIDEO_MODEL`,
-//! default `sora-2`); without a key they return a clear error naming
-//! what is missing. See `docs/MCP.md` for where to set them.
+//! tools need an API key, from a CLI flag or the environment. The
+//! image/video tools each take their key (`--image-api-key` /
+//! `FORGE_IMAGE_API_KEY`, `--video-api-key` / `FORGE_VIDEO_API_KEY`),
+//! an optional base URL (`--image-api-base` / `FORGE_IMAGE_API_BASE`,
+//! `--video-api-base` / `FORGE_VIDEO_API_BASE`, default
+//! `https://api.openai.com/v1`), and an optional model (`--image-model`
+//! / `FORGE_IMAGE_MODEL`, default `dall-e-3`, `--video-model` /
+//! `FORGE_VIDEO_MODEL`, default `sora-2`); a flag beats the matching
+//! environment variable, and without a key they return a clear error
+//! naming what is missing. See `docs/MCP.md` for where to set them.
 //! internet for any user through their own Cloudflare account; see
 //! `docs/DEPLOY.md`.
 //!
@@ -80,6 +83,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut port: u16 = crate::http::DEFAULT_PORT;
     let mut token_arg: Option<String> = None;
     let mut public_url: Option<String> = None;
+    let mut media = MediaConfig::default();
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
@@ -139,6 +143,29 @@ pub fn run(args: &[String]) -> ExitCode {
                     }
                 }
             }
+            "--image-api-key" | "--image-api-base" | "--image-model" | "--video-api-key"
+            | "--video-api-base" | "--video-model" => {
+                // The image/video media flags: a flag beats the matching
+                // environment variable; without either, the tools fall
+                // back to the documented defaults (and report not
+                // configured when the key is missing entirely).
+                let flag = arg.as_str();
+                i += 1;
+                match args.get(i) {
+                    Some(v) => match flag {
+                        "--image-api-key" => media.image_key = Some(v.clone()),
+                        "--image-api-base" => media.image_base = Some(v.clone()),
+                        "--image-model" => media.image_model = Some(v.clone()),
+                        "--video-api-key" => media.video_key = Some(v.clone()),
+                        "--video-api-base" => media.video_base = Some(v.clone()),
+                        _ => media.video_model = Some(v.clone()),
+                    },
+                    None => {
+                        eprintln!("forge-anything mcp: {flag} needs a value (see --help)");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
             _ if arg.starts_with("--source=") => {
                 source_arg = Some(PathBuf::from(arg.trim_start_matches("--source=")));
             }
@@ -160,6 +187,24 @@ pub fn run(args: &[String]) -> ExitCode {
             _ if arg.starts_with("--public-url=") => {
                 public_url = Some(arg.trim_start_matches("--public-url=").to_string());
             }
+            _ if arg.starts_with("--image-api-key=") => {
+                media.image_key = Some(arg.trim_start_matches("--image-api-key=").to_string());
+            }
+            _ if arg.starts_with("--image-api-base=") => {
+                media.image_base = Some(arg.trim_start_matches("--image-api-base=").to_string());
+            }
+            _ if arg.starts_with("--image-model=") => {
+                media.image_model = Some(arg.trim_start_matches("--image-model=").to_string());
+            }
+            _ if arg.starts_with("--video-api-key=") => {
+                media.video_key = Some(arg.trim_start_matches("--video-api-key=").to_string());
+            }
+            _ if arg.starts_with("--video-api-base=") => {
+                media.video_base = Some(arg.trim_start_matches("--video-api-base=").to_string());
+            }
+            _ if arg.starts_with("--video-model=") => {
+                media.video_model = Some(arg.trim_start_matches("--video-model=").to_string());
+            }
             _ => {
                 eprintln!("forge-anything mcp: unknown option '{arg}' (see --help)");
                 return ExitCode::from(1);
@@ -178,7 +223,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
 
-    let server = Server::new(source);
+    let server = Server::new(source, media);
     if http {
         // HTTP mode always needs a bearer token: the tools can read and
         // write files and run shell commands, so an unauthenticated
@@ -230,9 +275,10 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 impl Server {
-    pub(crate) fn new(source: Option<PathBuf>) -> Self {
+    pub(crate) fn new(source: Option<PathBuf>, media: MediaConfig) -> Self {
         Server {
             source,
+            media,
             state: Arc::new(Mutex::new(State::default())),
         }
     }
@@ -240,7 +286,100 @@ impl Server {
 
 pub(crate) struct Server {
     source: Option<PathBuf>,
+    media: MediaConfig,
     state: Arc<Mutex<State>>,
+}
+
+/// The image/video media configuration: the CLI flags for
+/// `image-generate` and `video-generate`, one per setting. A flag beats
+/// the matching environment variable; without either, the tools fall
+/// back to the documented defaults (and report not configured when the
+/// key is missing entirely).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct MediaConfig {
+    pub image_key: Option<String>,
+    pub image_base: Option<String>,
+    pub image_model: Option<String>,
+    pub video_key: Option<String>,
+    pub video_base: Option<String>,
+    pub video_model: Option<String>,
+}
+
+impl MediaConfig {
+    fn non_empty(value: &Option<String>) -> Option<String> {
+        value.as_ref().filter(|v| !v.trim().is_empty()).cloned()
+    }
+
+    fn key(
+        &self,
+        flag: &Option<String>,
+        flag_name: &str,
+        env_name: &str,
+        tool: &str,
+    ) -> Result<String, String> {
+        match Self::non_empty(flag).or_else(|| {
+            std::env::var(env_name)
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        }) {
+            Some(k) => Ok(k),
+            None => Err(format!(
+                "{tool} needs an API key: --{flag_name} or {env_name} in the environment"
+            )),
+        }
+    }
+
+    fn value(&self, flag: &Option<String>, env_name: &str, default: &str) -> String {
+        Self::non_empty(flag)
+            .or_else(|| {
+                std::env::var(env_name)
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+            })
+            .unwrap_or_else(|| default.to_string())
+    }
+
+    pub(crate) fn image_key(&self) -> Result<String, String> {
+        self.key(
+            &self.image_key,
+            "image-api-key",
+            "FORGE_IMAGE_API_KEY",
+            "image-generate",
+        )
+    }
+
+    pub(crate) fn image_base(&self) -> String {
+        self.value(
+            &self.image_base,
+            "FORGE_IMAGE_API_BASE",
+            "https://api.openai.com/v1",
+        )
+    }
+
+    pub(crate) fn image_model(&self) -> String {
+        self.value(&self.image_model, "FORGE_IMAGE_MODEL", "dall-e-3")
+    }
+
+    pub(crate) fn video_key(&self) -> Result<String, String> {
+        self.key(
+            &self.video_key,
+            "video-api-key",
+            "FORGE_VIDEO_API_KEY",
+            "video-generate",
+        )
+    }
+
+    pub(crate) fn video_base(&self) -> String {
+        self.value(
+            &self.video_base,
+            "FORGE_VIDEO_API_BASE",
+            "https://api.openai.com/v1",
+        )
+    }
+
+    pub(crate) fn video_model(&self) -> String {
+        self.value(&self.video_model, "FORGE_VIDEO_MODEL", "sora-2")
+    }
 }
 
 /// Mutable server state: the todo list, running shell tasks, and the
@@ -1043,20 +1182,18 @@ impl Server {
     }
 
     /// `image-generate`: generate an image from a prompt through an
-    /// OpenAI-compatible images endpoint. Needs `FORGE_IMAGE_API_KEY`
-    /// in the environment (and optionally `FORGE_IMAGE_API_BASE`,
-    /// default `https://api.openai.com/v1`, and `FORGE_IMAGE_MODEL`,
-    /// default `dall-e-3`). The image is saved to `output` (default: a
-    /// temp file) and the path is returned.
+    /// OpenAI-compatible images endpoint. Needs an API key, from
+    /// `--image-api-key` or `FORGE_IMAGE_API_KEY` in the environment
+    /// (and optionally `--image-api-base` / `FORGE_IMAGE_API_BASE`,
+    /// default `https://api.openai.com/v1`, and `--image-model` /
+    /// `FORGE_IMAGE_MODEL`, default `dall-e-3`). The image is saved to
+    /// `output` (default: a temp file) and the path is returned.
     fn tool_image_generate(&self, args: &Json) -> Result<String, String> {
         let prompt =
             arg_str(args, "prompt").ok_or("image-generate needs a 'prompt' argument (string)")?;
-        let key = std::env::var("FORGE_IMAGE_API_KEY").map_err(|_| {
-            "image-generate needs FORGE_IMAGE_API_KEY in the environment".to_string()
-        })?;
-        let base = std::env::var("FORGE_IMAGE_API_BASE")
-            .unwrap_or_else(|_| "https://api.openai.com/v1".to_string());
-        let model = std::env::var("FORGE_IMAGE_MODEL").unwrap_or_else(|_| "dall-e-3".to_string());
+        let key = self.media.image_key()?;
+        let base = self.media.image_base();
+        let model = self.media.image_model();
         let size = arg_str(args, "size").unwrap_or_else(|| "1024x1024".to_string());
         let body = json::obj(vec![
             ("model", Json::Str(model)),
@@ -1110,21 +1247,19 @@ impl Server {
     }
 
     /// `video-generate`: generate a video from a prompt through an
-    /// OpenAI-compatible videos endpoint. Needs `FORGE_VIDEO_API_KEY`
-    /// (and optionally `FORGE_VIDEO_API_BASE`, default
-    /// `https://api.openai.com/v1`, and `FORGE_VIDEO_MODEL`, default
-    /// `sora-2`). The job is created, polled until it finishes (up to
-    /// 10 minutes), and the video is saved to `output` (default: a temp
-    /// file).
+    /// OpenAI-compatible videos endpoint. Needs an API key, from
+    /// `--video-api-key` or `FORGE_VIDEO_API_KEY` (and optionally
+    /// `--video-api-base` / `FORGE_VIDEO_API_BASE`, default
+    /// `https://api.openai.com/v1`, and `--video-model` /
+    /// `FORGE_VIDEO_MODEL`, default `sora-2`). The job is created,
+    /// polled until it finishes (up to 10 minutes), and the video is
+    /// saved to `output` (default: a temp file).
     fn tool_video_generate(&self, args: &Json) -> Result<String, String> {
         let prompt =
             arg_str(args, "prompt").ok_or("video-generate needs a 'prompt' argument (string)")?;
-        let key = std::env::var("FORGE_VIDEO_API_KEY").map_err(|_| {
-            "video-generate needs FORGE_VIDEO_API_KEY in the environment".to_string()
-        })?;
-        let base = std::env::var("FORGE_VIDEO_API_BASE")
-            .unwrap_or_else(|_| "https://api.openai.com/v1".to_string());
-        let model = std::env::var("FORGE_VIDEO_MODEL").unwrap_or_else(|_| "sora-2".to_string());
+        let key = self.media.video_key()?;
+        let base = self.media.video_base();
+        let model = self.media.video_model();
         let size = arg_str(args, "size").unwrap_or_else(|| "1280x720".to_string());
         let body = json::obj(vec![
             ("model", Json::Str(model)),
@@ -2324,7 +2459,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "image-generate",
-            "Generate an image from a prompt (OpenAI-compatible images endpoint). Needs FORGE_IMAGE_API_KEY (optional FORGE_IMAGE_API_BASE, default https://api.openai.com/v1, and FORGE_IMAGE_MODEL, default dall-e-3).",
+            "Generate an image from a prompt (OpenAI-compatible images endpoint). Needs an API key: --image-api-key or FORGE_IMAGE_API_KEY (optional --image-api-base / FORGE_IMAGE_API_BASE, default https://api.openai.com/v1, and --image-model / FORGE_IMAGE_MODEL, default dall-e-3).",
             vec![
                 ("prompt", str_prop("The image prompt.")),
                 ("size", str_prop("Image size, e.g. '1024x1024' (default).")),
@@ -2337,7 +2472,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "video-generate",
-            "Generate a video from a prompt (OpenAI-compatible videos endpoint). Needs FORGE_VIDEO_API_KEY (optional FORGE_VIDEO_API_BASE, default https://api.openai.com/v1, and FORGE_VIDEO_MODEL, default sora-2).",
+            "Generate a video from a prompt (OpenAI-compatible videos endpoint). Needs an API key: --video-api-key or FORGE_VIDEO_API_KEY (optional --video-api-base / FORGE_VIDEO_API_BASE, default https://api.openai.com/v1, and --video-model / FORGE_VIDEO_MODEL, default sora-2).",
             vec![
                 ("prompt", str_prop("The video prompt.")),
                 ("size", str_prop("Video size, e.g. '1280x720' (default).")),
@@ -2665,6 +2800,20 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
                         when there is none, the CLI generates and saves one)\n\
        --public-url <u> Base URL the OAuth metadata advertises\n\
                         (default: derived from each request)\n\
+       --image-api-key <k>\n\
+                       API key for image-generate (or FORGE_IMAGE_API_KEY)\n\
+       --image-api-base <u>\n\
+                       Base URL for image-generate (or FORGE_IMAGE_API_BASE;\n\
+                       default https://api.openai.com/v1)\n\
+       --image-model <m> Model for image-generate (or FORGE_IMAGE_MODEL;\n\
+                       default dall-e-3)\n\
+       --video-api-key <k>\n\
+                       API key for video-generate (or FORGE_VIDEO_API_KEY)\n\
+       --video-api-base <u>\n\
+                       Base URL for video-generate (or FORGE_VIDEO_API_BASE;\n\
+                       default https://api.openai.com/v1)\n\
+       --video-model <m> Model for video-generate (or FORGE_VIDEO_MODEL;\n\
+                       default sora-2)\n\
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
