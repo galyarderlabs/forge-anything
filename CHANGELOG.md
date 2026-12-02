@@ -2,6 +2,11 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.9.0] - 2026-12-02
+### Changed
+- **Skills, agents, and commands moved from the project root into `docs/`.** Galih's call: no project keeps that content at the root, and `docs/` is where the content already lives (the departments were there all along). The repo and the scaffold now carry `docs/skills/` (176, 37 curated), `docs/agents/` (54 folders + 54 flat renders), and `docs/commands/` (30 `.md`); the MCP source markers, the scaffold copy, the embedded bundle, the Claude/Codex/Cursor plugin manifests (`skills` and `commands` paths), the Hermes plugin's directory lookup, the sync scripts, the tests, and the CI layout assertions all follow the new paths. The scaffold still ships 246 files.
+- **The MCP session-info tool is renamed from `opencode` to `forge`.** The name was inherited from the ported OpenCode tool set; the server's own info tool now carries Forge's name. Breaking for anything that called the tool as `opencode`. The other 23 OpenCode tools keep their names.
+
 ## [4.8.2] - 2026-12-02
 ### Fixed
 - **4.8.1 shipped 162 phantom subagents.** Removing the manifest `agents` key let Claude's recursive scan of `agents/` register every agent folder's SOUL.md, README.md and MEMORY.md as subagents (`forge-anything:<slug>:SOUL` etc.) — `claude plugin validate` showed 216 agents instead of 54. The manifest now lists the 54 renders explicitly again, this time at `./agents/<slug>.md`, and the explicit list replaces the scan: validate shows exactly 54 agents, 0 phantoms. The list also covers the folder's files, so the `/plugins` ignored-folder warning stays gone (proven in a clean-config install canary: plugin enabled, no agents note). `scripts/sync-agents.py` owns the list and fails `--check` on drift.
