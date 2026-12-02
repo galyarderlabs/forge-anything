@@ -104,12 +104,21 @@ fn scaffold_produces_a_ready_repo() {
         "stdout: {stdout}"
     );
 
-    // Top-level docs.
+    // Top-level docs. AGENTS.md and WORKFLOW.md are the generic
+    // templates, not the repo's own files (which describe Forge
+    // Anything itself: its 176 skills, its crates, its roadmap).
     assert_file(&target.join("README.md"));
     assert_file(&target.join("AGENTS.md"));
     assert_file(&target.join("WORKFLOW.md"));
     assert_file(&target.join(".gitignore"));
     assert_file(&target.join("skills.json"));
+    for doc in ["AGENTS.md", "WORKFLOW.md"] {
+        let contents = fs::read_to_string(target.join(doc)).expect("read doc");
+        assert!(
+            !contents.contains("Forge Anything"),
+            "seeded {doc} must be the generic template, not the repo's own file"
+        );
+    }
 
     // Curated skills, whole directories with their SKILL.md, in the
     // canonical root copy and in the places harnesses natively look:

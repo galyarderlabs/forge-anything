@@ -2,6 +2,9 @@
 //!
 //! What lands in the target directory:
 //! - `README.md`, `AGENTS.md`, `WORKFLOW.md`, `.gitignore`, `skills.json`
+//!   (`AGENTS.md` and `WORKFLOW.md` come from the generic templates in
+//!   `docs/templates/`, not from the repo's own files, which describe
+//!   Forge Anything itself)
 //! - `skills/<curated>/` - the curated skills, copied whole from the source
 //! - `agents/<curated>/` - the curated agents (SOUL.md + MEMORY.md + README.md)
 //! - `commands/` - all slash commands (`.md` source plus the Antigravity
@@ -98,12 +101,20 @@ pub fn scaffold(
     };
 
     // --- Top-level docs -------------------------------------------------
-    copy_file(source.join("AGENTS.md"), target.join("AGENTS.md"), &mut s)?;
-    copy_file(
-        source.join("WORKFLOW.md"),
-        target.join("WORKFLOW.md"),
-        &mut s,
-    )?;
+    // AGENTS.md and WORKFLOW.md come from the generic templates, not
+    // from the repo's own files: the repo's versions describe Forge
+    // Anything itself (its 176 skills, its crates, its roadmap), which
+    // a new project does not have.
+    let agents_template = source.join("docs/templates").join("AGENTS.md Template.md");
+    if agents_template.is_file() {
+        copy_file(agents_template, target.join("AGENTS.md"), &mut s)?;
+    }
+    let workflow_template = source
+        .join("docs/templates")
+        .join("WORKFLOW.md Template.md");
+    if workflow_template.is_file() {
+        copy_file(workflow_template, target.join("WORKFLOW.md"), &mut s)?;
+    }
     write_file(target.join("README.md"), &readme(&name), &mut s)?;
     write_file(target.join(".gitignore"), GITIGNORE, &mut s)?;
     write_file(target.join("skills.json"), &skills_manifest(), &mut s)?;
