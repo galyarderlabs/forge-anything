@@ -29,9 +29,13 @@
 //!
 //! The server is local only by default: it never listens on a port. The
 //! web tools fetch through the local `curl` binary, and the image/video
-//! tools need an API key in the environment (`FORGE_IMAGE_API_KEY` /
-//! `FORGE_VIDEO_API_KEY`); without one they return a clear error naming
-//! what is missing. `forge-anything deploy` puts the server on the
+//! tools need an API key in the environment. The image/video tools each
+//! take their key (`FORGE_IMAGE_API_KEY` / `FORGE_VIDEO_API_KEY`), an
+//! optional base URL (`FORGE_IMAGE_API_BASE` / `FORGE_VIDEO_API_BASE`,
+//! default `https://api.openai.com/v1`), and an optional model
+//! (`FORGE_IMAGE_MODEL`, default `dall-e-3` / `FORGE_VIDEO_MODEL`,
+//! default `sora-2`); without a key they return a clear error naming
+//! what is missing. See `docs/MCP.md` for where to set them.
 //! internet for any user through their own Cloudflare account; see
 //! `docs/DEPLOY.md`.
 //!
@@ -2320,7 +2324,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "image-generate",
-            "Generate an image from a prompt (OpenAI-compatible images endpoint). Needs FORGE_IMAGE_API_KEY.",
+            "Generate an image from a prompt (OpenAI-compatible images endpoint). Needs FORGE_IMAGE_API_KEY (optional FORGE_IMAGE_API_BASE, default https://api.openai.com/v1, and FORGE_IMAGE_MODEL, default dall-e-3).",
             vec![
                 ("prompt", str_prop("The image prompt.")),
                 ("size", str_prop("Image size, e.g. '1024x1024' (default).")),
@@ -2333,7 +2337,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "video-generate",
-            "Generate a video from a prompt (OpenAI-compatible videos endpoint). Needs FORGE_VIDEO_API_KEY.",
+            "Generate a video from a prompt (OpenAI-compatible videos endpoint). Needs FORGE_VIDEO_API_KEY (optional FORGE_VIDEO_API_BASE, default https://api.openai.com/v1, and FORGE_VIDEO_MODEL, default sora-2).",
             vec![
                 ("prompt", str_prop("The video prompt.")),
                 ("size", str_prop("Video size, e.g. '1280x720' (default).")),

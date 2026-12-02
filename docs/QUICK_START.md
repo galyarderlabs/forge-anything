@@ -144,6 +144,13 @@ forge-anything mcp --http --port 8931
 # then: listening on http://127.0.0.1:8931/mcp (bearer token required)
 ```
 
+`image-generate` / `video-generate` need their keys in the shell
+before you start the server (see [docs/MCP.md](MCP.md), "Image and
+video"): `FORGE_IMAGE_API_KEY` / `FORGE_VIDEO_API_KEY`, with optional
+`_BASE` (default `https://api.openai.com/v1`) and `_MODEL` for each.
+Without the key the tool reports not configured — the rest of the
+server works fine.
+
 ```bash
 # terminal 2: read the token the server saved
 TOKEN=$(cat ~/.config/forge-anything/mcp-token)

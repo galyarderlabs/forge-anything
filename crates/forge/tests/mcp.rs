@@ -29,18 +29,26 @@ fn run_session(requests: &[&str]) -> Vec<String> {
     run_session_cwd(requests, &repo_root())
 }
 
-/// Run one MCP session with the server's working directory set to `cwd`.
+/// Run one MCP session with the server's working directory set to `cwd`
+/// and extra environment variables set on the server process.
 /// The server resolves its source by walking up from the working
 /// directory, so a scaffolded project wins over the checkout next to the
 /// binary and over the embedded bundle.
 fn run_session_cwd(requests: &[&str], cwd: &Path) -> Vec<String> {
-    let mut child = Command::new(forge_bin())
-        .arg("mcp")
-        .current_dir(cwd)
-        // The image/video error-path tests need the keys absent, whatever
-        // the developer's environment holds.
-        .env_remove("FORGE_IMAGE_API_KEY")
-        .env_remove("FORGE_VIDEO_API_KEY")
+    run_session_cwd_env(requests, cwd, &[])
+}
+
+fn run_session_cwd_env(requests: &[&str], cwd: &Path, extra_env: &[(&str, &str)]) -> Vec<String> {
+    let mut cmd = Command::new(forge_bin());
+    cmd.arg("mcp").current_dir(cwd);
+    // The image/video error-path tests need the keys absent, whatever
+    // the developer's environment holds.
+    cmd.env_remove("FORGE_IMAGE_API_KEY")
+        .env_remove("FORGE_VIDEO_API_KEY");
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1060,5 +1068,236 @@ fn mcp_server_reads_the_project_it_runs_inside() {
         !list.contains("exchange-data"),
         "project list_skills must not include the bundle-only exchange-data skill: {list}"
     );
+    let _ = fs::remove_dir_all(&work);
+}
+
+/// One canned route for the fake media endpoint: (method, path, HTTP
+/// status, body, content type).
+type MediaRoute = (&'static str, &'static str, u16, Vec<u8>, &'static str);
+
+/// A fake OpenAI-compatible media endpoint on loopback, for proving that
+/// image-generate/video-generate use the configured base URL. Serves the
+/// routes by (method, path); exits after `expected` requests or a 30s
+/// deadline so a failing tool cannot hang the test. Returns the base URL
+/// (`http://127.0.0.1:<port>/v1`) and the server thread.
+fn fake_media_server(
+    routes: Vec<MediaRoute>,
+    expected: usize,
+) -> (String, std::thread::JoinHandle<()>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake media server");
+        let port = listener.local_addr().expect("fake port").port();
+        tx.send(port).expect("send fake port");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let start = std::time::Instant::now();
+        let mut handled = 0;
+        while handled < expected && start.elapsed().as_secs() < 30 {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream
+                        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                        .ok();
+                    let mut buf: Vec<u8> = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let mut header_end: Option<usize> = None;
+                    while header_end.is_none() {
+                        match stream.read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                buf.extend_from_slice(&chunk[..n]);
+                                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    header_end = Some(pos + 4);
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let Some(end) = header_end else { continue };
+                    let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+                    let mut parts = head.split_whitespace();
+                    let method = parts.next().unwrap_or("").to_string();
+                    let path = parts.next().unwrap_or("").to_string();
+                    // Read the request body (Content-Length) so curl's
+                    // whole request is consumed before we answer.
+                    let content_len: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse().ok())
+                        })
+                        .unwrap_or(0);
+                    while buf.len() < end + content_len {
+                        match stream.read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                            Err(_) => break,
+                        }
+                    }
+                    let (status, body, ctype) = routes
+                        .iter()
+                        .find(|(m, p, _, _, _)| *m == method && *p == path)
+                        .map(|(_, _, s, b, c)| (*s, b.clone(), *c))
+                        .unwrap_or_else(|| {
+                            (
+                                404,
+                                br#"{"error":"no such route"}"#.to_vec(),
+                                "application/json",
+                            )
+                        });
+                    let resp = format!(
+                        "HTTP/1.1 {status} OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.write_all(&body);
+                    let _ = stream.flush();
+                    handled += 1;
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let port = rx.recv().expect("fake port");
+    (format!("http://127.0.0.1:{port}/v1"), handle)
+}
+
+/// A 1x1 transparent PNG, base64 (68 bytes decoded).
+const TINY_PNG_B64: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+#[test]
+fn mcp_image_generate_uses_configured_base_url() {
+    // The config question, answered by a live call: the key and the base
+    // URL come from FORGE_IMAGE_API_KEY / FORGE_IMAGE_API_BASE, and the
+    // tool posts to {base}/images/generations. A fake endpoint on
+    // loopback proves the base URL is honored (the default would hit
+    // api.openai.com, which this test never touches).
+    let work = std::env::temp_dir().join(format!("forge-mcp-image-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).expect("make temp dir");
+    let out = work.join("out.png");
+    let body = format!("{{\"data\":[{{\"b64_json\":\"{TINY_PNG_B64}\"}}]}}").into_bytes();
+    let (base, server) = fake_media_server(
+        vec![(
+            "POST",
+            "/v1/images/generations",
+            200,
+            body,
+            "application/json",
+        )],
+        1,
+    );
+    let args = format!(
+        "{{\"prompt\":\"a red circle\",\"output\":\"{}\"}}",
+        out.to_string_lossy().replace('\\', "\\\\")
+    );
+    let requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        tool_call(2, "image-generate", &args),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &repo_root(),
+        &[
+            ("FORGE_IMAGE_API_KEY", "test-key"),
+            ("FORGE_IMAGE_API_BASE", &base),
+        ],
+    );
+    assert_eq!(
+        lines.len(),
+        2,
+        "one response per request except the notification"
+    );
+    assert!(
+        lines[1].contains("saved 68 bytes"),
+        "image-generate must save the fake PNG: {}",
+        lines[1]
+    );
+    let bytes = fs::read(&out).expect("saved image exists");
+    assert_eq!(bytes.len(), 68, "saved PNG is 68 bytes");
+    assert_eq!(&bytes[..4], b"\x89PNG", "saved file is a PNG");
+    server.join().expect("fake server exits");
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+fn mcp_video_generate_uses_configured_base_url() {
+    // Same proof for video: create the job, poll until completed (the
+    // tool sleeps 10s before the first poll, so this test takes ~10s),
+    // download the content. The fake endpoint serves all three calls.
+    let work = std::env::temp_dir().join(format!("forge-mcp-video-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).expect("make temp dir");
+    let out = work.join("out.mp4");
+    let (base, server) = fake_media_server(
+        vec![
+            (
+                "POST",
+                "/v1/videos",
+                200,
+                br#"{"id":"job-1"}"#.to_vec(),
+                "application/json",
+            ),
+            (
+                "GET",
+                "/v1/videos/job-1",
+                200,
+                br#"{"status":"completed"}"#.to_vec(),
+                "application/json",
+            ),
+            (
+                "GET",
+                "/v1/videos/job-1/content",
+                200,
+                b"fake-video-bytes".to_vec(),
+                "video/mp4",
+            ),
+        ],
+        3,
+    );
+    let args = format!(
+        "{{\"prompt\":\"a cat walking\",\"output\":\"{}\"}}",
+        out.to_string_lossy().replace('\\', "\\\\")
+    );
+    let requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        tool_call(2, "video-generate", &args),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &repo_root(),
+        &[
+            ("FORGE_VIDEO_API_KEY", "test-key"),
+            ("FORGE_VIDEO_API_BASE", &base),
+        ],
+    );
+    assert_eq!(
+        lines.len(),
+        2,
+        "one response per request except the notification"
+    );
+    assert!(
+        lines[1].contains("saved 16 bytes"),
+        "video-generate must save the fake video: {}",
+        lines[1]
+    );
+    let bytes = fs::read(&out).expect("saved video exists");
+    assert_eq!(
+        bytes, b"fake-video-bytes",
+        "saved video is the fake content"
+    );
+    server.join().expect("fake server exits");
     let _ = fs::remove_dir_all(&work);
 }

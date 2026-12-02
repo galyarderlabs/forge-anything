@@ -27,7 +27,7 @@ Nothing is silently missing.
 | Skills | `.claude/skills/` | `.omp/skills/`, `.agents/skills/` | `.agents/skills/` | `.agents/skills/`, `.cursor/skills/` | `.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/` | native loader |
 | Agents | `.claude/agents/` via manifest | `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` + config injection | `.github/agents/` project files | `/agent` command via `delegate_task` |
 | Commands | `commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | none verified (via MCP + skills) | `.opencode/commands/` | extension `joinSession` | `ctx.register_command` |
-| Hooks | `hooks/hooks.json` | extension lifecycle | `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
+| Hooks | `hooks/hooks.json` | extension lifecycle | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
 | MCP | `.mcp.json` | root `mcp.json` | inline in plugin | `mcp.json` via manifest | `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
 | CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same |
 
@@ -40,11 +40,23 @@ extension is needed; Hermes has no agent registry, so the plugin's
 `/agent` command spawns them through `delegate_task`, the native
 subagent mechanism.
 
-Gaps, stated plainly: Codex hooks ship in `.codex/hooks.json`
-(SessionStart runs `hooks/session-start codex`) and firing them live
-is proven: 29 Nov 2026 the TUI canary answered FORGE-BOOTSTRAP-SEEN
-after the `hooks.json` contract fix. Note that `codex exec` never
-fires SessionStart hooks, so canary runs must use the interactive TUI.
+Gaps, stated plainly: the Codex SessionStart hook now lives in the
+plugin, not the scaffold: `.codex-plugin/plugin.json` points at
+`hooks/hooks-codex.json`, which runs `bash "${PLUGIN_ROOT}/hooks/session-start" codex`
+(the command runs with the session cwd, so the script is addressed
+through the `PLUGIN_ROOT` env var Codex sets for plugin hook commands;
+the script reads the bootstrap from the plugin root itself). The
+manifest entry also matters for what it prevents: without any `hooks`
+entry Codex auto-discovers `hooks/hooks.json` at the plugin root,
+which is the Claude Code hook (it runs the Windows `run-hook.cmd`),
+so the entry is what keeps the two apart — an empty `"hooks": {}`
+would suppress the hook entirely, and that is what the manifest
+carried before this change. The project hook `.codex/hooks.json` (same
+script, same matcher) is the repo's own, for Codex sessions inside
+this repo; firing it live is proven: 29 Nov 2026 the TUI canary
+answered FORGE-BOOTSTRAP-SEEN after the `hooks.json` contract fix.
+Note that `codex exec` never fires SessionStart hooks, so canary runs
+must use the interactive TUI.
 Antigravity agents ship at workspace scope only
 (`.agents/agents/<slug>/agent.md`, rendered in the repo for the plugin): the plugin manifest has no
 agents path field, and the only plugin-root agents dir collides with
@@ -238,7 +250,8 @@ Silo/
 ├── .omp/agents/         # Pi / OMP core project agents (task tool)
 ├── .github/agents/     # Copilot CLI project agents
 ├── .agents/agents/     # Antigravity workspace agents (<slug>/agent.md)
-├── .codex/hooks.json    # Codex SessionStart hook
+├── .codex/hooks.json    # Codex SessionStart hook (this repo's own project hook)
+├── hooks/hooks-codex.json # Codex plugin SessionStart hook (manifest entry; the scaffold ships no hook)
 ├── hooks/session-start  # SessionStart script (Claude, Codex, Antigravity)
 ├── .opencode/commands/ # OpenCode command files
 ├── .cursor/commands/   # Cursor command files

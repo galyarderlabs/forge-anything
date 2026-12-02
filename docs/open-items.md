@@ -226,9 +226,16 @@ GitHub issues, and Galih's calls.
 - [ ] Codex SessionStart bootstrap has no home in the scaffold anymore
   (2 Dec 2026: the scaffold is the project, nothing harness-specific, so
   `.codex/hooks.json` + `hooks/session-start` no longer ship in it). The
-  bootstrap's proper home is the Codex plugin (`.codex-plugin/plugin.json`
-  has a `hooks` field, currently empty), but the hook command path and the
-  plugin's hook execution directory are unverified, so no wiring is
-  guessed here. A Codex session in a scaffolded project still gets the
-  MCP (via the plugin) but no automatic bootstrap injection until this
-  lands.
+  wiring is written per the Codex docs and source (`.codex-plugin/plugin.json`
+  points at `hooks/hooks-codex.json`, which runs
+  `bash "${PLUGIN_ROOT}/hooks/session-start" codex`; the manifest entry
+  also stops Codex auto-discovering `hooks/hooks.json`, which is the
+  Claude Code hook). The hook file's format is proven: the same content
+  as a project hook registers and runs (canary 2 Dec: it fired and
+  failed with exit 127 only because `${PLUGIN_ROOT}` is unset for
+  project hooks, which is expected). BUT the plugin hook does not
+  register yet: a Codex session with the plugin installed shows
+  SessionStart Installed 0 in `/hooks`. Suspect: the plugin was
+  installed from the pre-change copy and the manifest is cached from
+  install time; a reinstall from the committed repo is the next test.
+  The project hook `.codex/hooks.json` stays as this repo's own.

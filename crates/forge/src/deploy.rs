@@ -439,9 +439,18 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    if let Err(e) = write_env_file(&env_path, &mcp_token, tunnel_token.as_deref()) {
+    let media = media_env();
+    if let Err(e) = write_env_file(&env_path, &mcp_token, tunnel_token.as_deref(), &media) {
         eprintln!("forge-anything deploy: {e}");
         return ExitCode::from(1);
+    }
+    if !media.is_empty() {
+        let names: Vec<&str> = media.iter().map(|(n, _)| n.as_str()).collect();
+        println!(
+            "image/video keys from this shell were written to {} ({}); the deployed server can use image-generate/video-generate.",
+            env_path.display(),
+            names.join(", ")
+        );
     }
 
     println!("MCP is live at https://{}/mcp", args.domain);
@@ -600,6 +609,21 @@ fn print_dry_run(args: &DeployArgs) {
         "[dry-run] the MCP server runs as: forge-anything mcp --http --host {} --port {} --public-url https://{}",
         args.host, args.port, args.domain
     );
+    let media = media_env();
+    if media.is_empty() {
+        println!(
+            "[dry-run] no image/video keys in this shell; the deployed server's image-generate/video-generate will report not configured until FORGE_IMAGE_API_KEY / FORGE_VIDEO_API_KEY are set (set them in the shell and redeploy, or edit {} and restart the service).",
+            env_path(&args.name)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "the deploy env file".to_string())
+        );
+    } else {
+        let names: Vec<&str> = media.iter().map(|(n, _)| n.as_str()).collect();
+        println!(
+            "[dry-run] image/video keys found in this shell ({}) will be written to the deploy env file, so the deployed server can use image-generate/video-generate.",
+            names.join(", ")
+        );
+    }
 }
 
 /// Start the MCP server and cloudflared side by side, returning both
@@ -893,7 +917,12 @@ fn env_path(name: &str) -> Result<PathBuf, String> {
     Ok(config_dir()?.join(format!("deploy-{name}.env")))
 }
 
-fn write_env_file(path: &Path, mcp_token: &str, tunnel_token: Option<&str>) -> Result<(), String> {
+fn write_env_file(
+    path: &Path,
+    mcp_token: &str,
+    tunnel_token: Option<&str>,
+    media: &[(String, String)],
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
@@ -901,6 +930,13 @@ fn write_env_file(path: &Path, mcp_token: &str, tunnel_token: Option<&str>) -> R
     let mut text = format!("FORGE_MCP_TOKEN={mcp_token}\n");
     if let Some(t) = tunnel_token {
         text.push_str(&format!("TUNNEL_TOKEN={t}\n"));
+    }
+    // The image/video keys, when set in the shell that runs the deploy:
+    // a systemd service does not inherit that shell, so without this the
+    // deployed server's image-generate/video-generate would report not
+    // configured. Values are never printed; only the names are.
+    for (name, value) in media {
+        text.push_str(&format!("{name}={value}\n"));
     }
     fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     #[cfg(unix)]
@@ -910,6 +946,34 @@ fn write_env_file(path: &Path, mcp_token: &str, tunnel_token: Option<&str>) -> R
     }
     Ok(())
 }
+
+/// The image/video configuration in this shell, as (name, value) pairs
+/// for the deploy env file. Only set, non-empty values pass through;
+/// an empty value would make the tool send an empty key and fail with
+/// 401, which is worse than the clear "not configured" error.
+fn media_env() -> Vec<(String, String)> {
+    MEDIA_ENV_VARS
+        .iter()
+        .filter_map(|name| {
+            env::var(name)
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(|v| (name.to_string(), v))
+        })
+        .collect()
+}
+
+/// The image/video environment variables the MCP server reads, in the
+/// order the tools document them: key, base URL, model, for each of
+/// image and video.
+const MEDIA_ENV_VARS: &[&str] = &[
+    "FORGE_IMAGE_API_KEY",
+    "FORGE_IMAGE_API_BASE",
+    "FORGE_IMAGE_MODEL",
+    "FORGE_VIDEO_API_KEY",
+    "FORGE_VIDEO_API_BASE",
+    "FORGE_VIDEO_MODEL",
+];
 
 /// The systemd user unit dir: `$XDG_CONFIG_HOME/systemd/user` or
 /// `~/.config/systemd/user`.
@@ -1566,13 +1630,47 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("make temp dir");
         let path = dir.join("deploy-test.env");
-        write_env_file(&path, "mcp-secret", Some("tunnel-secret")).expect("write env");
+        write_env_file(&path, "mcp-secret", Some("tunnel-secret"), &[]).expect("write env");
         let text = fs::read_to_string(&path).expect("read env");
         assert!(text.contains("FORGE_MCP_TOKEN=mcp-secret"), "{text}");
         assert!(text.contains("TUNNEL_TOKEN=tunnel-secret"), "{text}");
-        write_env_file(&path, "mcp-secret", None).expect("rewrite env");
+        write_env_file(&path, "mcp-secret", None, &[]).expect("rewrite env");
         let text = fs::read_to_string(&path).expect("read env");
         assert!(!text.contains("TUNNEL_TOKEN"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn env_file_passes_media_keys_through() {
+        // The deployed MCP service reads only this env file, so the
+        // image/video keys set in the deploy shell must land here, or
+        // the deployed server's image-generate/video-generate report
+        // not configured.
+        let dir =
+            std::env::temp_dir().join(format!("forge-deploy-test-media-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        let path = dir.join("deploy-test.env");
+        let media = vec![
+            ("FORGE_IMAGE_API_KEY".to_string(), "img-key".to_string()),
+            (
+                "FORGE_IMAGE_API_BASE".to_string(),
+                "https://img.example.com/v1".to_string(),
+            ),
+            ("FORGE_VIDEO_API_KEY".to_string(), "vid-key".to_string()),
+        ];
+        write_env_file(&path, "mcp-secret", None, &media).expect("write env");
+        let text = fs::read_to_string(&path).expect("read env");
+        assert!(text.contains("FORGE_IMAGE_API_KEY=img-key"), "{text}");
+        assert!(
+            text.contains("FORGE_IMAGE_API_BASE=https://img.example.com/v1"),
+            "{text}"
+        );
+        assert!(text.contains("FORGE_VIDEO_API_KEY=vid-key"), "{text}");
+        write_env_file(&path, "mcp-secret", None, &[]).expect("rewrite env");
+        let text = fs::read_to_string(&path).expect("read env");
+        assert!(!text.contains("FORGE_IMAGE_API_KEY"), "{text}");
+        assert!(!text.contains("FORGE_VIDEO_API_KEY"), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -53,6 +53,18 @@ The command:
    writes the cloudflared config to
    `~/.config/forge-anything/cloudflared-<name>.yml`, and the tokens
    to `~/.config/forge-anything/deploy-<name>.env` (mode 0600).
+   The env file also carries the image/video keys when they are set
+   in the shell you deploy from (`FORGE_IMAGE_API_KEY`,
+   `FORGE_IMAGE_API_BASE`, `FORGE_IMAGE_MODEL`,
+   `FORGE_VIDEO_API_KEY`, `FORGE_VIDEO_API_BASE`,
+   `FORGE_VIDEO_MODEL`) — a systemd service does not inherit your
+   shell, so without this the deployed server's `image-generate` /
+   `video-generate` would report not configured. `deploy --dry-run`
+   says which ones it found (names only, never values). To change
+   them later, edit the env file and restart the MCP service
+   (`systemctl --user restart forge-anything-mcp`), or set them in
+   the shell and redeploy. The full image/video reference is in
+   `docs/MCP.md`.
 6. Installs and starts two systemd user services (the MCP server
    and the tunnel), so the MCP keeps running after the terminal
    closes and across reboots.

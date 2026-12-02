@@ -207,8 +207,8 @@ on top of that set.
 | --- | --- |
 | `webfetch` | Fetch one http(s) URL as text (through the local `curl` binary). Needs `url`. |
 | `websearch` | Search the web (DuckDuckGo's HTML endpoint, through `curl`). Up to 10 results. Needs `query`. |
-| `image-generate` | Generate an image from a prompt (OpenAI-compatible images endpoint). Needs `prompt` and `FORGE_IMAGE_API_KEY`. |
-| `video-generate` | Generate a video from a prompt (OpenAI-compatible videos endpoint). Needs `prompt` and `FORGE_VIDEO_API_KEY`. |
+| `image-generate` | Generate an image from a prompt (OpenAI-compatible images endpoint). Needs `prompt` and `FORGE_IMAGE_API_KEY` (see Image and video below). |
+| `video-generate` | Generate a video from a prompt (OpenAI-compatible videos endpoint). Needs `prompt` and `FORGE_VIDEO_API_KEY` (see Image and video below). |
 
 ### Agents, session, and workflow (OpenCode set)
 
@@ -245,9 +245,62 @@ on top of that set.
   endpoint, which some networks block with a bot challenge; when that
   happens the tool returns a clean error saying so.
 - **Image and video need keys:** `image-generate` and `video-generate`
-  call an OpenAI-compatible endpoint. Set `FORGE_IMAGE_API_KEY` /
-  `FORGE_VIDEO_API_KEY` (with optional `_BASE` / `_MODEL` for each);
-  without the key the tool reports that it is not configured.
+  call an OpenAI-compatible endpoint. Without the key the tool reports
+  that it is not configured.
+
+## Image and video
+
+Both tools call an OpenAI-compatible endpoint, so any provider that
+speaks that shape works — OpenAI itself, or your own gateway. There is
+no CLI flag and no config file for this; the tools read six environment
+variables from the server process, on every call:
+
+| Variable | What it sets | Default |
+| --- | --- | --- |
+| `FORGE_IMAGE_API_KEY` | The key `image-generate` sends | — (required; without it the tool reports not configured) |
+| `FORGE_IMAGE_API_BASE` | The base URL `image-generate` posts to | `https://api.openai.com/v1` |
+| `FORGE_IMAGE_MODEL` | The model `image-generate` asks for | `dall-e-3` |
+| `FORGE_VIDEO_API_KEY` | The key `video-generate` sends | — (required; without it the tool reports not configured) |
+| `FORGE_VIDEO_API_BASE` | The base URL `video-generate` posts to | `https://api.openai.com/v1` |
+| `FORGE_VIDEO_MODEL` | The model `video-generate` asks for | `sora-2` |
+
+The base URL is the whole endpoint prefix: the image tool posts to
+`{base}/images/generations`, the video tool posts to `{base}/videos`,
+polls `{base}/videos/{job}` until it completes (up to 10 minutes),
+then downloads `{base}/videos/{job}/content`. A trailing slash on the
+base URL is tolerated. The image is saved to `output` when given, else
+a temp file; same for the video.
+
+Where to set them depends on how the server runs:
+
+- **Local server or a harness plugin:** export them in the shell
+  before starting the server (`forge-anything mcp`) or before launching
+  the harness — the server inherits them from the process that started
+  it, and a plugin's server inherits them from the harness. Example,
+  pointing both tools at your own OpenAI-compatible gateway:
+
+  ```bash
+  export FORGE_IMAGE_API_KEY="<redacted>"
+  export FORGE_IMAGE_API_BASE="http://127.0.0.1:20128/v1"
+  export FORGE_IMAGE_MODEL="your-image-model"
+  export FORGE_VIDEO_API_KEY="<redacted>"
+  export FORGE_VIDEO_API_BASE="http://127.0.0.1:20128/v1"
+  export FORGE_VIDEO_MODEL="your-video-model"
+  forge-anything mcp --http --port 8931
+  ```
+
+  The model names above are placeholders — use whatever image/video
+  model your endpoint actually serves.
+
+- **Deployed server (`forge-anything deploy`):** a systemd service
+  does not inherit your shell, so `deploy` copies any of the six
+  variables that are set in the shell you deploy from into the
+  deploy env file (`~/.config/forge-anything/deploy-<name>.env`, mode
+  0600), and the service reads it. `deploy --dry-run` says which ones
+  it found (names only, never values). To change them later, edit that
+  env file and restart the service (`systemctl --user restart
+  forge-anything-mcp`), or set them in the shell and redeploy. See
+  `docs/DEPLOY.md`.
 - **Resources:** besides the tools, the server serves
   `forge://skills/<name>`, `forge://commands/<name>`, and
   `forge://agents/<slug>` through `mcp-resource`.

@@ -5,7 +5,7 @@
     },
     "description": "Forge anything with AI agents.",
     "homepage": "https://github.com/galyarderlabs/forge-anything",
-    "hooks": {},
+    "hooks": "./hooks/hooks-codex.json",
     "interface": {
         "capabilities": [
             "Interactive",
