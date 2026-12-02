@@ -2,6 +2,10 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.10.0] - 2026-12-02
+### Changed
+- **Skills, agents, and commands now live in `.agents/`, not `docs/`.** Galih's call, hours after 4.9.0 moved them into `docs/`: a project has no business carrying agents, skills, and commands, and `skills.json` has no business in a project at all. The repo now carries `.agents/skills/` (176), `.agents/agents/` (54 folders, each SOUL.md + MEMORY.md + README.md + the Antigravity `agent.md`, plus the 54 flat renders for Claude Code), and `.agents/commands/` (30 `.md` + `.toml` renders + `rendered.json`); `docs/` keeps only real docs. The MCP reads them in three layers — the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary — merging by name with first-wins dedup, so a project's own skill overrides the library and the library is still served when there is no project. The scaffold ships none of it: a fresh project is 43 files (docs structure, departments, the empty `.agents/` layout with three `.gitkeep` files), no `skills.json`, no curated copies. The sync scripts, the plugin manifests (Claude/Codex/Cursor/Hermes), the tests, and the CI layout assertions all follow the new paths; the curated-lists code is deleted. Breaking for anything that read the 4.9.0 `docs/skills|agents|commands` paths or a project `skills.json`.
+
 ## [4.9.0] - 2026-12-02
 ### Changed
 - **Skills, agents, and commands moved from the project root into `docs/`.** Galih's call: no project keeps that content at the root, and `docs/` is where the content already lives (the departments were there all along). The repo and the scaffold now carry `docs/skills/` (176, 37 curated), `docs/agents/` (54 folders + 54 flat renders), and `docs/commands/` (30 `.md`); the MCP source markers, the scaffold copy, the embedded bundle, the Claude/Codex/Cursor plugin manifests (`skills` and `commands` paths), the Hermes plugin's directory lookup, the sync scripts, the tests, and the CI layout assertions all follow the new paths. The scaffold still ships 246 files.
