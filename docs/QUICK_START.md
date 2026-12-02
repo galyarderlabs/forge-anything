@@ -62,6 +62,9 @@ Install Forge Anything into your harness through its own plugin manager, not thr
 
 Run every piece on your own machine before trusting it. All of this runs
 locally; nothing here touches the internet or your Cloudflare account.
+Everything below lives under `~/forge-local-test` — one folder, three
+things inside it (`my-project`, `my-project-b`, `lean-dev-shop`). Delete
+that one folder when you are done.
 
 ```bash
 # 1. the CLI answers
@@ -69,7 +72,7 @@ forge-anything --version
 # prints: Forge Anything v4.6.0 (or newer)
 
 # 2. scaffold a throwaway project and check the structure lands
-mkdir -p /tmp/forge-local-test && cd /tmp/forge-local-test
+mkdir -p ~/forge-local-test/my-project && cd ~/forge-local-test/my-project
 forge-anything scaffold
 ls skills/using-forge-anything/SKILL.md agents/forge-ceo/SOUL.md commands/plan.md
 
@@ -88,8 +91,8 @@ same validation and copy, and both print the same summary line.
 
 ```bash
 # 4. the test package
-mkdir -p /tmp/lean-dev-shop/agents/ceo /tmp/lean-dev-shop/skills/code-review
-cat > /tmp/lean-dev-shop/COMPANY.md <<'EOF'
+mkdir -p ~/forge-local-test/lean-dev-shop/agents/ceo ~/forge-local-test/lean-dev-shop/skills/code-review
+cat > ~/forge-local-test/lean-dev-shop/COMPANY.md <<'EOF'
 ---
 name: Lean Dev Shop
 description: Small engineering-focused AI company
@@ -99,7 +102,7 @@ schema: agentcompanies/v1
 
 Lean Dev Shop builds software.
 EOF
-cat > /tmp/lean-dev-shop/agents/ceo/AGENTS.md <<'EOF'
+cat > ~/forge-local-test/lean-dev-shop/agents/ceo/AGENTS.md <<'EOF'
 ---
 name: CEO
 title: Chief Executive Officer
@@ -110,7 +113,7 @@ skills:
 
 You are the CEO.
 EOF
-cat > /tmp/lean-dev-shop/skills/code-review/SKILL.md <<'EOF'
+cat > ~/forge-local-test/lean-dev-shop/skills/code-review/SKILL.md <<'EOF'
 ---
 name: code-review
 description: Thorough code review skill
@@ -120,27 +123,26 @@ Review code changes.
 EOF
 
 # 5. import it with the CLI
-mkdir -p /tmp/forge-project-a && cd /tmp/forge-project-a
-forge-anything company import --from /tmp/lean-dev-shop .
-# prints: Imported Lean Dev Shop (lean-dev-shop) into .../company/lean-dev-shop: 1 agents, 0 teams, 0 projects, 0 tasks, 1 skills.
-ls company/lean-dev-shop/COMPANY.md company/lean-dev-shop/agents/ceo/AGENTS.md
+forge-anything company import --from ~/forge-local-test/lean-dev-shop ~/forge-local-test/my-project
+# prints: Imported Lean Dev Shop (lean-dev-shop) into .../my-project/company/lean-dev-shop: 1 agents, 0 teams, 0 projects, 0 tasks, 1 skills.
+ls ~/forge-local-test/my-project/company/lean-dev-shop/COMPANY.md ~/forge-local-test/my-project/company/lean-dev-shop/agents/ceo/AGENTS.md
 
 # 6. import it with the MCP tool, into a second project
-mkdir -p /tmp/forge-project-b && cd /tmp/forge-project-b
+mkdir -p ~/forge-local-test/my-project-b && cd ~/forge-local-test/my-project-b
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"company_import","arguments":{"from":"/tmp/lean-dev-shop","dir":"/tmp/forge-project-b"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"company_import","arguments":{"from":"../lean-dev-shop","dir":"."}}}' \
   | forge-anything mcp
-# the id 2 reply carries: Imported Lean Dev Shop (lean-dev-shop) into .../company/lean-dev-shop: 1 agents, 0 teams, 0 projects, 0 tasks, 1 skills.
+# the id 2 reply carries: Imported Lean Dev Shop (lean-dev-shop) into .../my-project-b/company/lean-dev-shop: 1 agents, 0 teams, 0 projects, 0 tasks, 1 skills.
 ls company/lean-dev-shop/COMPANY.md
 
 # 7. list and read the imported company, both ways
-cd /tmp/forge-project-a
-forge-anything company list .
-# prints: Companies imported in /tmp/forge-project-a:
+cd ~/forge-local-test/my-project
+forge-anything company list ~/forge-local-test/my-project
+# prints: Companies imported in .../my-project:
 #          Lean Dev Shop (lean-dev-shop): Small engineering-focused AI company. 1 agents, 0 teams, 0 projects, 0 tasks, 1 skills.
-forge-anything company read lean-dev-shop .
+forge-anything company read lean-dev-shop ~/forge-local-test/my-project
 # prints the full COMPANY.md body, then:
 # Manifests:
 # agents/ceo/AGENTS.md (agent): CEO
@@ -148,8 +150,8 @@ forge-anything company read lean-dev-shop .
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_companies","arguments":{"dir":"/tmp/forge-project-b"}}}' \
-  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_company","arguments":{"slug":"lean-dev-shop","dir":"/tmp/forge-project-b"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_companies","arguments":{"dir":"."}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_company","arguments":{"slug":"lean-dev-shop","dir":"."}}}' \
   | forge-anything mcp
 # the id 2 reply lists the company; the id 3 reply carries its COMPANY.md body and manifest lines.
 
