@@ -1,6 +1,6 @@
 [package]
 name = "forge-anything"
-version = "4.8.0"
+version = "4.8.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Forge Anything CLI: the forge-anything command, in Rust."

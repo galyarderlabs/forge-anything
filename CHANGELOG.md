@@ -2,6 +2,10 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.8.1] - 2026-12-02
+### Fixed
+- **The Claude `/plugins` agents warning is gone.** The manifest used to list all 54 agents explicitly under an `agents` key pointing at `.claude/agents/*.md`, and Claude warned that the default `agents/` folder was ignored. The renders now live in the plugin root's `agents/` folder as flat `<slug>.md` files with frontmatter, which is Claude's default scan location, so the manifest sets no `agents` key and the warning is gone. Proven in a canary: a clean-config plugin install from the new layout shows no agents note in `plugin list`, the plugin is enabled, and the MCP connects. The folder still holds the 54 agent subfolders beside the 54 flat renders; the scaffold copies only the folders, so projects are unchanged. The old `.claude/agents/` renders are deleted.
+
 ## [4.8.0] - 2026-12-02
 ### Fixed
 - **The scaffold's harness claims are now verified, not repeated.** Galih asked which harness reads which project folder, and the check against the harnesses' own docs found three wrong claims: Codex does not read the root `skills/` folder (it reads `.agents/skills/`), Antigravity has no verified project command path (the Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD), and Antigravity workspace agents are directories (`.agents/agents/<slug>/agent.md`), not flat `.md` files. `docs/INTEGRATION.md`, `docs/commands.md`, the generated README, and the scaffold's help text now state the verified per-harness discovery paths: skills from `.agents/skills/` (Codex, Cursor, OpenCode, OMP, Copilot, Antigravity) and `.claude/skills/` (Claude Code); `agents/` is read by Hermes' `/agent` command, every other harness reads its own rendered copy. The scaffold no longer ships `commands/*.toml` (no verified reader), and `.agents/agents/` is now one directory per agent with `agent.md` inside. The 4.7.0 changelog entry's Codex parenthetical is corrected the same way.

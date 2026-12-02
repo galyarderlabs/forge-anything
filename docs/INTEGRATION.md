@@ -25,7 +25,7 @@ Nothing is silently missing.
 | Feature | Claude Code | OMP / Pi | Codex | Cursor | Antigravity | OpenCode | Copilot CLI | Hermes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Skills | `.claude/skills/` | `.omp/skills/`, `.agents/skills/` | `.agents/skills/` | `.agents/skills/`, `.cursor/skills/` | `.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/` | native loader |
-| Agents | `.claude/agents/` via manifest | `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` + config injection | `.github/agents/` project files | `/agent` command via `delegate_task` |
+| Agents | `agents/*.md` (default scan) | `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` + config injection | `.github/agents/` project files | `/agent` command via `delegate_task` |
 | Commands | `commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | none verified (via MCP + skills) | `.opencode/commands/` | extension `joinSession` | `ctx.register_command` |
 | Hooks | `hooks/hooks.json` | extension lifecycle | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
 | MCP | `.mcp.json` | root `mcp.json` | inline in plugin | `mcp.json` via manifest | `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
@@ -93,8 +93,8 @@ Then install the plugin for your harness.
 /plugin install forge-anything@forge-anything-marketplace
 ```
 
-Delivers the skills, the agents (`.claude/agents/`, listed explicitly in
-the plugin manifest), the commands, and the Forge Anything MCP server
+Delivers the skills, the agents (`agents/*.md`, loaded by Claude's
+default scan), the commands, and the Forge Anything MCP server
 (`forge-anything mcp`).
 
 ### OMP / Pi
@@ -213,8 +213,8 @@ The renders rewrite one line: the trailing `**Note**` that names a `forge-anythi
 
 Agents start from one source, `agents/<slug>/SOUL.md`, and `scripts/sync-agents.py` renders every harness's native form from it (`--check` in CI keeps the renders in sync). The body of every render is the soul verbatim: the soul is the system prompt. The description is the soul's identity line, the last paragraph of `## Vision`, which always carries a `Use when` trigger; a soul without it fails the render instead of shipping a description that does not say when to delegate. The skills roster comes from the trailing `Skills:` line; the six coordinators with no skills get no skills field in the Claude render.
 
-- **Claude Code:** `.claude/agents/<slug>.md`, frontmatter name/description/skills. The manifest lists all 54 explicitly under the `agents` key, which replaces the `agents/` scan. Claude warns in `/plugins` that the default `agents/` folder is ignored; that is expected — the folder holds 54 subfolders and no `.md` files, so the explicit list is the only thing that loads the agents, and removing the key would load none.
-- **Pi / OMP:** `.omp/agents/<slug>.md` project files, discovered by Pi core itself and spawned with the built-in `task` tool by name. The extension adds a `/agent <slug> <goal>` command that does the spawn in one command. `.pi/agents/<slug>.md` holds the same definitions in the form third-party subagent extensions read; `.claude/agents/` is also read by them as a fallback.
+- **Claude Code:** `agents/<slug>.md`, frontmatter name/description/skills, loaded by Claude's default scan of the plugin root's `agents/` folder. The manifest sets no `agents` key: an explicit list used to point at `.claude/agents/*.md`, and Claude warned in `/plugins` that the default `agents/` folder was ignored. The renders moved into `agents/` itself (2 Dec 2026) so the warning is gone; the folder still holds the 54 agent subfolders beside the 54 flat renders, and the scaffold copies only the folders.
+- **Pi / OMP:** `.omp/agents/<slug>.md` project files, discovered by Pi core itself and spawned with the built-in `task` tool by name. The extension adds a `/agent <slug> <goal>` command that does the spawn in one command. `.pi/agents/<slug>.md` holds the same definitions in the form third-party subagent extensions read.
 - **OpenCode:** `.opencode/agents/<slug>.md`, frontmatter description plus `mode: subagent`. The plugin also injects them at runtime as `config.agents`, so they are native subagents without reading files.
 - **Cursor:** `.cursor/agents/<slug>.md` project subagents, wired through `.cursor-plugin/plugin.json` (explicit paths replace folder discovery).
 - **Antigravity:** `.agents/agents/<slug>/agent.md` workspace agents, rendered in the repo for the plugin. The plugin manifest has no agents path field, and the only plugin-root agents dir collides with the agent folders, so there is no plugin-scope agent form.
@@ -247,7 +247,6 @@ Silo/
 ├── .claude/skills/     # Same skills, where Claude Code natively looks
 ├── commands/           # Slash commands: *.md source, rendered.json
 ├── .claude/commands/   # Claude Code commands (read on entry)
-├── .claude/agents/     # Claude Code agents (manifest lists them explicitly)
 ├── .cursor/agents/     # Cursor project subagents
 ├── .opencode/agents/   # OpenCode agents (mode: subagent)
 ├── .codex/agents/      # Codex agents (*.toml)
