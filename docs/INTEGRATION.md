@@ -56,7 +56,21 @@ script, same matcher) is the repo's own, for Codex sessions inside
 this repo; firing it live is proven: 29 Nov 2026 the TUI canary
 answered FORGE-BOOTSTRAP-SEEN after the `hooks.json` contract fix.
 Note that `codex exec` never fires SessionStart hooks, so canary runs
-must use the interactive TUI.
+must use the interactive TUI. The hook is proven to fire live (2 Dec
+2026): a plugin installed from a copy with the same manifest and hooks
+file but no root `plugin.json` shows SessionStart Installed 1 in
+`/hooks`, and the bootstrap was in context at startup — the model
+quoted `## Forge Anything operating protocols` without calling any tool.
+The real plugin install does not get the hook: when the plugin resolves
+as AgentPlugin format — which it does because the repo's root
+`plugin.json` carries a valid Agent Plugins `$schema` — the Codex
+loader skips hook loading entirely (proven from the Codex source,
+`codex-rs/core-plugins/src/loader.rs`), even though the overlay's hooks
+path is resolved into the manifest. A clean reinstall from the committed
+repo still shows SessionStart Installed 0. The plugin's skills and MCP
+still load; only the auto-bootstrap is missing. Dropping the root
+`plugin.json` would make the hook fire on real installs, but it costs
+the portable Agent Plugins manifest; that trade-off is Galih's call.
 Antigravity agents ship at workspace scope only
 (`.agents/agents/<slug>/agent.md`, rendered in the repo for the plugin): the plugin manifest has no
 agents path field, and the only plugin-root agents dir collides with

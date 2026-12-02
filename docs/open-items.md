@@ -223,19 +223,29 @@ GitHub issues, and Galih's calls.
   29 Nov 2026 (recoverable trash, 30 days).
 - [ ] Three install refs accepted as-is (OMP short name, Copilot
   marketplace, Cursor listing). Galih tests OMP himself.
-- [ ] Codex SessionStart bootstrap has no home in the scaffold anymore
+- [x] Codex SessionStart bootstrap has no home in the scaffold anymore
   (2 Dec 2026: the scaffold is the project, nothing harness-specific, so
   `.codex/hooks.json` + `hooks/session-start` no longer ship in it). The
   wiring is written per the Codex docs and source (`.codex-plugin/plugin.json`
   points at `hooks/hooks-codex.json`, which runs
   `bash "${PLUGIN_ROOT}/hooks/session-start" codex`; the manifest entry
   also stops Codex auto-discovering `hooks/hooks.json`, which is the
-  Claude Code hook). The hook file's format is proven: the same content
-  as a project hook registers and runs (canary 2 Dec: it fired and
-  failed with exit 127 only because `${PLUGIN_ROOT}` is unset for
-  project hooks, which is expected). BUT the plugin hook does not
-  register yet: a Codex session with the plugin installed shows
-  SessionStart Installed 0 in `/hooks`. Suspect: the plugin was
-  installed from the pre-change copy and the manifest is cached from
-  install time; a reinstall from the committed repo is the next test.
+  Claude Code hook). The hook is PROVEN to work, live, 2 Dec 2026: a
+  plugin installed from a copy with the same manifest and hooks file
+  but no root `plugin.json` shows SessionStart Installed 1 in `/hooks`,
+  and the session-start bootstrap was in context at startup — the model
+  quoted `## Forge Anything operating protocols` without calling any
+  tool. The real plugin install does NOT get the hook, and the cause is
+  proven from the Codex source (`codex-rs/core-plugins/src/loader.rs`):
+  when the plugin resolves as AgentPlugin format — which it does because
+  the repo's root `plugin.json` carries a valid Agent Plugins `$schema` —
+  the loader skips `load_plugin_hooks` entirely, even though the
+  `.codex-plugin/plugin.json` overlay's hooks path is resolved into the
+  manifest. A clean reinstall from the committed repo still shows
+  SessionStart Installed 0, so this is not a cache problem. The
+  plugin's skills and MCP still load for the real install; only the
+  auto-bootstrap is missing. Trade-off for Galih: dropping the root
+  `plugin.json` would make the real plugin resolve as Legacy and the
+  hook would fire, but it costs the portable Agent Plugins manifest
+  (registry discovery, the smoke check, version sync). His call.
   The project hook `.codex/hooks.json` stays as this repo's own.
