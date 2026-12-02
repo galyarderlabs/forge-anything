@@ -56,11 +56,15 @@ installs every skill to every agent without asking.
 Create the project operating structure, then install the framework into the tool you use. `forge-anything scaffold` carries the skills and agents inside the binary, so no clone is needed; run it from inside the project:
 
 ```bash
+mkdir -p ~/projects/my-startup
 cd ~/projects/my-startup
 
 # Create department/report/planning structure
 forge-anything scaffold
 ```
+
+The `using the source built into the binary` line is normal: no
+clone needed, the binary carries the source with it.
 
 To scaffold from a different checkout than the one the binary carries (for example your own edited copy), clone the repo once and pass `--source ~/forge-anything`.
 

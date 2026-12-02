@@ -182,7 +182,7 @@ fn ensure_embedded() -> Result<PathBuf, String> {
     match fs::rename(&staging, &dir) {
         Ok(()) => {
             eprintln!(
-                "forge-anything: no checkout found; using the source built into the binary (extracted to '{}')",
+                "forge-anything: using the source built into the binary (no checkout needed; extracted to '{}')",
                 dir.display()
             );
             Ok(dir)
