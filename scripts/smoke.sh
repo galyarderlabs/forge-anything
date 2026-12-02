@@ -12,7 +12,7 @@ echo "🚀 Starting Forge Smoke Test..."
 
 # Detect if we are in the Framework Source or a Project HQ.
 IS_SOURCE=false
-if [ -f "plugin.json" ] && [ -d "agents" ] && [ -d "skills" ] && [ -d "commands" ]; then
+if [ -f "package.json" ] && [ -d "agents" ] && [ -d "skills" ] && [ -d "commands" ]; then
     IS_SOURCE=true
     echo "[*] Detected: Forge Anything Source Environment"
 else
@@ -76,7 +76,6 @@ package_version = json.load(open('package.json'))['version']
 # against each other is not enough: two stale manifests agree with each
 # other and the drift goes unnoticed.
 checks = [
-    ('plugin.json', lambda d: [d['version']]),
     ('.claude-plugin/plugin.json', lambda d: [d['version']]),
     ('.codex-plugin/plugin.json', lambda d: [d['version']]),
     ('.antigravity-plugin/plugin.json', lambda d: [d['version']]),

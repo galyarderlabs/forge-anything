@@ -235,17 +235,15 @@ GitHub issues, and Galih's calls.
   but no root `plugin.json` shows SessionStart Installed 1 in `/hooks`,
   and the session-start bootstrap was in context at startup — the model
   quoted `## Forge Anything operating protocols` without calling any
-  tool. The real plugin install does NOT get the hook, and the cause is
-  proven from the Codex source (`codex-rs/core-plugins/src/loader.rs`):
-  when the plugin resolves as AgentPlugin format — which it does because
-  the repo's root `plugin.json` carries a valid Agent Plugins `$schema` —
-  the loader skips `load_plugin_hooks` entirely, even though the
-  `.codex-plugin/plugin.json` overlay's hooks path is resolved into the
-  manifest. A clean reinstall from the committed repo still shows
-  SessionStart Installed 0, so this is not a cache problem. The
-  plugin's skills and MCP still load for the real install; only the
-  auto-bootstrap is missing. Trade-off for Galih: dropping the root
-  `plugin.json` would make the real plugin resolve as Legacy and the
-  hook would fire, but it costs the portable Agent Plugins manifest
-  (registry discovery, the smoke check, version sync). His call.
-  The project hook `.codex/hooks.json` stays as this repo's own.
+  tool. DECIDED 2 Dec 2026: the root `plugin.json` was dropped, so the
+  real plugin now resolves as Legacy and the hook fires on real
+  installs. The research behind the decision: the hook is real, present
+  value for every Codex session, while the portable manifest served only
+  generic registries — every harness has its own native manifest, and a
+  Claude canary the same day proved the plugin installs (4.7.0,
+  enabled) and connects its MCP with no root manifest at all
+  (`plugin:forge-anything:forge-anything: forge-anything mcp -
+  ✔ Connected`, clean config, plugin from a copy with no root
+  `plugin.json`). The version sync and smoke check no longer reference
+  the root manifest. The project hook `.codex/hooks.json` stays as this
+  repo's own.

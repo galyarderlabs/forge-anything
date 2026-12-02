@@ -5,12 +5,18 @@ Copies package.json's version into every plugin manifest, so the version
 is declared once (package.json) and every manifest follows it.
 
 Manifests synced:
-  - plugin.json (Agent Plugins 1.0, portable)
   - .claude-plugin/plugin.json
   - .codex-plugin/plugin.json
   - .antigravity-plugin/plugin.json
   - .claude-plugin/marketplace.json (metadata.version + plugins[0].version)
   - .hermes-plugin/plugin.yaml (version: line)
+
+There is no root plugin.json: it was dropped (2 Dec 2026) because the
+root Agent Plugins manifest made Codex resolve the plugin as
+AgentPlugin format, and Codex skips hook loading for that format —
+so the SessionStart hook never fired on real installs. Every harness
+has its own native manifest, and a Claude canary proved the plugin
+installs and connects its MCP without the root manifest.
 
 Usage:
   python3 scripts/sync-plugin-version.py          # rewrite drifted versions
@@ -30,7 +36,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 JSON_MANIFESTS = [
-    REPO_ROOT / "plugin.json",
     REPO_ROOT / ".claude-plugin" / "plugin.json",
     REPO_ROOT / ".codex-plugin" / "plugin.json",
     REPO_ROOT / ".antigravity-plugin" / "plugin.json",

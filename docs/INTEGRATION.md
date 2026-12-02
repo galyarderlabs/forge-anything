@@ -9,10 +9,10 @@ The framework ships native plugins for these harnesses:
 1.  **Claude Code**: Advanced CLI marketplace integration.
 2.  **OMP/Pi (Oh My Pi)**: Native Pi extension; OMP is a fork of Pi.
 3.  **OpenAI Codex**: Native plugin; Codex reads skills from `.agents/skills/`.
-4.  **Cursor**: Native plugin (portable root `plugin.json`).
+4.  **Cursor**: Native plugin (`.cursor-plugin/plugin.json`).
 5.  **Antigravity**: Native plugin.
 6.  **OpenCode**: Specialized plugin ecosystem.
-7.  **GitHub Copilot CLI**: Native plugin (portable root `plugin.json`).
+7.  **GitHub Copilot CLI**: Native plugin (`.github/extensions/`).
 8.  **Hermes Agent**: Local-first autonomous assistant runtime. Hermes is our own agent, always a target.
 
 ## Feature matrix
@@ -61,16 +61,7 @@ must use the interactive TUI. The hook is proven to fire live (2 Dec
 file but no root `plugin.json` shows SessionStart Installed 1 in
 `/hooks`, and the bootstrap was in context at startup — the model
 quoted `## Forge Anything operating protocols` without calling any tool.
-The real plugin install does not get the hook: when the plugin resolves
-as AgentPlugin format — which it does because the repo's root
-`plugin.json` carries a valid Agent Plugins `$schema` — the Codex
-loader skips hook loading entirely (proven from the Codex source,
-`codex-rs/core-plugins/src/loader.rs`), even though the overlay's hooks
-path is resolved into the manifest. A clean reinstall from the committed
-repo still shows SessionStart Installed 0. The plugin's skills and MCP
-still load; only the auto-bootstrap is missing. Dropping the root
-`plugin.json` would make the hook fire on real installs, but it costs
-the portable Agent Plugins manifest; that trade-off is Galih's call.
+The root `plugin.json` was dropped on 2 Dec 2026, and the hook now fires on real installs: the hook is real, present value for every Codex session, while the portable manifest served only generic registries — every harness has its own native manifest, and a Claude canary the same day proved the plugin installs and connects its MCP with no root manifest at all. The plugin now resolves as Legacy format. The canary after the drop is recorded in `docs/open-items.md`.
 Antigravity agents ship at workspace scope only
 (`.agents/agents/<slug>/agent.md`, rendered in the repo for the plugin): the plugin manifest has no
 agents path field, and the only plugin-root agents dir collides with
@@ -272,7 +263,6 @@ Silo/
 ├── .github/extensions/ # Copilot CLI slash-command extension
 ├── .mcp.json           # Claude Code MCP server
 ├── mcp.json            # Agent Plugins 1.0.0 MCP server (OMP, Cursor, Copilot)
-├── plugin.json         # Portable plugin manifest (Claude Code, Codex, Cursor, Copilot CLI)
 ├── .claude-plugin/     # Claude Code manifest
 ├── .codex-plugin/      # Codex manifest
 ├── .cursor-plugin/     # Cursor manifest
