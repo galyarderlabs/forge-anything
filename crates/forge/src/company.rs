@@ -3,12 +3,12 @@
 //! An agent-company package is a directory built by the company-creator
 //! skill, conforming to the Agent Companies specification
 //! (agentcompanies/v1). `forge-anything company import` copies a package into a
-//! project under `company/<slug>/`, so the company runs in Forge Anything.
-//! The package stays self-contained there; its skills are not copied into
-//! the project's root `skills/` and its agents are not copied into the
-//! project's root `agents/`. The same import is exposed as the
-//! `company_import` MCP tool, so an agent connected over MCP imports
-//! exactly what the CLI imports.
+//! project under `company/<slug>/`. The package stays self-contained there;
+//! its skills are not copied into the project's root `skills/` and its agents
+//! are not copied into the project's root `agents/`. Nothing in Forge reads
+//! the imported package: it lands as one unit the operator can read, update,
+//! or remove. The same import is exposed as the `company_import` MCP tool,
+//! so an agent connected over MCP imports exactly what the CLI imports.
 
 use std::env;
 use std::fs;

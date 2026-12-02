@@ -1,6 +1,6 @@
 # Import a company package
 
-`forge-anything company import` copies an agent-company package into a project, so the company runs in Forge Anything.
+`forge-anything company import` copies an agent-company package into a project, under `company/<slug>/`. The package lands there self-contained, as one unit the operator can read, update, or remove. Nothing in Forge reads the imported package: no tool lists it or activates its agents and skills.
 
 ## What a company package is
 
