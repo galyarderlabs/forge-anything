@@ -46,7 +46,7 @@ is proven: 29 Nov 2026 the TUI canary answered FORGE-BOOTSTRAP-SEEN
 after the `hooks.json` contract fix. Note that `codex exec` never
 fires SessionStart hooks, so canary runs must use the interactive TUI.
 Antigravity agents ship at workspace scope only
-(`.agents/agents/<slug>/agent.md` in scaffolded projects): the plugin manifest has no
+(`.agents/agents/<slug>/agent.md`, rendered in the repo for the plugin): the plugin manifest has no
 agents path field, and the only plugin-root agents dir collides with
 the agent folders. Copilot plugin-scope agents are unverified (the SDK
 shape is not confirmed), so Copilot agents ship as project files.
@@ -124,7 +124,7 @@ Or search for "forge-anything" in the plugin marketplace. Delivers the skills, t
 agy plugin install https://github.com/galyarderlabs/forge-anything
 ```
 
-Delivers the skills, the agents (`.agents/agents/<slug>/agent.md`, workspace scope only, one directory per agent, the layout Antigravity's own docs give), the MCP server (`.antigravity-plugin/mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start). Commands reach Antigravity through the MCP (`read_command`) and the skills: no verified Antigravity project command path exists (the Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD), so the scaffold ships no `commands/*.toml` renders.
+Delivers the skills, the agents (`.agents/agents/<slug>/agent.md`, workspace scope only, one directory per agent, the layout Antigravity's own docs give), the MCP server (`.antigravity-plugin/mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start). Commands reach Antigravity through the MCP (`read_command`) and the skills: no verified Antigravity project command path exists (the Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD), and the scaffold ships no command renders at all.
 
 ### OpenCode
 
@@ -181,11 +181,11 @@ This validates the package (`COMPANY.md` with `agentcompanies/v1` frontmatter) a
 
 The repository is organized into 17 departments. Skills and agents live flat so every supported harness can read them. Commands start from one source, `commands/*.md` (the Claude Code slash-command format), and `scripts/sync-commands.py` renders every harness's native form from it (`--check` in CI keeps the renders in sync). Each harness gets the commands in its own form:
 
-- **Claude Code:** `commands/*.md`, wired through `.claude-plugin/plugin.json`; scaffolded projects also carry `.claude/commands/*.md`, which Claude Code reads on entry without the plugin.
+- **Claude Code:** `commands/*.md`, wired through `.claude-plugin/plugin.json`.
 - **Pi / OMP:** `.pi/extensions/forge-anything.ts` reads `commands/rendered.json` and registers each command with `registerCommand`.
 - **OpenCode:** `.opencode/commands/*.md`, frontmatter plus the body as the prompt template.
 - **Cursor:** `.cursor/commands/*.md`, plain prompt files.
-- **Antigravity:** no verified project path. The Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD, so Forge commands reach it through the MCP (`read_command`) and the skills, and the scaffold ships no `commands/*.toml` renders.
+- **Antigravity:** no verified project path. The Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD, so Forge commands reach it through the MCP (`read_command`) and the skills. The scaffold ships no command renders at all (the renders live in the repo for the plugin).
 - **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs` reads `commands/rendered.json` and registers each command with the extension SDK.
 - **Hermes:** `.hermes-plugin/__init__.py` reads `commands/rendered.json` and registers each command with `ctx.register_command`.
 - **Codex:** no render. Codex has no slash-command system (custom prompts are deprecated and local-only), so commands reach Codex through the MCP (`read_command`) and the skills.
@@ -200,7 +200,7 @@ Agents start from one source, `agents/<slug>/SOUL.md`, and `scripts/sync-agents.
 - **Pi / OMP:** `.omp/agents/<slug>.md` project files, discovered by Pi core itself and spawned with the built-in `task` tool by name. The extension adds a `/agent <slug> <goal>` command that does the spawn in one command. `.pi/agents/<slug>.md` holds the same definitions in the form third-party subagent extensions read; `.claude/agents/` is also read by them as a fallback.
 - **OpenCode:** `.opencode/agents/<slug>.md`, frontmatter description plus `mode: subagent`. The plugin also injects them at runtime as `config.agents`, so they are native subagents without reading files.
 - **Cursor:** `.cursor/agents/<slug>.md` project subagents, wired through `.cursor-plugin/plugin.json` (explicit paths replace folder discovery).
-- **Antigravity:** `.agents/agents/<slug>/agent.md` workspace agents, seeded by the scaffold. The plugin manifest has no agents path field, and the only plugin-root agents dir collides with the agent folders, so there is no plugin-scope agent form.
+- **Antigravity:** `.agents/agents/<slug>/agent.md` workspace agents, rendered in the repo for the plugin. The plugin manifest has no agents path field, and the only plugin-root agents dir collides with the agent folders, so there is no plugin-scope agent form.
 - **Copilot CLI:** `.github/agents/<slug>.agent.md` project agents. Plugin-scope agents through the extension SDK are unverified, so they are not shipped.
 - **Hermes:** no render. Hermes has no agent registry, so the plugin's `/agent <slug> <goal>` command spawns the agent as a native subagent through `delegate_task`, reading its soul and memory from `agents/<slug>/`.
 - **Codex:** `.codex/agents/<slug>.toml`, with the soul as `developer_instructions`.
@@ -213,14 +213,14 @@ The server carries 35 tools: the Forge 7 (`list_skills`, `read_skill`, `read_com
 
 - **Claude Code:** `.mcp.json` at the plugin root (the manifest pointed at it before the file existed; that dangling reference is fixed now).
 - **OMP / Pi:** `mcp.json` at the repo root, Agent Plugins 1.0.0 schema.
-- **Cursor:** `mcp.json` through `.cursor-plugin/plugin.json`, plus `.cursor/mcp.json` in scaffolded projects.
+- **Cursor:** `mcp.json` through `.cursor-plugin/plugin.json`.
 - **Antigravity:** `.antigravity-plugin/mcp_config.json`.
 - **OpenCode:** the `mcp` block in `.opencode/opencode.json`.
-- **Codex:** inline `mcpServers` in `.codex-plugin/plugin.json`, plus `.codex/config.toml` in scaffolded projects.
+- **Codex:** inline `mcpServers` in `.codex-plugin/plugin.json`.
 - **Copilot CLI:** root `mcp.json` under the Agent Plugins 1.0.0 schema.
 - **Hermes:** n/a, native plugin.
 
-Scaffolded projects get the project configs (`.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.codex/config.toml`, `.opencode/opencode.json`) so the MCP works in every harness that reads project config. All of them call bare `forge-anything`, so the CLI prerequisite at the top of Install applies to projects too.
+The scaffold ships nothing harness-specific: no per-harness renders, no harness MCP configs, no hooks. A harness gets Forge Anything through its own plugin (installed once per harness from this repo), which wires the MCP server. The server resolves its source by walking up from its working directory, and a scaffolded project carries the source markers (`skills/using-forge-anything/SKILL.md` and `agents/forge-ceo/SOUL.md`), so a server run inside a project serves the project's own skills and commands (37 curated skills, not the bundle's 176), falling back to the copy built into the binary when there is no project or checkout in the path. That is the whole separation: the scaffold holds the project, the plugin holds the harness. (Verified live and covered by the `mcp_server_reads_the_project_it_runs_inside` test in `crates/forge/tests/mcp.rs`.)
 
 ```text
 Silo/

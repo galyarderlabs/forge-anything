@@ -653,66 +653,33 @@ fn scaffold_through_cli_produces_a_ready_repo() {
             .count()
     };
     assert_eq!(count_ext(&target.join("commands"), "md"), 30);
-    assert_eq!(
-        count_ext(&target.join("commands"), "toml"),
-        0,
-        "no Antigravity .toml renders are scaffolded (no harness reads them)"
-    );
-    assert!(target.join("commands/rendered.json").is_file());
-    assert_eq!(
-        fs::read_dir(target.join(".opencode/commands"))
-            .unwrap()
-            .count(),
-        30
-    );
-    assert_eq!(
-        fs::read_dir(target.join(".cursor/commands"))
-            .unwrap()
-            .count(),
-        30
-    );
     assert!(
-        target
-            .join(".github/extensions/forge-anything/extension.mjs")
-            .is_file()
+        !target.join("commands/rendered.json").exists(),
+        "rendered.json is harness-extension input, not project content"
     );
-    // Curated agents in every harness's native form.
-    assert_eq!(count_ext(&target.join(".claude/agents"), "md"), 24);
-    assert_eq!(count_ext(&target.join(".cursor/agents"), "md"), 24);
-    assert_eq!(count_ext(&target.join(".opencode/agents"), "md"), 24);
-    assert_eq!(count_ext(&target.join(".codex/agents"), "toml"), 24);
-    assert_eq!(count_ext(&target.join(".pi/agents"), "md"), 24);
-    assert_eq!(count_ext(&target.join(".omp/agents"), "md"), 24);
-    assert_eq!(
-        fs::read_dir(target.join(".github/agents")).unwrap().count(),
-        24
-    );
-    // Antigravity workspace agents: one directory per agent, the layout
-    // Antigravity's own docs give (<slug>/agent.md), not a flat .md file.
-    let antigravity_agents: Vec<_> = fs::read_dir(target.join(".agents/agents"))
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .collect();
-    assert_eq!(antigravity_agents.len(), 24);
-    for entry in &antigravity_agents {
+    // The scaffold is the project, nothing harness-specific: no
+    // per-harness command/agent copies, no harness MCP configs, no hooks.
+    // Harness integration is the harness's own plugin.
+    for d in [
+        ".agents",
+        ".claude",
+        ".cursor",
+        ".opencode",
+        ".codex",
+        ".omp",
+        ".pi",
+        ".github",
+    ] {
         assert!(
-            entry.path().join("agent.md").is_file(),
-            "Antigravity agent {} must be a directory with agent.md",
-            entry.file_name().to_string_lossy()
+            !target.join(d).exists(),
+            "scaffold must not ship harness directory {d}"
         );
     }
-    // Project MCP configs for every harness that reads them.
-    assert!(target.join(".mcp.json").is_file());
-    assert!(target.join("mcp.json").is_file());
-    assert!(target.join(".cursor/mcp.json").is_file());
-    assert!(target.join(".codex/config.toml").is_file());
-    assert!(target.join(".opencode/opencode.json").is_file());
-    // Codex SessionStart hook: the hook file plus the script it calls.
-    assert!(target.join(".codex/hooks.json").is_file());
-    assert!(target.join("hooks/session-start").is_file());
-    // No plugin manifests in the scaffolded repo (commands and agents ship
-    // per harness; the manifests stay in the Forge Anything repo). The
-    // project MCP configs above are not plugin manifests.
+    assert!(!target.join(".mcp.json").exists());
+    assert!(!target.join("mcp.json").exists());
+    assert!(!target.join("hooks").exists());
+    // No plugin manifests in the scaffolded repo; the manifests stay in
+    // the Forge Anything repo.
     assert!(!target.join(".claude-plugin").exists());
     assert!(!target.join("gemini-extension.json").exists());
     let _ = fs::remove_dir_all(&tmp);

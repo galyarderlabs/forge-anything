@@ -26,9 +26,17 @@ fn forge_bin() -> String {
 /// Run one MCP session: write each request line, close stdin, collect the
 /// response lines (one JSON object per line).
 fn run_session(requests: &[&str]) -> Vec<String> {
+    run_session_cwd(requests, &repo_root())
+}
+
+/// Run one MCP session with the server's working directory set to `cwd`.
+/// The server resolves its source by walking up from the working
+/// directory, so a scaffolded project wins over the checkout next to the
+/// binary and over the embedded bundle.
+fn run_session_cwd(requests: &[&str], cwd: &Path) -> Vec<String> {
     let mut child = Command::new(forge_bin())
         .arg("mcp")
-        .current_dir(repo_root())
+        .current_dir(cwd)
         // The image/video error-path tests need the keys absent, whatever
         // the developer's environment holds.
         .env_remove("FORGE_IMAGE_API_KEY")
@@ -989,6 +997,68 @@ fn mcp_without_a_checkout_uses_the_embedded_bundle() {
         lines[2].contains("using-forge-anything"),
         "embedded read_skill must return the skill text: {}",
         lines[2]
+    );
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
+fn mcp_server_reads_the_project_it_runs_inside() {
+    // The separation the scaffold relies on: a harness gets Forge through
+    // its plugin, which wires this MCP server, and the server uses the
+    // project it runs inside as its source (it walks up from its working
+    // directory looking for the markers), falling back to the embedded
+    // bundle only when there is no project or checkout in the path.
+    // Scaffold a project, then run the server from inside it: list_skills
+    // must return the project's own 37 curated skills, not the bundle's
+    // 176, and a bundle-only skill (exchange-data) must be absent.
+    let work = std::env::temp_dir().join(format!("forge-mcp-project-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    let target = work.join("mcp-project");
+    let scaffold = Command::new(forge_bin())
+        .args([
+            "scaffold",
+            "--source",
+            &repo_root().to_string_lossy(),
+            "--name",
+            "mcp-project",
+        ])
+        .arg(&target)
+        .output()
+        .expect("run forge scaffold");
+    assert!(
+        scaffold.status.success(),
+        "scaffold failed: {}",
+        String::from_utf8_lossy(&scaffold.stderr)
+    );
+    let requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        tool_call(2, "list_skills", "{}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd(&req_refs, &target);
+    assert_eq!(
+        lines.len(),
+        2,
+        "one response per request except the notification"
+    );
+    let list = &lines[1];
+    assert!(
+        !list.contains("\\\"isError\\\":true"),
+        "list_skills must not error inside a project: {list}"
+    );
+    let count = list.matches("\\\"name\\\":\\\"").count();
+    assert_eq!(
+        count, 37,
+        "the server inside a project must serve the project's 37 curated skills, not the bundle's 176: {list}"
+    );
+    assert!(
+        list.contains("\\\"name\\\":\\\"using-forge-anything\\\""),
+        "project list_skills must include using-forge-anything: {list}"
+    );
+    assert!(
+        !list.contains("exchange-data"),
+        "project list_skills must not include the bundle-only exchange-data skill: {list}"
     );
     let _ = fs::remove_dir_all(&work);
 }

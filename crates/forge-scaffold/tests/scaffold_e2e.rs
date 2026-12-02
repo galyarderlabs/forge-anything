@@ -121,13 +121,27 @@ fn scaffold_produces_a_ready_repo() {
     }
 
     // Curated skills, whole directories with their SKILL.md, in the
-    // canonical root copy and in the places harnesses natively look:
-    // .agents/skills/ (the shared Agent Skills location) and
-    // .claude/skills/ (Claude Code's project skills).
+    // project's own root copy only. No harness copies: harness integration
+    // is the harness's own plugin, not the project. The MCP server reads
+    // this folder when it runs inside the project.
     for skill in curated::CURATED_SKILLS {
         assert_file(&target.join("skills").join(skill).join("SKILL.md"));
-        assert_file(&target.join(".agents/skills").join(skill).join("SKILL.md"));
-        assert_file(&target.join(".claude/skills").join(skill).join("SKILL.md"));
+    }
+    // No harness directories at all in the scaffolded project.
+    for d in [
+        ".agents",
+        ".claude",
+        ".cursor",
+        ".opencode",
+        ".codex",
+        ".omp",
+        ".pi",
+        ".github",
+    ] {
+        assert!(
+            !target.join(d).exists(),
+            "scaffold must not ship harness directory {d}"
+        );
     }
 
     // Curated agents.
@@ -135,7 +149,9 @@ fn scaffold_produces_a_ready_repo() {
         assert_file(&target.join("agents").join(agent).join("SOUL.md"));
     }
 
-    // All slash commands, in every harness's native form.
+    // All slash commands: the .md source only. No per-harness copies, no
+    // rendered.json (consumed only by harness extensions, which live in
+    // the plugin, not the project).
     let count_ext = |dir: &Path, ext: &str| {
         fs::read_dir(dir)
             .expect("read dir")
@@ -150,102 +166,10 @@ fn scaffold_produces_a_ready_repo() {
         30,
         "all 30 commands copied"
     );
-    assert_eq!(
-        count_ext(&target.join("commands"), "toml"),
-        0,
-        "no Antigravity .toml renders are scaffolded (no harness reads them)"
+    assert!(
+        !target.join("commands/rendered.json").exists(),
+        "rendered.json is harness-extension input, not project content"
     );
-    assert_file(&target.join("commands/rendered.json"));
-    assert_eq!(
-        fs::read_dir(target.join(".claude/commands"))
-            .expect("read claude commands")
-            .count(),
-        30,
-        "all 30 Claude commands copied"
-    );
-    assert_eq!(
-        fs::read_dir(target.join(".opencode/commands"))
-            .expect("read opencode commands")
-            .count(),
-        30,
-        "all 30 OpenCode commands copied"
-    );
-    assert_eq!(
-        fs::read_dir(target.join(".cursor/commands"))
-            .expect("read cursor commands")
-            .count(),
-        30,
-        "all 30 Cursor commands copied"
-    );
-    assert_file(&target.join(".github/extensions/forge-anything/extension.mjs"));
-
-    // Curated agents, in every harness's native form.
-    assert_eq!(
-        count_ext(&target.join(".claude/agents"), "md"),
-        24,
-        "all 24 curated Claude agents copied"
-    );
-    assert_eq!(
-        count_ext(&target.join(".cursor/agents"), "md"),
-        24,
-        "all 24 curated Cursor agents copied"
-    );
-    assert_eq!(
-        count_ext(&target.join(".opencode/agents"), "md"),
-        24,
-        "all 24 curated OpenCode agents copied"
-    );
-    assert_eq!(
-        count_ext(&target.join(".codex/agents"), "toml"),
-        24,
-        "all 24 curated Codex agents copied"
-    );
-    assert_eq!(
-        count_ext(&target.join(".pi/agents"), "md"),
-        24,
-        "all 24 curated Pi agents copied"
-    );
-    assert_eq!(
-        count_ext(&target.join(".omp/agents"), "md"),
-        24,
-        "all 24 curated Pi-core agents copied"
-    );
-    assert_eq!(
-        fs::read_dir(target.join(".github/agents"))
-            .expect("read copilot agents")
-            .count(),
-        24,
-        "all 24 curated Copilot agents copied"
-    );
-    // Antigravity workspace agents: one directory per agent, the layout
-    // Antigravity's own docs give (<slug>/agent.md), not a flat .md file.
-    let antigravity_agents: Vec<_> = fs::read_dir(target.join(".agents/agents"))
-        .expect("read antigravity agents")
-        .filter_map(|e| e.ok())
-        .collect();
-    assert_eq!(
-        antigravity_agents.len(),
-        24,
-        "all 24 curated Antigravity workspace agents copied"
-    );
-    for entry in &antigravity_agents {
-        assert!(
-            entry.path().join("agent.md").is_file(),
-            "Antigravity agent {} must be a directory with agent.md",
-            entry.file_name().to_string_lossy()
-        );
-    }
-
-    // Project MCP configs for every harness that reads them.
-    assert_file(&target.join(".mcp.json"));
-    assert_file(&target.join("mcp.json"));
-    assert_file(&target.join(".cursor/mcp.json"));
-    assert_file(&target.join(".codex/config.toml"));
-    assert_file(&target.join(".opencode/opencode.json"));
-
-    // Codex SessionStart hook: the hook file plus the script it calls.
-    assert_file(&target.join(".codex/hooks.json"));
-    assert_file(&target.join("hooks/session-start"));
 
     // Docs structure + departments. Only folders with content in them
     // exist: no empty specs, plans, or templates folders.
@@ -283,17 +207,11 @@ fn scaffold_produces_a_ready_repo() {
         "seeded DESIGN.md must be the generic template, not Forge's own guide"
     );
 
-    // No plugin manifests or rules: skills are discovered from
-    // .agents/skills/ and .claude/skills/ (no harness reads the root
-    // skills/ folder directly), and agents/ is read by Hermes' /agent.
-    // Commands and agents are the exception: their per-harness copies
-    // (.claude/commands, .opencode/commands, .cursor/commands,
-    // .github/extensions, and the eight agent dirs) are asserted in the
-    // sections above, and so are the project MCP configs (.mcp.json,
-    // mcp.json, .cursor/mcp.json, .codex/config.toml,
-    // .opencode/opencode.json) and the Codex hook (.codex/hooks.json plus
-    // hooks/session-start). Those configs are project config, not plugin
-    // manifests: the manifests themselves stay in the Forge Anything repo.
+    // No plugin manifests, no harness configs, no hooks: the scaffold is
+    // the project, nothing harness-specific. Harness integration is the
+    // harness's own plugin (installed once per harness from the Forge
+    // Anything repo), which wires the MCP server; the server reads the
+    // project's skills and commands when it runs inside the project.
     assert!(
         !target.join(".claude-plugin").exists(),
         "no host manifest is scaffolded"

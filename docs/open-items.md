@@ -223,3 +223,12 @@ GitHub issues, and Galih's calls.
   29 Nov 2026 (recoverable trash, 30 days).
 - [ ] Three install refs accepted as-is (OMP short name, Copilot
   marketplace, Cursor listing). Galih tests OMP himself.
+- [ ] Codex SessionStart bootstrap has no home in the scaffold anymore
+  (2 Dec 2026: the scaffold is the project, nothing harness-specific, so
+  `.codex/hooks.json` + `hooks/session-start` no longer ship in it). The
+  bootstrap's proper home is the Codex plugin (`.codex-plugin/plugin.json`
+  has a `hooks` field, currently empty), but the hook command path and the
+  plugin's hook execution directory are unverified, so no wiring is
+  guessed here. A Codex session in a scaffolded project still gets the
+  MCP (via the plugin) but no automatic bootstrap injection until this
+  lands.

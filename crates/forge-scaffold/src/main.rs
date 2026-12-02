@@ -142,9 +142,10 @@ const HELP: &str = "forge-scaffold: drop a tidy Forge Anything repo into a folde
      \n\
      The scaffolded repo gets the docs structure, the 17 departments with\n\
      their audit templates, the curated skills and agents, and all slash\n\
-     commands. Skills are read from `.agents/skills/` and `.claude/skills/`;\n\
-     `agents/` is read by Hermes' `/agent`, other harnesses read their own\n\
-     rendered copies.\n\
+     commands. The scaffold is the project, nothing harness-specific: a\n\
+     harness gets Forge Anything through its own plugin, which wires the\n\
+     MCP server, and the server reads this project's skills and commands\n\
+     when it runs inside the project.\n\
      \n\
      Source resolution: --source, FORGE_SOURCE, then walking up from the\n\
      current directory, then next to the executable. A source checkout\n\

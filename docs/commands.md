@@ -17,7 +17,7 @@ The source is `commands/*.md` (the Claude Code format). `scripts/sync-commands.p
 - **Hermes:** the plugin registers each command with `ctx.register_command`.
 - **Codex:** no slash commands exist there (custom prompts are deprecated and local-only). Commands reach Codex through the MCP (`read_command`) and the skills.
 
-The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file. Everything else is copied unchanged. The scaffold seeds every form with a verified reader into new projects.
+The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file. Everything else is copied unchanged. The scaffold ships only the project's own `commands/*.md`; the harness forms live in the repo for the plugins, and the commands reach a harness through the plugin's MCP server.
 
 ## Ideas
 

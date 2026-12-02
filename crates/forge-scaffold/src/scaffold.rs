@@ -1,5 +1,17 @@
 //! The scaffold itself: drop a tidy Forge Anything repo into a folder.
 //!
+//! The scaffold is the PROJECT, nothing else. It ships the project's own
+//! content and nothing harness-specific: no per-harness renders, no
+//! harness MCP configs, no hooks. Harness integration is the harness's
+//! own business, through its plugin (installed once per harness from the
+//! Forge Anything repo, see docs/INTEGRATION.md): the plugin wires the
+//! `forge-anything` MCP server, and the MCP server reads the project's
+//! own `skills/`, `agents/`, and `commands/` when it runs inside the
+//! project (the source resolution walks up from the working directory and
+//! a scaffolded project carries the markers), falling back to the copy
+//! built into the binary. That is the whole separation: the scaffold
+//! holds the project, the plugin holds the harness.
+//!
 //! What lands in the target directory:
 //! - `README.md`, `AGENTS.md`, `WORKFLOW.md`, `.gitignore`, `skills.json`
 //!   (`AGENTS.md` and `WORKFLOW.md` come from the generic templates in
@@ -7,40 +19,10 @@
 //!   Forge Anything itself)
 //! - `skills/<curated>/` - the curated skills, copied whole from the source
 //! - `agents/<curated>/` - the curated agents (SOUL.md + MEMORY.md + README.md)
-//! - `commands/` - all slash commands (`.md` source plus `rendered.json`).
-//!   The Antigravity `.toml` renders are NOT seeded: no verified
-//!   Antigravity project path reads them (the Gemini CLI lineage reads
-//!   `.gemini/commands/*.toml`; Antigravity's own command format is TBD),
-//!   so the commands reach Antigravity through the MCP and the skills.
-//! - `.claude/commands/`, `.opencode/commands/` and `.cursor/commands/` -
-//!   the same commands in each harness's native file form, so every
-//!   harness reads the slash commands on entry
-//! - `.claude/agents/`, `.cursor/agents/`, `.opencode/agents/`,
-//!   `.codex/agents/`, `.pi/agents/`, `.omp/agents/`, `.github/agents/`,
-//!   `.agents/agents/`
-//!   - the curated agents in each harness's native form
-//! - `.agents/skills/` and `.claude/skills/` - the curated skills in the
-//!   places harnesses natively look for them, so skills are read on entry
-//!   too instead of only through the MCP or a plugin
-//! - `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.codex/config.toml`,
-//!   `.opencode/opencode.json` - the project MCP configs, so the `forge-anything`
-//!   MCP server works in every harness that reads project config
-//! - `.codex/hooks.json` and `hooks/session-start` - the Codex SessionStart
-//!   hook, so a Codex session in the new project loads the Forge bootstrap
-//! - `.github/extensions/forge-anything/extension.mjs` - the Copilot CLI
-//!   slash-command extension
+//! - `commands/` - all slash commands (`.md` source only)
 //! - `docs/` - reports, design, and the 17 departments with a README and
 //!   an audit template each. Only folders with content in them are created:
 //!   no empty specs, plans, or templates folders.
-//!
-//! The root `skills/` folder is the canonical source; the scaffold
-//! also seeds the skills where harnesses natively look (`.agents/skills/`,
-//! `.claude/skills/`), because no harness reads the root folder directly:
-//! Codex, Cursor, OpenCode, OMP, Copilot, and Antigravity read
-//! `.agents/skills/`; Claude Code reads `.claude/skills/`. Commands and
-//! agents ship in each harness's native form. The full `integrations/`
-//! tree stays in the Forge Anything repo itself; the scaffold ships only
-//! what a new project needs to work.
 
 use crate::curated;
 use std::fs;
@@ -126,12 +108,11 @@ pub fn scaffold(
     write_file(target.join("skills.json"), &skills_manifest(), &mut s)?;
 
     // --- Curated skills -------------------------------------------------
-    // Root skills/ is the canonical copy (Codex reads it directly, and
-    // skills.json maps it). The same skills are also seeded where
-    // harnesses natively look for them, so a new project has its skills
-    // read on entry instead of only through the MCP or a plugin:
-    // .agents/skills/ (the shared Agent Skills location) and
-    // .claude/skills/ (Claude Code's project skills).
+    // Root skills/ is the project's own copy. No harness reads it
+    // directly (Codex reads .agents/skills/, Claude Code reads
+    // .claude/skills/); the project's skills reach a harness through the
+    // plugin's MCP server, which reads this folder when it runs inside
+    // the project. skills.json maps it.
     for skill in curated::CURATED_SKILLS {
         let src = source.join("skills").join(skill);
         let dst = target.join("skills").join(skill);
@@ -140,15 +121,6 @@ pub fn scaffold(
         }
         copy_dir(&src, &dst, &mut s)?;
         s.skills += 1;
-    }
-    for skill in curated::CURATED_SKILLS {
-        let src = source.join("skills").join(skill);
-        for dst in [
-            target.join(".agents").join("skills").join(skill),
-            target.join(".claude").join("skills").join(skill),
-        ] {
-            copy_dir(&src, &dst, &mut s)?;
-        }
     }
 
     // --- Curated agents -------------------------------------------------
@@ -163,12 +135,12 @@ pub fn scaffold(
     }
 
     // --- All slash commands ---------------------------------------------
-    // The .md files are the Claude Code source; rendered.json feeds Pi,
-    // Hermes, and Copilot CLI at runtime. The Antigravity .toml renders
-    // are NOT copied: no verified Antigravity project path reads them
-    // (the Gemini CLI lineage reads .gemini/commands/*.toml; Antigravity's
-    // own command format is TBD). All three forms come from
-    // scripts/sync-commands.py.
+    // The .md files are the project's own commands (the Claude Code
+    // slash-command format is the source). No per-harness copies: the
+    // commands reach a harness through the plugin's MCP server, which
+    // reads this folder when it runs inside the project. rendered.json
+    // is not copied either; it is consumed only by harness extensions,
+    // which live in the plugin, not in the project.
     let commands_src = source.join("commands");
     let commands_dst = target.join("commands");
     for entry in read_dir_sorted(&commands_src)? {
@@ -178,166 +150,6 @@ pub fn scaffold(
             let name = entry.file_name().to_string_lossy().into_owned();
             copy_file(path, commands_dst.join(name), &mut s)?;
             s.commands += 1;
-        }
-    }
-    let rendered = commands_src.join("rendered.json");
-    if rendered.is_file() {
-        copy_file(rendered, commands_dst.join("rendered.json"), &mut s)?;
-    }
-
-    // --- Per-harness command copies -------------------------------------
-    // Commands ship in every harness's native form. The sources are the
-    // renders in this repo (scripts/sync-commands.py); the scaffold seeds
-    // them so a new project has working slash commands everywhere. A source
-    // without the renders still scaffolds; CI's sync-commands --check is
-    // what guarantees the renders exist in the Forge Anything repo.
-    // Claude Code reads project slash commands from .claude/commands/,
-    // so its copy comes straight from commands/*.md (the Claude Code
-    // slash-command format is the source); OpenCode and Cursor have
-    // their own renders in the repo.
-    for (src_dir, dst_dir) in [
-        (
-            source.join("commands"),
-            target.join(".claude").join("commands"),
-        ),
-        (
-            source.join(".opencode").join("commands"),
-            target.join(".opencode").join("commands"),
-        ),
-        (
-            source.join(".cursor").join("commands"),
-            target.join(".cursor").join("commands"),
-        ),
-    ] {
-        if !src_dir.is_dir() {
-            continue;
-        }
-        for entry in read_dir_sorted(&src_dir)? {
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == "md") {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                copy_file(path, dst_dir.join(name), &mut s)?;
-            }
-        }
-    }
-    let copilot_ext = source
-        .join(".github")
-        .join("extensions")
-        .join("forge-anything")
-        .join("extension.mjs");
-    if copilot_ext.is_file() {
-        copy_file(
-            copilot_ext,
-            target
-                .join(".github")
-                .join("extensions")
-                .join("forge-anything")
-                .join("extension.mjs"),
-            &mut s,
-        )?;
-    }
-
-    // --- Per-harness agent copies ---------------------------------------
-    // Agents ship in every harness's native form, the same way commands do.
-    // The sources are the renders in this repo (scripts/sync-agents.py);
-    // the scaffold seeds the curated agents only, matching agents/ itself.
-    // A source without the renders still scaffolds; CI's sync-agents
-    // --check is what guarantees the renders exist in the Forge Anything
-    // repo.
-    for agent in curated::CURATED_AGENTS {
-        for (src_dir, dst_dir, file_name) in [
-            (
-                source.join(".claude").join("agents"),
-                target.join(".claude").join("agents"),
-                format!("{agent}.md"),
-            ),
-            (
-                source.join(".cursor").join("agents"),
-                target.join(".cursor").join("agents"),
-                format!("{agent}.md"),
-            ),
-            (
-                source.join(".opencode").join("agents"),
-                target.join(".opencode").join("agents"),
-                format!("{agent}.md"),
-            ),
-            (
-                source.join(".codex").join("agents"),
-                target.join(".codex").join("agents"),
-                format!("{agent}.toml"),
-            ),
-            (
-                source.join(".pi").join("agents"),
-                target.join(".pi").join("agents"),
-                format!("{agent}.md"),
-            ),
-            (
-                source.join(".omp").join("agents"),
-                target.join(".omp").join("agents"),
-                format!("{agent}.md"),
-            ),
-            (
-                source.join(".github").join("agents"),
-                target.join(".github").join("agents"),
-                format!("{agent}.agent.md"),
-            ),
-            (
-                source.join(".agents").join("agents").join(agent),
-                target.join(".agents").join("agents").join(agent),
-                "agent.md".to_string(),
-            ),
-        ] {
-            let src_file = src_dir.join(&file_name);
-            if src_file.is_file() {
-                copy_file(src_file, dst_dir.join(&file_name), &mut s)?;
-            }
-        }
-    }
-
-    // --- Project MCP configs --------------------------------------------
-    // The `forge-anything` MCP server, in every harness's project config form, so a
-    // new project gets the MCP in Claude Code, OMP, Cursor, Codex, and
-    // OpenCode without installing anything else first. The CLI itself is
-    // still a prerequisite: these configs call bare `forge-anything`, so the
-    // operator runs install.sh before the server can start.
-    for (src_file, dst_file) in [
-        (source.join(".mcp.json"), target.join(".mcp.json")),
-        (source.join("mcp.json"), target.join("mcp.json")),
-        (
-            source.join(".cursor").join("mcp.json"),
-            target.join(".cursor").join("mcp.json"),
-        ),
-        (
-            source.join(".codex").join("config.toml"),
-            target.join(".codex").join("config.toml"),
-        ),
-        (
-            source.join(".opencode").join("opencode.json"),
-            target.join(".opencode").join("opencode.json"),
-        ),
-    ] {
-        if src_file.is_file() {
-            copy_file(src_file, dst_file, &mut s)?;
-        }
-    }
-
-    // --- Codex SessionStart hook ------------------------------------------
-    // The hook needs its script next to it: .codex/hooks.json calls
-    // `bash hooks/session-start codex`, so both land together. A source
-    // without them still scaffolds; CI's smoke run is what proves the hook
-    // file exists in the Forge Anything repo.
-    for (src_file, dst_file) in [
-        (
-            source.join(".codex").join("hooks.json"),
-            target.join(".codex").join("hooks.json"),
-        ),
-        (
-            source.join("hooks").join("session-start"),
-            target.join("hooks").join("session-start"),
-        ),
-    ] {
-        if src_file.is_file() {
-            copy_file(src_file, dst_file, &mut s)?;
         }
     }
 
@@ -405,48 +217,29 @@ fn readme(project_name: &str) -> String {
          - `skills/` - the curated Forge Anything skills (reusable AI-agent\n\
          rules). `using-forge-anything` is the entry point; the rest cover\n\
          the core loop (plan, build, verify, ship) and the seventeen\n\
-         departments. The same skills are also seeded in `.agents/skills/`\n\
-         and `.claude/skills/`, the places harnesses natively look for\n\
-         them, so the skills are read on entry instead of only through\n\
-         the MCP or a plugin.\n\
+         departments.\n\
          - `agents/` - the Forge agents plus the lead role agent per\n\
-         department.\n\
+         department. Each agent is a folder with its soul, its memory, and\n\
+         its readme; Hermes' `/agent` command reads the soul and memory\n\
+         straight from here.\n\
          - `commands/` - slash commands (`/plan`, `/docs`, `/release`, ...),\n\
-         rendered for every harness with a verified project path:\n\
-         `.claude/commands/` (Claude Code), `.opencode/commands/` (OpenCode),\n\
-         `.cursor/commands/` (Cursor),\n\
-         `.github/extensions/forge-anything/` (Copilot CLI), and\n\
-         `commands/rendered.json` (Pi, Hermes, Copilot CLI at runtime).\n\
-         Antigravity has no verified project command path yet (the Gemini\n\
-         CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own\n\
-         command format is TBD), so its commands reach it through the MCP\n\
-         and the skills.\n\
-         - `agents/` in every harness's native form too: `.claude/agents/`,\n\
-         `.cursor/agents/`, `.opencode/agents/`, `.codex/agents/`,\n\
-         `.pi/agents/`, `.omp/agents/`, `.github/agents/`,\n\
-         `.agents/agents/<slug>/agent.md` (Antigravity workspace scope), so\n\
-         any harness can delegate to the agents directly instead of only\n\
-         through commands.\n\
-         - `.mcp.json`, `mcp.json`, `.cursor/mcp.json`,\n\
-         `.codex/config.toml`, `.opencode/opencode.json` - the `forge-anything` MCP\n\
-         server in each harness's project config form. These call bare\n\
-         `forge-anything`, so run the Forge Anything `install.sh` first.\n\
-         - `.codex/hooks.json` and `hooks/session-start` - the Codex\n\
-         SessionStart hook, so a Codex session loads the Forge bootstrap.\n\
+         the project's own shortcuts.\n\
          - `docs/` - reports, design, and\n\
          `docs/departments/` (one folder per department, with its audit\n\
          template). Only folders with content in them exist.\n\
          - `AGENTS.md` - the operating rules. `WORKFLOW.md` - the workflow.\n\
          - `skills.json` - the manifest of the skills in this repo.\n\
          \n\
-         Skills are discovered from `.agents/skills/` (Codex, Cursor,\n\
-         OpenCode, OMP, Copilot, Antigravity) and `.claude/skills/`\n\
-         (Claude Code); no harness reads the root `skills/` folder\n\
-         directly. `agents/` is read by Hermes' `/agent` command; every\n\
-         other harness reads its own rendered copy in the dot-directories\n\
-         above. The root `skills/` and `agents/` folders are the canonical\n\
-         source the renders come from (`scripts/sync-commands.py` and\n\
-         `scripts/sync-agents.py` in the Forge Anything repo).\n\
+         This folder is the project, nothing harness-specific: no\n\
+         per-harness renders, no harness MCP configs, no hooks. A harness\n\
+         gets Forge Anything through its own plugin (installed once per\n\
+         harness from the Forge Anything repo), which wires the\n\
+         `forge-anything` MCP server; the server uses this project as its\n\
+         source when it runs inside it, so its skill and command tools read\n\
+         the project's own files, and falls back to the copy built into the\n\
+         binary when it does not. The renders for every harness live in the\n\
+         Forge Anything repo (`scripts/sync-commands.py` and\n\
+         `scripts/sync-agents.py`), not in this project.\n\
          \n\
          ## Working here\n\
          \n\
