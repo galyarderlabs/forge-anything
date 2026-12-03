@@ -138,7 +138,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 35 tools.
+    // tools/list: all 37 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -166,6 +166,8 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "todo",
         "question",
         "session-search",
+        "memory-search",
+        "memory-retain",
         "forge",
         "mcp-events",
         "mcp-resource",
@@ -871,7 +873,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 35"),
+        response_for(&lines, 33).contains("tools: 37"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -1514,4 +1516,290 @@ fn mcp_video_generate_uses_flag_base_url() {
     );
     server.join().expect("fake server exits");
     let _ = fs::remove_dir_all(&work);
+}
+
+/// Today's date from the system `date` binary, for the dated bullet
+/// `memory-retain` appends. The server and the test read the same day.
+fn today_yyyymmdd() -> String {
+    let out = Command::new("date")
+        .arg("+%Y-%m-%d")
+        .output()
+        .expect("date binary answers");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn mcp_memory_tools_work() {
+    let pid = std::process::id();
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-memory-{pid}"));
+    let home = std::env::temp_dir().join(format!("forge-mcp-memory-home-{pid}"));
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&tmp).expect("make temp project dir");
+
+    // Project layer: MEMORY.md (250 filler lines so the caps are
+    // observable), one agent MEMORY.md, one department README.
+    let mut project_memory = String::from("# Project memory\n\n");
+    for n in 1..=250 {
+        project_memory.push_str(&format!("zebra filler line {n}\n"));
+    }
+    project_memory.push_str("- 2026-12-01: the launch checklist lives in docs/plans.\n");
+    project_memory.push_str("- 2026-12-02: zebra crossing notes for the memory test.\n");
+    fs::write(tmp.join("MEMORY.md"), &project_memory).expect("write project MEMORY.md");
+
+    let agent_dir = tmp.join(".agents").join("agents").join("memory-test-agent");
+    fs::create_dir_all(&agent_dir).expect("make test agent dir");
+    fs::write(
+        agent_dir.join("MEMORY.md"),
+        "- 2026-12-01: agent zebra note for the memory test.\n",
+    )
+    .expect("write agent MEMORY.md");
+
+    let dept_dir = tmp.join("docs").join("departments").join("engineering");
+    fs::create_dir_all(&dept_dir).expect("make department dir");
+    fs::write(
+        dept_dir.join("README.md"),
+        "# Engineering\n\nDepartment zebra note for the memory test.\n",
+    )
+    .expect("write department README");
+
+    // User layer: the same agent slug with a different line. The
+    // repo-layer agent memory must win, so this line must never appear.
+    let user_agent_dir = home
+        .join(".agents")
+        .join("agents")
+        .join("memory-test-agent");
+    fs::create_dir_all(&user_agent_dir).expect("make user agent dir");
+    fs::write(
+        user_agent_dir.join("MEMORY.md"),
+        "- 2026-12-01: user zebra note for the memory test.\n",
+    )
+    .expect("write user agent MEMORY.md");
+
+    let requests = vec![
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        tool_call(2, "memory-search", "{\"query\":\"for the memory test\"}"),
+        tool_call(3, "memory-search", "{\"query\":\"zebra\"}"),
+        tool_call(4, "memory-search", "{\"query\":\"zebra\",\"max_results\":500}"),
+        tool_call(5, "memory-search", "{\"query\":\"zebra\",\"max_results\":1}"),
+        tool_call(6, "memory-search", "{\"query\":\"ZEBRA\"}"),
+        tool_call(7, "memory-search", "{\"query\":\"ZEBRA\",\"case_insensitive\":true}"),
+        tool_call(8, "memory-search", "{}"),
+        tool_call(9, "memory-search", "{\"query\":\"nonsense-zzz-no-match\"}"),
+        tool_call(10, "memory-retain", "{}"),
+        tool_call(11, "memory-retain", "{\"content\":\"retained zebra fact\"}"),
+        tool_call(12, "memory-search", "{\"query\":\"retained zebra fact\"}"),
+        tool_call(13, "memory-retain", "{\"content\":\"agent zebra fact\",\"agent\":\"memory-test-agent\"}"),
+        tool_call(14, "memory-retain", "{\"content\":\"x\",\"agent\":\"no-such-agent\"}"),
+        tool_call(15, "memory-retain", "{\"content\":\"x\",\"agent\":\"forge-ceo\"}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &tmp,
+        &[("HOME", home.to_str().expect("home path is UTF-8"))],
+    );
+
+    // Search finds a known line in each of the three corpus kinds
+    // (project MEMORY.md, agent MEMORY.md, department README), and
+    // the repo-layer agent memory wins over the same slug in the
+    // user layer.
+    for expected in [
+        "zebra crossing notes for the memory test",
+        "agent zebra note for the memory test",
+        "Department zebra note for the memory test",
+    ] {
+        assert!(
+            response_for(&lines, 2).contains(expected),
+            "memory-search finds {expected}: {}",
+            response_for(&lines, 2)
+        );
+    }
+    assert!(
+        !response_for(&lines, 2).contains("user zebra note"),
+        "repo agent memory wins over the user layer: {}",
+        response_for(&lines, 2)
+    );
+
+    // Default cap is 50 matches; max_results clamps at 200.
+    assert_eq!(
+        response_for(&lines, 3).matches("zebra").count(),
+        50,
+        "memory-search defaults to 50 results: {}",
+        &response_for(&lines, 3)[..200]
+    );
+    assert_eq!(
+        response_for(&lines, 4).matches("zebra").count(),
+        200,
+        "memory-search clamps max_results at 200: {}",
+        &response_for(&lines, 4)[..200]
+    );
+    assert_eq!(
+        response_for(&lines, 5).matches("zebra").count(),
+        1,
+        "memory-search max_results 1 returns one line: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 5).contains("zebra filler line 1"),
+        "memory-search returns the first match first: {}",
+        response_for(&lines, 5)
+    );
+
+    // Case-sensitive by default; case_insensitive opts in.
+    assert!(
+        response_for(&lines, 6).contains("\"text\":\"\""),
+        "case-sensitive search with no match is empty: {}",
+        response_for(&lines, 6)
+    );
+    assert!(
+        response_for(&lines, 6).contains("\"isError\":false"),
+        "empty search is a result, not an error: {}",
+        response_for(&lines, 6)
+    );
+    assert_eq!(
+        response_for(&lines, 7).matches("zebra").count(),
+        50,
+        "case-insensitive search matches: {}",
+        &response_for(&lines, 7)[..200]
+    );
+
+    // Argument validation errors.
+    assert!(
+        response_for(&lines, 8).contains("\"isError\":true"),
+        "memory-search without a query errors: {}",
+        response_for(&lines, 8)
+    );
+    assert!(
+        response_for(&lines, 8).contains("memory-search needs a 'query'"),
+        "missing query message: {}",
+        response_for(&lines, 8)
+    );
+    assert!(
+        response_for(&lines, 9).contains("\"text\":\"\""),
+        "no match is an empty result, not an error: {}",
+        response_for(&lines, 9)
+    );
+    assert!(
+        response_for(&lines, 10).contains("\"isError\":true"),
+        "memory-retain without content errors: {}",
+        response_for(&lines, 10)
+    );
+
+    // Retain appends to the project file, and a second search finds it.
+    assert!(
+        response_for(&lines, 11).contains("OK: retained in"),
+        "memory-retain ok: {}",
+        response_for(&lines, 11)
+    );
+    assert!(
+        response_for(&lines, 11).contains("MEMORY.md"),
+        "memory-retain names the file: {}",
+        response_for(&lines, 11)
+    );
+    assert!(
+        response_for(&lines, 12).contains("retained zebra fact"),
+        "second search finds the retained line: {}",
+        response_for(&lines, 12)
+    );
+    let today = today_yyyymmdd();
+    let project_after =
+        fs::read_to_string(tmp.join("MEMORY.md")).expect("read project MEMORY.md after retain");
+    assert!(
+        project_after.contains(&format!("- {today}: retained zebra fact")),
+        "project MEMORY.md gains the dated bullet: {}",
+        &project_after[project_after.len().saturating_sub(200)..]
+    );
+    assert!(
+        project_after.contains("zebra crossing notes for the memory test"),
+        "retain appends, it does not rewrite: {}",
+        &project_after[project_after.len().saturating_sub(200)..]
+    );
+
+    // Retain with a known agent appends to that agent's file.
+    assert!(
+        response_for(&lines, 13).contains("OK: retained in"),
+        "memory-retain with agent ok: {}",
+        response_for(&lines, 13)
+    );
+    let agent_after =
+        fs::read_to_string(agent_dir.join("MEMORY.md")).expect("read agent MEMORY.md after retain");
+    assert!(
+        agent_after.contains(&format!("- {today}: agent zebra fact")),
+        "agent MEMORY.md gains the dated bullet: {agent_after}"
+    );
+
+    // Unknown agent errors; an agent that only exists in the
+    // built-in bundle is refused (the bundle is read-only).
+    assert!(
+        response_for(&lines, 14).contains("\"isError\":true"),
+        "unknown agent errors: {}",
+        response_for(&lines, 14)
+    );
+    assert!(
+        response_for(&lines, 14).contains("not found"),
+        "unknown agent message: {}",
+        response_for(&lines, 14)
+    );
+    assert!(
+        response_for(&lines, 15).contains("\"isError\":true"),
+        "bundle-only agent errors: {}",
+        response_for(&lines, 15)
+    );
+    assert!(
+        response_for(&lines, 15).contains("read-only"),
+        "bundle-only agent message names the read-only bundle: {}",
+        response_for(&lines, 15)
+    );
+
+    // From a subdirectory, the project layer is still the repo root:
+    // search finds the repo-root MEMORY.md and department README, and
+    // retain writes to the repo-root MEMORY.md, not the subdirectory.
+    let sub = tmp.join("sub");
+    fs::create_dir_all(&sub).expect("make subdirectory");
+    let sub_requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        tool_call(2, "memory-search", "{\"query\":\"zebra crossing notes for the memory test\"}"),
+        tool_call(3, "memory-search", "{\"query\":\"Department zebra note for the memory test\"}"),
+        tool_call(4, "memory-retain", "{\"content\":\"subdir zebra fact\"}"),
+    ];
+    let sub_refs: Vec<&str> = sub_requests.iter().map(String::as_str).collect();
+    let sub_lines = run_session_cwd_env(
+        &sub_refs,
+        &sub,
+        &[("HOME", home.to_str().expect("home path is UTF-8"))],
+    );
+    assert!(
+        sub_lines
+            .join("\n")
+            .contains("zebra crossing notes for the memory test"),
+        "search from a subdirectory finds the repo-root MEMORY.md: {}",
+        sub_lines.join("\n")
+    );
+    assert!(
+        sub_lines
+            .join("\n")
+            .contains("Department zebra note for the memory test"),
+        "search from a subdirectory finds the repo-root department README: {}",
+        sub_lines.join("\n")
+    );
+    assert!(
+        response_for(&sub_lines, 4).contains("OK: retained in"),
+        "retain from a subdirectory ok: {}",
+        response_for(&sub_lines, 4)
+    );
+    let project_after_sub = fs::read_to_string(tmp.join("MEMORY.md"))
+        .expect("read repo-root MEMORY.md after subdir retain");
+    assert!(
+        project_after_sub.contains(&format!("- {today}: subdir zebra fact")),
+        "retain from a subdirectory writes to the repo-root MEMORY.md: {}",
+        &project_after_sub[project_after_sub.len().saturating_sub(200)..]
+    );
+    assert!(
+        !sub.join("MEMORY.md").exists(),
+        "retain from a subdirectory does not create a MEMORY.md in the subdirectory"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&home);
 }

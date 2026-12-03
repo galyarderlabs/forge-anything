@@ -588,6 +588,8 @@ impl Server {
             "todo" => self.tool_todo(args),
             "question" => self.tool_question(args),
             "session-search" => self.tool_session_search(args),
+            "memory-search" => self.tool_memory_search(args),
+            "memory-retain" => self.tool_memory_retain(args),
             "forge" => self.tool_forge(args),
             "mcp-events" => self.tool_mcp_events(args),
             "mcp-resource" => self.tool_mcp_resource(args),
@@ -1497,6 +1499,175 @@ impl Server {
         Ok(hits.join("\n"))
     }
 
+    /// `memory-search`: substring search over the Forge memory corpus
+    /// (see `memory_corpus`), one matching line per result as
+    /// `path:line: text`, the same shape `grep` returns. No match is
+    /// an empty result, not an error. Unreadable files are skipped
+    /// silently, like `grep` does.
+    fn tool_memory_search(&self, args: &Json) -> Result<String, String> {
+        let query =
+            arg_str(args, "query").ok_or("memory-search needs a 'query' argument (string)")?;
+        let case_insensitive = arg_bool(args, "case_insensitive").unwrap_or(false);
+        let max_results = arg_i64(args, "max_results").unwrap_or(50).clamp(1, 200) as usize;
+        let needle = if case_insensitive {
+            query.to_lowercase()
+        } else {
+            query.clone()
+        };
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut out = Vec::new();
+        for file in self.memory_corpus() {
+            if out.len() >= max_results {
+                break;
+            }
+            let Ok(text) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let shown = display_path(&file, &cwd);
+            for (i, line) in text.lines().enumerate() {
+                let hay = if case_insensitive {
+                    line.to_lowercase()
+                } else {
+                    line.to_string()
+                };
+                if hay.contains(&needle) {
+                    out.push(format!("{shown}:{}: {line}", i + 1));
+                    if out.len() >= max_results {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out.join("\n"))
+    }
+
+    /// The project directory for memory files: the repo scope found by
+    /// walking up from the working directory, or the working directory
+    /// itself when no repo scope is found. Both `memory-search` and
+    /// `memory-retain` use it, so a server run from a subdirectory
+    /// reads and writes the same project `MEMORY.md`.
+    fn project_dir(&self) -> PathBuf {
+        self.layers
+            .repo
+            .clone()
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    }
+
+    /// The memory corpus, in search order: the project layer (the
+    /// project root's `MEMORY.md`, its agents' `MEMORY.md` files,
+    /// its department READMEs), the user layer (`~/.agents/MEMORY.md`
+    /// and its agents' `MEMORY.md` files), then the built-in bundle's
+    /// agent memories. An agent slug in an earlier layer wins over the
+    /// same slug in a later one, the same rule as `list_skills`.
+    fn memory_corpus(&self) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut seen_slugs: Vec<String> = Vec::new();
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let project = self.project_dir();
+        // Project layer: the project root, not necessarily the working
+        // directory.
+        push_if_file(&mut files, project.join("MEMORY.md"));
+        collect_agent_memories(
+            &cwd.join(".agents").join("agents"),
+            &mut seen_slugs,
+            &mut files,
+        );
+        if let Some(repo) = &self.layers.repo {
+            // The repo scope found by walking up from the working
+            // directory; the same directory as the working directory
+            // when the server runs at the project root.
+            collect_agent_memories(
+                &repo.join(".agents").join("agents"),
+                &mut seen_slugs,
+                &mut files,
+            );
+        }
+        collect_dept_readmes(&project.join("docs").join("departments"), &mut files);
+        // User layer.
+        push_if_file(&mut files, self.layers.user.join("MEMORY.md"));
+        collect_agent_memories(
+            &self.layers.user.join("agents"),
+            &mut seen_slugs,
+            &mut files,
+        );
+        // Bundle layer: agent memories only.
+        if let Some(bundle) = &self.layers.bundle {
+            collect_agent_memories(
+                &bundle.join(".agents").join("agents"),
+                &mut seen_slugs,
+                &mut files,
+            );
+        }
+        files
+    }
+
+    /// `memory-retain`: append one dated bullet (`- YYYY-MM-DD:
+    /// content`) to the project `MEMORY.md`, or to an agent's
+    /// `MEMORY.md` with `agent`. The agent must exist in the repo or
+    /// user layer; the built-in bundle is read-only and never written.
+    /// Appends only: retain never rewrites, deletes, or reorders.
+    fn tool_memory_retain(&self, args: &Json) -> Result<String, String> {
+        let content =
+            arg_str(args, "content").ok_or("memory-retain needs a 'content' argument (string)")?;
+        let content = content.trim();
+        if content.is_empty() {
+            return Err("memory-retain needs a non-empty 'content' argument".to_string());
+        }
+        // One bullet, one line: a multi-line content would break the
+        // bullet shape, so line breaks become spaces.
+        let content = content.replace(['\n', '\r'], " ");
+        let target = match arg_str(args, "agent") {
+            Some(agent) => {
+                let clean = clean_name(&agent, "agent")?;
+                let rel = Path::new(&clean).join("MEMORY.md");
+                let Some(path) = self.layers.find_kind_file("agents", &rel) else {
+                    return Err(format!(
+                        "agent '{clean}' not found in any of: {}.",
+                        self.layer_dirs_desc("agents")
+                    ));
+                };
+                if self
+                    .layers
+                    .bundle
+                    .as_ref()
+                    .is_some_and(|b| path.starts_with(b.join(".agents")))
+                {
+                    return Err(format!(
+                        "agent '{clean}' only exists in the built-in bundle, which is read-only. Run inside a project that carries the agent, or add it under ~/.agents/agents/{clean}/."
+                    ));
+                }
+                path
+            }
+            None => self.project_dir().join("MEMORY.md"),
+        };
+        let bullet = format!("- {}: {content}\n", today_local());
+        if !target.exists() {
+            // Only the project MEMORY.md is created, with a one-line
+            // header naming it as the project memory; an agent's
+            // MEMORY.md must already exist (find_kind_file only
+            // resolves files that are there).
+            fs::write(&target, format!("# Project memory\n\n{bullet}"))
+                .map_err(|e| format!("cannot write '{}': {e}", target.display()))?;
+        } else {
+            let mut file = fs::OpenOptions::new()
+                .append(true)
+                .open(&target)
+                .map_err(|e| format!("cannot append to '{}': {e}", target.display()))?;
+            // Keep the new bullet on its own line when the file does
+            // not already end with one.
+            let needs_newline = fs::read(&target)
+                .map(|b| !b.is_empty() && b.last() != Some(&b'\n'))
+                .unwrap_or(false);
+            if needs_newline {
+                file.write_all(b"\n")
+                    .map_err(|e| format!("cannot append to '{}': {e}", target.display()))?;
+            }
+            file.write_all(bullet.as_bytes())
+                .map_err(|e| format!("cannot append to '{}': {e}", target.display()))?;
+        }
+        Ok(format!("OK: retained in {}", target.display()))
+    }
+
     /// `forge`: this server's session info (name, version, working directory,
     /// source checkout, tool count, and uptime).
     fn tool_forge(&self, _args: &Json) -> Result<String, String> {
@@ -2212,6 +2383,8 @@ const TOOL_NAMES: &[&str] = &[
     "todo",
     "question",
     "session-search",
+    "memory-search",
+    "memory-retain",
     "forge",
     "mcp-events",
     "mcp-resource",
@@ -2223,7 +2396,7 @@ const TOOL_NAMES: &[&str] = &[
     "execute",
 ];
 
-/// The `tools/list` payload: all 35 tools with their input schemas.
+/// The `tools/list` payload: all 37 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -2589,6 +2762,36 @@ fn tools_list() -> Json {
             vec!["query"],
         ),
         tool(
+            "memory-search",
+            "Search the Forge memory corpus for a literal string (substring, not regex): the project MEMORY.md, the agent MEMORY.md files (repo scope first, then the user scope, then the built-in bundle; an agent slug in an earlier layer wins), the department READMEs, and the user-scope MEMORY.md. One matching line per result, as path:line: text. Read-only; it never writes.",
+            vec![
+                ("query", str_prop("The literal string to find.")),
+                (
+                    "case_insensitive",
+                    bool_prop("Match without case (default false)."),
+                ),
+                (
+                    "max_results",
+                    int_prop("Maximum matches to return (default 50, max 200)."),
+                ),
+            ],
+            vec!["query"],
+        ),
+        tool(
+            "memory-retain",
+            "Append one dated fact to memory: the project MEMORY.md by default, or an agent's MEMORY.md with agent. The entry is one bullet (- YYYY-MM-DD: content). Appends only; it never rewrites, deletes, or reorders. Never retain secrets (tokens, passwords, keys, bearer values).",
+            vec![
+                ("content", str_prop("The fact to remember, as one line.")),
+                (
+                    "agent",
+                    str_prop(
+                        "The agent slug whose MEMORY.md receives the entry (default: the project MEMORY.md).",
+                    ),
+                ),
+            ],
+            vec!["content"],
+        ),
+        tool(
             "forge",
             "This server's session info (name, version, working directory, source, tool count, uptime).",
             vec![],
@@ -2748,6 +2951,104 @@ fn clean_name(name: &str, kind: &str) -> Result<String, String> {
     Ok(base.to_string())
 }
 
+/// Add `path` to the corpus when it is a file; silently skip it when
+/// it is missing (a layer without that file is normal).
+fn push_if_file(files: &mut Vec<PathBuf>, path: PathBuf) {
+    if path.is_file() {
+        files.push(path);
+    }
+}
+
+/// One directory's agent `MEMORY.md` files, sorted by slug, skipping
+/// slugs an earlier layer already contributed.
+fn collect_agent_memories(dir: &Path, seen_slugs: &mut Vec<String>, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = read_dir_sorted(dir) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let slug = entry.file_name().to_string_lossy().into_owned();
+        if seen_slugs.contains(&slug) {
+            continue;
+        }
+        let memory = path.join("MEMORY.md");
+        if memory.is_file() {
+            seen_slugs.push(slug);
+            files.push(memory);
+        }
+    }
+}
+
+/// The department READMEs (`docs/departments/*/README.md`), sorted by
+/// department, as long-term knowledge alongside the memory files.
+fn collect_dept_readmes(dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = read_dir_sorted(dir) else {
+        return;
+    };
+    for entry in entries {
+        let readme = entry.path().join("README.md");
+        if readme.is_file() {
+            files.push(readme);
+        }
+    }
+}
+
+/// A corpus path as the search result shows it: relative to the
+/// working directory when it lives under it (like `grep`), absolute
+/// otherwise (the user scope and the built-in bundle).
+fn display_path(path: &Path, cwd: &Path) -> String {
+    match path.strip_prefix(cwd) {
+        Ok(rel) => rel.display().to_string(),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// Today's date (`YYYY-MM-DD`) in the operator's local day, for the
+/// dated bullet `memory-retain` appends. No date crate in this crate:
+/// ask the system `date` binary first (it knows the local timezone),
+/// and fall back to the UTC civil date from the Unix clock.
+fn today_local() -> String {
+    if let Ok(out) = std::process::Command::new("date").arg("+%Y-%m-%d").output() {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let b = text.as_bytes();
+            if text.len() == 10
+                && b[4] == b'-'
+                && b[7] == b'-'
+                && text.chars().all(|c| c.is_ascii_digit() || c == '-')
+            {
+                return text;
+            }
+        }
+    }
+    utc_today()
+}
+
+/// The UTC date (`YYYY-MM-DD`) from the Unix clock, via Howard
+/// Hinnant's civil-from-days algorithm. Fallback for `today_local`
+/// when the system `date` binary is missing or unusable.
+fn utc_today() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 fn read_named_file(path: &Path, kind: &str, name: &str) -> Result<String, String> {
     if !path.is_file() {
         return Err(format!(
@@ -2873,13 +3174,14 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 35 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 37 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, webfetch,\n\
      websearch, image-generate, video-generate, skill, subagent, todo,\n\
      question, session-search, forge, mcp-events, mcp-resource,\n\
-     artifact, automation, machine, lsp, plan, execute. It reads the\n\
+     artifact, automation, machine, lsp, plan, execute, memory-search,\n\
+     memory-retain. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
