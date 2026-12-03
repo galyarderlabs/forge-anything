@@ -153,7 +153,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 51 tools.
+    // tools/list: all 52 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -196,6 +196,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "binary-overview",
         "list-strings",
         "analyze-javascript-application",
+        "issue",
         "forge",
         "mcp-events",
         "mcp-resource",
@@ -902,7 +903,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 51"),
+        response_for(&lines, 33).contains("tools: 52"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -2275,9 +2276,9 @@ fn mcp_security_model_public_defaults() {
         "policy op reports public mode: {}",
         response_for(&lines, 18)
     );
-    // The tool count is 51.
+    // The tool count is 52.
     assert!(
-        response_for(&lines, 19).contains("tools: 51"),
+        response_for(&lines, 19).contains("tools: 52"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );
@@ -2675,4 +2676,272 @@ fn mcp_binary_inspect_tools_work() {
     );
 
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn mcp_issue_tool_works() {
+    let pid = std::process::id();
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-issue-{pid}"));
+    let home = std::env::temp_dir().join(format!("forge-mcp-issue-home-{pid}"));
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&tmp).expect("make temp project dir");
+    // Repo-scope marker, so a run from a subdirectory below resolves
+    // the repo root (the walk-up looks for .agents/ content).
+    fs::create_dir_all(tmp.join(".agents").join("agents")).expect("make .agents/agents dir");
+
+    let requests = vec![
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        tool_call(2, "issue", "{\"op\":\"list\"}"),
+        tool_call(3, "issue", "{\"op\":\"create\",\"title\":\"Fix the hero video\",\"body\":\"The hero video downloads twice on mobile.\"}"),
+        tool_call(4, "issue", "{\"op\":\"create\",\"title\":\"Second issue\"}"),
+        tool_call(5, "issue", "{\"op\":\"list\"}"),
+        tool_call(6, "issue", "{\"op\":\"list\",\"status\":\"open\"}"),
+        tool_call(7, "issue", "{\"op\":\"get\",\"id\":1}"),
+        tool_call(8, "issue", "{\"op\":\"get\",\"id\":99}"),
+        tool_call(9, "issue", "{\"op\":\"status\",\"id\":1,\"status\":\"closed\"}"),
+        tool_call(10, "issue", "{\"op\":\"list\",\"status\":\"open\"}"),
+        tool_call(11, "issue", "{\"op\":\"comment\",\"id\":1,\"text\":\"Reproduced on a 390px viewport.\"}"),
+        tool_call(12, "issue", "{\"op\":\"update\",\"id\":1,\"title\":\"Fix the hero video downloading twice\",\"body\":\"Repro on a 390px viewport.\"}"),
+        tool_call(13, "issue", "{\"op\":\"get\",\"id\":1}"),
+        tool_call(14, "issue", "{\"op\":\"status\",\"id\":1,\"status\":\"bogus\"}"),
+        tool_call(15, "issue", "{\"op\":\"comment\",\"id\":99,\"text\":\"x\"}"),
+        tool_call(16, "issue", "{}"),
+        tool_call(17, "issue", "{\"op\":\"bogus\"}"),
+        tool_call(18, "issue", "{\"op\":\"update\",\"id\":1}"),
+        tool_call(19, "issue", "{\"op\":\"create\",\"title\":\"\"}"),
+        tool_call(20, "issue", "{\"op\":\"get\",\"id\":\"001\"}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &tmp,
+        &[("HOME", home.to_str().expect("home path is UTF-8"))],
+    );
+
+    // List on a missing issues directory is empty, not an error.
+    assert!(
+        response_for(&lines, 2).contains("no issues"),
+        "list with no issues dir: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 2).contains("\"isError\":false"),
+        "empty list is a result, not an error: {}",
+        response_for(&lines, 2)
+    );
+
+    // Create makes 001.md, then 002.md, with the right frontmatter.
+    assert!(
+        response_for(&lines, 3).contains("issue 1 created"),
+        "create ok: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 3).contains("001.md"),
+        "create names the file: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 4).contains("issue 2 created"),
+        "second create ok: {}",
+        response_for(&lines, 4)
+    );
+    let first = fs::read_to_string(tmp.join(".agents").join("issues").join("001.md"))
+        .expect("read 001.md after create");
+    assert!(first.contains("id: 1"), "001.md frontmatter id: {first}");
+    assert!(
+        first.contains("title: Fix the hero video downloading twice"),
+        "001.md frontmatter title is the updated one by the end: {first}"
+    );
+    assert!(
+        tmp.join(".agents").join("issues").join("002.md").is_file(),
+        "second create makes 002.md"
+    );
+
+    // List shows both, in id order; the status filter narrows it.
+    assert!(
+        response_for(&lines, 5).contains("001 [open] Fix the hero video"),
+        "list shows 001: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 5).contains("002 [open] Second issue"),
+        "list shows 002: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 6).contains("001 [open] Fix the hero video"),
+        "list with status open: {}",
+        response_for(&lines, 6)
+    );
+
+    // Get returns the file verbatim (still open, original body at
+    // this point in the session); an unknown id errors.
+    assert!(
+        response_for(&lines, 7).contains("status: open"),
+        "get shows the issue still open: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 7).contains("The hero video downloads twice on mobile."),
+        "get returns the body: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 8).contains("\"isError\":true"),
+        "unknown id errors: {}",
+        response_for(&lines, 8)
+    );
+    assert!(
+        response_for(&lines, 8).contains("no issue 99"),
+        "unknown id message: {}",
+        response_for(&lines, 8)
+    );
+
+    // Status persists in the file on disk, and the list filter follows.
+    assert!(
+        response_for(&lines, 9).contains("issue 1 status set to closed"),
+        "status ok: {}",
+        response_for(&lines, 9)
+    );
+    let after_status = fs::read_to_string(tmp.join(".agents").join("issues").join("001.md"))
+        .expect("read 001.md after status");
+    assert!(
+        after_status.contains("status: closed"),
+        "status persists in the file: {after_status}"
+    );
+    assert!(
+        response_for(&lines, 10).contains("002 [open] Second issue"),
+        "open filter still shows 002: {}",
+        response_for(&lines, 10)
+    );
+    assert!(
+        !response_for(&lines, 10).contains("001 ["),
+        "open filter hides closed 001: {}",
+        response_for(&lines, 10)
+    );
+
+    // Comment appends a dated bullet under ## Comments; update changes
+    // the title and body and preserves the comment and the status.
+    assert!(
+        response_for(&lines, 11).contains("comment added to issue 1"),
+        "comment ok: {}",
+        response_for(&lines, 11)
+    );
+    assert!(
+        response_for(&lines, 12).contains("issue 1 updated"),
+        "update ok: {}",
+        response_for(&lines, 12)
+    );
+    let today = today_yyyymmdd();
+    let after_all = fs::read_to_string(tmp.join(".agents").join("issues").join("001.md"))
+        .expect("read 001.md after comment and update");
+    assert!(
+        after_all.contains("## Comments"),
+        "comment creates the section: {after_all}"
+    );
+    assert!(
+        after_all.contains(&format!("- {today}: Reproduced on a 390px viewport.")),
+        "comment bullet is dated: {after_all}"
+    );
+    assert!(
+        after_all.contains("title: Fix the hero video downloading twice"),
+        "update changes the title: {after_all}"
+    );
+    assert!(
+        after_all.contains("Repro on a 390px viewport."),
+        "update changes the body: {after_all}"
+    );
+    assert!(
+        !after_all.contains("downloads twice on mobile."),
+        "update replaces the old body: {after_all}"
+    );
+    assert!(
+        after_all.contains("status: closed"),
+        "update preserves the status: {after_all}"
+    );
+    assert!(
+        response_for(&lines, 13).contains("Fix the hero video downloading twice"),
+        "get after update shows the new title: {}",
+        response_for(&lines, 13)
+    );
+
+    // Argument validation errors.
+    assert!(
+        response_for(&lines, 14).contains("\"isError\":true")
+            && response_for(&lines, 14).contains("invalid issue status"),
+        "invalid status errors: {}",
+        response_for(&lines, 14)
+    );
+    assert!(
+        response_for(&lines, 15).contains("\"isError\":true")
+            && response_for(&lines, 15).contains("no issue 99"),
+        "comment on an unknown id errors: {}",
+        response_for(&lines, 15)
+    );
+    assert!(
+        response_for(&lines, 16).contains("\"isError\":true")
+            && response_for(&lines, 16).contains("needs an 'op'"),
+        "missing op errors: {}",
+        response_for(&lines, 16)
+    );
+    assert!(
+        response_for(&lines, 17).contains("\"isError\":true")
+            && response_for(&lines, 17).contains("unknown issue op"),
+        "unknown op errors: {}",
+        response_for(&lines, 17)
+    );
+    assert!(
+        response_for(&lines, 18).contains("\"isError\":true"),
+        "update with neither title nor body errors: {}",
+        response_for(&lines, 18)
+    );
+    assert!(
+        response_for(&lines, 19).contains("\"isError\":true"),
+        "create with an empty title errors: {}",
+        response_for(&lines, 19)
+    );
+    assert!(
+        response_for(&lines, 20).contains("Fix the hero video downloading twice"),
+        "a string id (\"001\") works for get: {}",
+        response_for(&lines, 20)
+    );
+
+    // From a subdirectory, create lands in the repo-root issues
+    // directory, not the subdirectory.
+    let sub = tmp.join("sub");
+    fs::create_dir_all(&sub).expect("make subdirectory");
+    let sub_requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        tool_call(2, "issue", "{\"op\":\"create\",\"title\":\"Subdir issue\"}"),
+        tool_call(3, "issue", "{\"op\":\"list\"}"),
+    ];
+    let sub_refs: Vec<&str> = sub_requests.iter().map(String::as_str).collect();
+    let sub_lines = run_session_cwd_env(
+        &sub_refs,
+        &sub,
+        &[("HOME", home.to_str().expect("home path is UTF-8"))],
+    );
+    assert!(
+        response_for(&sub_lines, 2).contains("issue 3 created"),
+        "create from a subdirectory takes the next id: {}",
+        response_for(&sub_lines, 2)
+    );
+    assert!(
+        tmp.join(".agents").join("issues").join("003.md").is_file(),
+        "subdir create lands in the repo-root issues directory"
+    );
+    assert!(
+        !sub.join(".agents").join("issues").join("003.md").exists(),
+        "subdir create does not make an issues directory in the subdirectory"
+    );
+    assert!(
+        response_for(&sub_lines, 3).contains("003 [open] Subdir issue"),
+        "list from a subdirectory sees the repo-root issues: {}",
+        response_for(&sub_lines, 3)
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&home);
 }

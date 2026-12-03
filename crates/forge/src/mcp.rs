@@ -20,7 +20,7 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (51): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! Tools (52): the Forge tools (`list_skills`, `read_skill`, `read_command`,
 //! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
 //! with `session-interrupt` and `task-status`), background jobs (`start-job`,
@@ -34,7 +34,7 @@
 //! `session-search`, `forge`, `mcp-events`, `mcp-resource`, `artifact`,
 //! `automation`, `machine`, `lsp`, `plan`, `execute`, `memory-search`,
 //! `memory-retain`, `binary-overview`, `list-strings`,
-//! `analyze-javascript-application`), plus `security`,
+//! `analyze-javascript-application`, `issue`), plus `security`,
 //! the operator control plane for the security layer (approvals, undo,
 //! policy).
 //!
@@ -879,6 +879,7 @@ impl Server {
             "binary-overview" => self.tool_binary_overview(args),
             "list-strings" => self.tool_list_strings(args),
             "analyze-javascript-application" => self.tool_analyze_javascript_application(args),
+            "issue" => self.tool_issue(args),
             "forge" => self.tool_forge(args),
             "mcp-events" => self.tool_mcp_events(args),
             "mcp-resource" => self.tool_mcp_resource(args),
@@ -2781,6 +2782,201 @@ impl Server {
         crate::js_inspect::analyze_path(&absolutize(&path))
     }
 
+    /// The issues directory: `.agents/issues/` under the project
+    /// directory (the repo scope walking up from the working
+    /// directory, cwd fallback) — the same rule as the memory tools,
+    /// so a server run from a subdirectory reads and writes the
+    /// repo-root issues.
+    fn issues_dir(&self) -> PathBuf {
+        self.project_dir().join(".agents").join("issues")
+    }
+
+    /// `issue`: file-based issues, one markdown file per issue in
+    /// `.agents/issues/<id>.md`, git syncs them. One op-dispatched
+    /// tool, like `todo` and `lsp`: `create` / `list` / `get` /
+    /// `update` / `status` / `comment`. `list` and `get` only read;
+    /// the other ops create or rewrite files in the project.
+    fn tool_issue(&self, args: &Json) -> Result<String, String> {
+        let op = arg_str(args, "op")
+            .ok_or("issue needs an 'op' argument (create, list, get, update, status, comment)")?;
+        let dir = self.issues_dir();
+        match op.as_str() {
+            "create" => {
+                let title = arg_str(args, "title")
+                    .ok_or("issue create needs a 'title' argument (string)")?;
+                // One title, one line: line breaks become spaces, like
+                // the bullet `memory-retain` appends.
+                let title = title.replace(['\n', '\r'], " ");
+                let title = title.trim();
+                if title.is_empty() {
+                    return Err("issue create needs a non-empty 'title' argument".to_string());
+                }
+                let body = arg_str(args, "body").unwrap_or_default();
+                let body = body.trim().to_string();
+                let id = next_issue_id(&dir);
+                let today = today_local();
+                let mut out = format!(
+                    "---\nid: {id}\ntitle: {title}\nstatus: open\ncreated: {today}\nupdated: {today}\n---\n"
+                );
+                if !body.is_empty() {
+                    out.push('\n');
+                    out.push_str(&body);
+                    out.push('\n');
+                }
+                fs::create_dir_all(&dir)
+                    .map_err(|e| format!("cannot create '{}': {e}", dir.display()))?;
+                let path = dir.join(format!("{id:03}.md"));
+                fs::write(&path, &out)
+                    .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+                let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+                Ok(format!("issue {id} created: {}", display_path(&path, &cwd)))
+            }
+            "list" => {
+                let filter = match arg_str(args, "status") {
+                    Some(status) => {
+                        if !ISSUE_STATUSES.contains(&status.as_str()) {
+                            return Err(format!(
+                                "invalid issue status '{status}' (open, in-progress, blocked, closed)"
+                            ));
+                        }
+                        Some(status)
+                    }
+                    None => None,
+                };
+                let mut issues: Vec<(i64, String, String)> = Vec::new();
+                if let Ok(entries) = read_dir_sorted(&dir) {
+                    for entry in entries {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        let Some(stem) = name.strip_suffix(".md") else {
+                            continue;
+                        };
+                        let Ok(id) = stem.parse::<i64>() else {
+                            continue;
+                        };
+                        let Ok(text) = fs::read_to_string(entry.path()) else {
+                            continue;
+                        };
+                        // A file without a frontmatter block is not an
+                        // issue the tool wrote; skip it rather than
+                        // failing the whole list, like `grep` skips
+                        // unreadable files.
+                        let Some(parts) = parse_issue(&text) else {
+                            continue;
+                        };
+                        let title = issue_fm_value(&parts.fm, "title").unwrap_or("").to_string();
+                        let status = issue_fm_value(&parts.fm, "status")
+                            .unwrap_or("")
+                            .to_string();
+                        if let Some(want) = &filter {
+                            if status != *want {
+                                continue;
+                            }
+                        }
+                        issues.push((id, title, status));
+                    }
+                }
+                if issues.is_empty() {
+                    return Ok("no issues".to_string());
+                }
+                issues.sort_by_key(|(id, _, _)| *id);
+                let lines: Vec<String> = issues
+                    .iter()
+                    .map(|(id, title, status)| format!("{id:03} [{status}] {title}"))
+                    .collect();
+                Ok(lines.join("\n"))
+            }
+            "get" | "update" | "status" | "comment" => {
+                let id = arg_issue_id(args).ok_or(format!(
+                    "issue {op} needs an 'id' argument (integer, e.g. 1)"
+                ))?;
+                if id < 1 {
+                    return Err(format!("invalid issue id '{id}': ids start at 1"));
+                }
+                let path = dir.join(format!("{id:03}.md"));
+                if !path.is_file() {
+                    return Err(format!("no issue {id}"));
+                }
+                let text = fs::read_to_string(&path)
+                    .map_err(|e| format!("cannot read '{}': {e}", path.display()))?;
+                if op == "get" {
+                    return Ok(text);
+                }
+                let Some(mut parts) = parse_issue(&text) else {
+                    return Err(format!(
+                        "issue {id} has no frontmatter block: '{}'",
+                        path.display()
+                    ));
+                };
+                match op.as_str() {
+                    "update" => {
+                        let new_title =
+                            arg_str(args, "title").map(|t| t.replace(['\n', '\r'], " "));
+                        let new_title = new_title
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|t| !t.is_empty());
+                        let new_body = arg_str(args, "body")
+                            .map(|b| b.trim().to_string())
+                            .filter(|b| !b.is_empty());
+                        if new_title.is_none() && new_body.is_none() {
+                            return Err(
+                                "issue update needs a 'title' and/or a 'body' argument".to_string()
+                            );
+                        }
+                        if let Some(title) = new_title {
+                            set_issue_fm(&mut parts.fm, "title", title);
+                        }
+                        if let Some(body) = new_body {
+                            parts.body = body;
+                        }
+                        set_issue_fm(&mut parts.fm, "updated", &today_local());
+                        fs::write(&path, render_issue(&parts))
+                            .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+                        Ok(format!("issue {id} updated"))
+                    }
+                    "status" => {
+                        let status = arg_str(args, "status").ok_or(
+                            "issue status needs a 'status' argument (open, in-progress, blocked, closed)",
+                        )?;
+                        if !ISSUE_STATUSES.contains(&status.as_str()) {
+                            return Err(format!(
+                                "invalid issue status '{status}' (open, in-progress, blocked, closed)"
+                            ));
+                        }
+                        set_issue_fm(&mut parts.fm, "status", &status);
+                        set_issue_fm(&mut parts.fm, "updated", &today_local());
+                        fs::write(&path, render_issue(&parts))
+                            .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+                        Ok(format!("issue {id} status set to {status}"))
+                    }
+                    "comment" => {
+                        let text = arg_str(args, "text")
+                            .ok_or("issue comment needs a 'text' argument (string)")?;
+                        // One comment, one bullet: line breaks become
+                        // spaces, like the bullet `memory-retain`
+                        // appends.
+                        let text = text.replace(['\n', '\r'], " ");
+                        let text = text.trim();
+                        if text.is_empty() {
+                            return Err(
+                                "issue comment needs a non-empty 'text' argument".to_string()
+                            );
+                        }
+                        parts.comments.push(format!("- {}: {text}", today_local()));
+                        set_issue_fm(&mut parts.fm, "updated", &today_local());
+                        fs::write(&path, render_issue(&parts))
+                            .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+                        Ok(format!("comment added to issue {id}"))
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            _ => Err(format!(
+                "unknown issue op '{op}' (create, list, get, update, status, comment)"
+            )),
+        }
+    }
+
     /// `forge`: this server's session info (name, version, working directory,
     /// source checkout, tool count, and uptime).
     fn tool_forge(&self, _args: &Json) -> Result<String, String> {
@@ -3770,6 +3966,7 @@ const TOOL_NAMES: &[&str] = &[
     "binary-overview",
     "list-strings",
     "analyze-javascript-application",
+    "issue",
     "forge",
     "mcp-events",
     "mcp-resource",
@@ -3788,7 +3985,7 @@ pub(crate) fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-/// The `tools/list` payload: all 51 tools with their input schemas.
+/// The `tools/list` payload: all 52 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -4348,6 +4545,36 @@ fn tools_list() -> Json {
             vec!["path"],
         ),
         tool(
+            "issue",
+            "File-based issues in .agents/issues/<id>.md (git syncs them). Ops: create needs title; list filters by status; get/update/status/comment need id; update changes title and/or body; status is one of open, in-progress, blocked, closed; comment appends a dated bullet under ## Comments.",
+            vec![
+                (
+                    "op",
+                    str_prop("create, list, get, update, status, or comment."),
+                ),
+                (
+                    "id",
+                    int_prop("The issue id (for get, update, status, comment)."),
+                ),
+                (
+                    "title",
+                    str_prop("The issue title (for create; the new title for update)."),
+                ),
+                (
+                    "body",
+                    str_prop("The issue body, markdown (for create; the new body for update)."),
+                ),
+                (
+                    "status",
+                    str_prop(
+                        "The issue status: open, in-progress, blocked, or closed (for the list filter and status).",
+                    ),
+                ),
+                ("text", str_prop("The comment text (for comment).")),
+            ],
+            vec!["op"],
+        ),
+        tool(
             "forge",
             "This server's session info (name, version, working directory, source, tool count, uptime).",
             vec![],
@@ -4620,6 +4847,132 @@ fn utc_today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// The four issue statuses, in lifecycle order.
+const ISSUE_STATUSES: [&str; 4] = ["open", "in-progress", "blocked", "closed"];
+
+/// An issue id argument: a JSON integer, or a string that parses as one
+/// (`"001"` works, so the zero-padded filename id is accepted too).
+fn arg_issue_id(args: &Json) -> Option<i64> {
+    match args.get("id") {
+        Some(Json::Num(n)) if n.is_finite() => Some(*n as i64),
+        Some(Json::Str(s)) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+/// The next issue id in a directory: the highest numeric `<id>.md`
+/// stem plus one; 1 when the directory is missing or holds no numbered
+/// issue. Non-numeric `.md` files never affect the numbering.
+fn next_issue_id(dir: &Path) -> i64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 1;
+    };
+    let mut max = 0i64;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(stem) = name.strip_suffix(".md") {
+            if let Ok(n) = stem.parse::<i64>() {
+                if n > max {
+                    max = n;
+                }
+            }
+        }
+    }
+    max + 1
+}
+
+/// An issue file parsed into its three parts: the frontmatter lines,
+/// the body text (trimmed), and the comment lines under `## Comments`
+/// (blank lines dropped, anything else kept verbatim).
+struct IssueParts {
+    fm: Vec<String>,
+    body: String,
+    comments: Vec<String>,
+}
+
+/// Split an issue file into its frontmatter lines (between the `---`
+/// markers, without the markers) and the lines after the closing
+/// marker. None when the file has no frontmatter block.
+fn split_issue_lines(text: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if lines.first().map(String::as_str) != Some("---") {
+        return None;
+    }
+    let end = lines.iter().skip(1).position(|l| l == "---")? + 1;
+    let fm = lines[1..end].to_vec();
+    let rest = lines[end + 1..].to_vec();
+    Some((fm, rest))
+}
+
+/// Parse an issue file into its parts. None when the file has no
+/// frontmatter block.
+fn parse_issue(text: &str) -> Option<IssueParts> {
+    let (fm, rest) = split_issue_lines(text)?;
+    let comments_at = rest.iter().position(|l| l == "## Comments");
+    let (body_lines, comment_lines) = match comments_at {
+        Some(i) => (&rest[..i], &rest[i + 1..]),
+        None => (&rest[..], &[][..]),
+    };
+    let body = body_lines.join("\n").trim().to_string();
+    let comments: Vec<String> = comment_lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.to_string())
+        .collect();
+    Some(IssueParts { fm, body, comments })
+}
+
+/// One frontmatter value by key (`key: value`, split on the first colon).
+fn issue_fm_value<'a>(fm: &'a [String], key: &str) -> Option<&'a str> {
+    fm.iter().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        if k.trim() == key {
+            Some(v.trim())
+        } else {
+            None
+        }
+    })
+}
+
+/// Replace the `key: ...` line in the frontmatter lines, or append it
+/// when the key is absent.
+fn set_issue_fm(fm: &mut Vec<String>, key: &str, value: &str) {
+    let line = format!("{key}: {value}");
+    if let Some(slot) = fm
+        .iter_mut()
+        .find(|l| l.split_once(':').map(|(k, _)| k.trim()) == Some(key))
+    {
+        *slot = line;
+    } else {
+        fm.push(line);
+    }
+}
+
+/// Render parsed issue parts back to file text: the frontmatter block,
+/// a blank line and the body when there is one, then a blank line, the
+/// `## Comments` heading, a blank line, and the comment lines.
+fn render_issue(parts: &IssueParts) -> String {
+    let mut out = String::from("---\n");
+    for l in &parts.fm {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out.push_str("---\n");
+    if !parts.body.is_empty() {
+        out.push('\n');
+        out.push_str(&parts.body);
+        out.push('\n');
+    }
+    if !parts.comments.is_empty() {
+        out.push_str("\n## Comments\n\n");
+        for c in &parts.comments {
+            out.push_str(c);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 fn read_named_file(path: &Path, kind: &str, name: &str) -> Result<String, String> {
     if !path.is_file() {
         return Err(format!(
@@ -4751,7 +5104,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 51 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 52 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
@@ -4761,7 +5114,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      subagent, todo, question, session-search, forge, mcp-events, mcp-resource,\n\
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
      memory-retain, binary-overview, list-strings,\n\
-     analyze-javascript-application, security. It reads the\n\
+     analyze-javascript-application, issue, security. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
@@ -4851,6 +5204,53 @@ mod tests {
             xpath_literal("it's \"quoted\""),
             "concat('it', \"'\", 's \"quoted\"')"
         );
+    }
+
+    #[test]
+    fn issue_frontmatter_round_trip() {
+        let text = "---\nid: 1\ntitle: Fix the hero video\nstatus: open\ncreated: 2026-12-03\nupdated: 2026-12-03\n---\n\nThe hero video downloads twice.\n\n## Comments\n\n- 2026-12-03: reproduced on mobile.\n";
+        let parts = parse_issue(text).expect("parses an issue file");
+        assert_eq!(issue_fm_value(&parts.fm, "id"), Some("1"));
+        assert_eq!(
+            issue_fm_value(&parts.fm, "title"),
+            Some("Fix the hero video")
+        );
+        assert_eq!(issue_fm_value(&parts.fm, "status"), Some("open"));
+        assert_eq!(parts.body, "The hero video downloads twice.");
+        assert_eq!(
+            parts.comments,
+            vec!["- 2026-12-03: reproduced on mobile.".to_string()]
+        );
+        assert_eq!(render_issue(&parts), text);
+    }
+
+    #[test]
+    fn issue_file_without_comments_has_no_comment_lines() {
+        let text = "---\nid: 2\ntitle: Second\nstatus: blocked\ncreated: 2026-12-03\nupdated: 2026-12-03\n---\n\nBody only.\n";
+        let parts = parse_issue(text).expect("parses an issue without comments");
+        assert!(parts.comments.is_empty());
+        assert_eq!(parts.body, "Body only.");
+        assert!(parse_issue("no frontmatter here").is_none());
+        assert!(parse_issue("---\ntitle: x\n").is_none());
+    }
+
+    #[test]
+    fn issue_id_accepts_integer_and_padded_string() {
+        let from_int = json::obj(vec![("id", Json::Num(3.0))]);
+        assert_eq!(arg_issue_id(&from_int), Some(3));
+        let from_str = json::obj(vec![("id", Json::Str("001".to_string()))]);
+        assert_eq!(arg_issue_id(&from_str), Some(1));
+        let bad = json::obj(vec![("id", Json::Str("abc".to_string()))]);
+        assert_eq!(arg_issue_id(&bad), None);
+        let missing = json::obj(vec![]);
+        assert_eq!(arg_issue_id(&missing), None);
+    }
+
+    #[test]
+    fn issue_statuses_are_the_four_values() {
+        assert_eq!(ISSUE_STATUSES, ["open", "in-progress", "blocked", "closed"]);
+        assert!(ISSUE_STATUSES.contains(&"closed"));
+        assert!(!ISSUE_STATUSES.contains(&"wontfix"));
     }
 
     #[test]
