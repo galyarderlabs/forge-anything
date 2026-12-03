@@ -186,10 +186,10 @@ user scope and the copy built into the binary. Add
 `"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (43)
+## The tools (44)
 
 Four groups. The Forge tools read the repo itself; the OpenCode tools
-are the general coding-agent set; the last twelve are the Forge additions
+are the general coding-agent set; the last thirteen are the Forge additions
 on top of that set.
 
 ### Forge (7)
@@ -243,7 +243,7 @@ on top of that set.
 | `automation` | Run a script file through the local shell (same timeout as `shell`). Needs `script`. |
 | `machine` | This machine's facts (OS, architecture, working directory, CPU count, `forge-anything` version). |
 
-### Forge additions (12)
+### Forge additions (13)
 
 | Tool | What it does |
 | --- | --- |
@@ -259,6 +259,7 @@ on top of that set.
 | `browser-read` | Read the open page's visible text (not raw HTML), with its title and URL. `selector` defaults to `body`. |
 | `browser-screenshot` | Screenshot the open page as a PNG (image content plus the saved file path in text). `full_page` captures beyond the viewport. |
 | `browser-close` | Close the browser (and its page). |
+| `security` | The operator control plane for the security layer: list, approve, or deny queued calls; list undo snapshots and undo one; show the effective policy. Needs `op`. See [Security](#security). |
 
 ## How the server behaves
 
@@ -282,6 +283,80 @@ on top of that set.
 - **Resources:** besides the tools, the server serves
   `forge://skills/<name>`, `forge://commands/<name>`, and
   `forge://agents/<slug>` through `mcp-resource`.
+
+## Security
+
+The server carries a built-in security layer: a per-tool
+allow/ask/deny policy, an approval queue, undo snapshots, per-tool
+rate limits, and secret redaction in tool output. No outside service,
+no new dependency — the policy, the queue, and the snapshots are local
+files under `~/.config/forge-anything` (or `$XDG_CONFIG_HOME/forge-anything`).
+
+**Local vs public.** Over stdio, or HTTP bound to loopback with no
+public URL, the server allows everything — the behaviour before this
+layer existed. Public mode is `--public`, or `--public-url` present,
+or HTTP bound to a non-loopback address — and `deploy` already passes
+`--public-url`, so a deployed server is public with no extra step. In
+public mode the defaults are: reads allow; file and state mutations
+(`write`, `edit`, `patch`, `artifact`, `plan`, `memory-retain`, `todo`,
+`scaffold`, `company_import`, `session-interrupt`) ask; dangerous
+tools (`shell`, `automation`, `execute`, `image-generate`,
+`video-generate`, `webfetch`) deny. `deny` is the hard boundary: it
+can never be approved past. `ask` is a soft gate for an
+operator-in-the-loop — in HTTP mode the bearer token is the only
+credential, so anyone holding it can approve; on a public deploy the
+dangerous tools should stay `deny` unless you deliberately relax them.
+
+**Policy file.** `~/.config/forge-anything/policy.json` when it
+exists; `--policy <file>` or `FORGE_MCP_POLICY` points at a different
+one. Shape: `{"default": "ask", "tools": {"shell": "deny"}}`. A
+missing file means the mode defaults. A present but malformed file
+fails startup (fail closed). An unknown tool name is warned and
+ignored, so rules can be pre-written for tools that do not exist yet.
+The policy is read once at startup; restart the server to apply a
+change. The effective verdict is per-tool override, then the file's
+`default`, then the mode default.
+
+**Approvals.** An `ask` call does not run: it is queued
+(`~/.config/forge-anything/approvals.json`, mode 0600) and the call
+returns an error naming the approval id. Use the `security` tool:
+`op list` shows pending approvals and the last 10 decided (arguments
+and results redacted); `op approve` with `id` replays the queued call
+and returns its result; `op deny` refuses it. Approving re-checks the
+policy — if the tool is now `deny`, the approval is refused. Pending
+approvals expire after 1 hour. A nested call inside an approved
+`execute` is still gated on its own, so an approved batch cannot
+smuggle a denied tool.
+
+**Undo.** Before `write`, `edit`, `patch`, `artifact`, `plan`,
+`memory-retain`, and `image-generate`/`video-generate` (when their
+output file already exists) write, the server snapshots the target
+file's current bytes — or an "absent" marker — under
+`~/.config/forge-anything/snapshots/` (directory 0700, files 0600;
+the last 50 snapshots are kept). `security` op `snapshots` lists
+them; op `undo` with `id` restores the bytes (or deletes the file,
+when it was absent) and returns a new snapshot id, so an undo can
+itself be undone. Shell commands cannot be undone — no snapshot can
+undo arbitrary side effects — and `scaffold`/`company_import` (bulk
+multi-file creates) are excluded.
+
+**Rate limits.** In memory, per tool, per minute, process-wide:
+60 calls by default; 10 for `shell`, `automation`, `execute`,
+`image-generate`, `video-generate`, `webfetch`; 30 for `websearch`.
+The `security` tool is exempt, so the operator can always reach
+approvals and undo. A denied call does not consume quota; a queued
+call counts once, at queue time. A tripped limit errors naming the
+tool and its limit. There is no per-client limit: the transports
+carry no client identity to key one on.
+
+**Redaction.** Every tool result, success or error, is redacted
+before it is returned: `Bearer` tokens, `sk-` / `sk-proj-` keys,
+GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`,
+`github_pat_`), AWS key ids (`AKIA...`), Slack tokens (`xox[baprs]-`),
+whole private-key blocks, and the server's own bearer token by exact
+value in HTTP mode. Redaction is lossy by design: reading your own
+`.env` through MCP comes back with the values hidden — read secrets
+outside MCP. Approval entries store arguments and results redacted.
 
 ## Image and video
 
@@ -348,7 +423,7 @@ printf '%s\n' \
 ```
 
 The reply to id 2 carries a `tools` array. Count the `"name"` entries
-in it: **43**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+in it: **44**. The end-to-end tests in `crates/forge/tests/mcp.rs`
 drive the same session (initialize, tools/list, a call for every tool,
 ping, an unknown method, a notification) and must pass with 0 failures:
 

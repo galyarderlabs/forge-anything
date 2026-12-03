@@ -37,6 +37,7 @@ mod http;
 mod json;
 mod mcp;
 mod oauth;
+mod security;
 mod token;
 mod version;
 

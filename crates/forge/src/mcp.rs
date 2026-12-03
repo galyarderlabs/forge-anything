@@ -20,7 +20,7 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (43): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! Tools (44): the Forge tools (`list_skills`, `read_skill`, `read_command`,
 //! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
 //! with `session-interrupt` and `task-status`), web tools (`webfetch`, `websearch`,
@@ -31,7 +31,9 @@
 //! binary at runtime),
 //! and the workflow tools (`skill`, `subagent`, `todo`, `question`,
 //! `session-search`, `forge`, `mcp-events`, `mcp-resource`, `artifact`,
-//! `automation`, `machine`, `lsp`, `plan`, `execute`).
+//! `automation`, `machine`, `lsp`, `plan`, `execute`), plus `security`,
+//! the operator control plane for the security layer (approvals, undo,
+//! policy).
 //!
 //! The server is local only by default: it never listens on a port. The
 //! web tools fetch through the local `curl` binary, and the image/video
@@ -101,6 +103,8 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut port: u16 = crate::http::DEFAULT_PORT;
     let mut token_arg: Option<String> = None;
     let mut public_url: Option<String> = None;
+    let mut policy_arg: Option<PathBuf> = None;
+    let mut public_flag = false;
     let mut media = MediaConfig::default();
     let mut i = 0;
     while i < args.len() {
@@ -111,6 +115,17 @@ pub fn run(args: &[String]) -> ExitCode {
                 return ExitCode::from(0);
             }
             "--http" => http = true,
+            "--public" => public_flag = true,
+            "--policy" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => policy_arg = Some(PathBuf::from(v)),
+                    None => {
+                        eprintln!("forge-anything mcp: --policy needs a value (see --help)");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
             "--source" => {
                 i += 1;
                 match args.get(i) {
@@ -187,6 +202,9 @@ pub fn run(args: &[String]) -> ExitCode {
             _ if arg.starts_with("--source=") => {
                 source_arg = Some(PathBuf::from(arg.trim_start_matches("--source=")));
             }
+            _ if arg.starts_with("--policy=") => {
+                policy_arg = Some(PathBuf::from(arg.trim_start_matches("--policy=")));
+            }
             _ if arg.starts_with("--port=") => {
                 match arg.trim_start_matches("--port=").parse::<u16>() {
                     Ok(p) => port = p,
@@ -237,45 +255,73 @@ pub fn run(args: &[String]) -> ExitCode {
     // item as an error instead.
     let layers = rs_source::resolve_layers(source_arg.as_deref());
 
-    let server = Server::new(layers, media);
+    // Public mode decides the policy defaults (reads allow, mutations
+    // ask, dangerous deny). It is `--public`, or a public URL being
+    // advertised (what `deploy` passes), or HTTP bound to a
+    // non-loopback address. Local mode (stdio, or loopback HTTP) allows
+    // everything, exactly the server's behaviour before this layer.
+    let public = public_flag || public_url.is_some() || (http && !is_loopback_host(&host));
+    let (policy, policy_warnings) =
+        match crate::security::Policy::load(policy_arg.as_deref(), public) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                eprintln!("forge-anything mcp: {e}");
+                return ExitCode::from(1);
+            }
+        };
+    for warning in &policy_warnings {
+        eprintln!("forge-anything mcp: {warning}");
+    }
+
+    // HTTP mode always needs a bearer token: the tools can read and
+    // write files and run shell commands, so an unauthenticated
+    // endpoint would hand the machine to anyone who reaches it.
+    // The token comes from --auth-token, FORGE_MCP_TOKEN, or the
+    // saved file; when there is none at all the CLI generates one
+    // and saves it, so the operator never makes a token by hand.
+    // The token is resolved before the server is built so the
+    // security layer can redact its exact value from tool output.
+    let mut token: Option<String> = None;
     if http {
-        // HTTP mode always needs a bearer token: the tools can read and
-        // write files and run shell commands, so an unauthenticated
-        // endpoint would hand the machine to anyone who reaches it.
-        // The token comes from --auth-token, FORGE_MCP_TOKEN, or the
-        // saved file; when there is none at all the CLI generates one
-        // and saves it, so the operator never makes a token by hand.
-        let token = match token_arg
-            .or_else(|| std::env::var("FORGE_MCP_TOKEN").ok())
-            .filter(|t| !t.trim().is_empty())
-        {
-            Some(t) => t,
-            None => match crate::token::mcp_token_path()
-                .and_then(|p| crate::token::load_or_generate_token(&p))
+        token = Some(
+            match token_arg
+                .or_else(|| std::env::var("FORGE_MCP_TOKEN").ok())
+                .filter(|t| !t.trim().is_empty())
             {
-                Ok((t, generated)) => {
-                    if generated {
-                        if let Ok(p) = crate::token::mcp_token_path() {
+                Some(t) => t,
+                None => match crate::token::mcp_token_path()
+                    .and_then(|p| crate::token::load_or_generate_token(&p))
+                {
+                    Ok((t, generated)) => {
+                        if generated {
+                            if let Ok(p) = crate::token::mcp_token_path() {
+                                eprintln!(
+                                    "forge-anything mcp: generated a bearer token, saved in {}:",
+                                    p.display()
+                                );
+                                eprintln!("{t}");
+                            }
+                        } else if let Ok(p) = crate::token::mcp_token_path() {
                             eprintln!(
-                                "forge-anything mcp: generated a bearer token, saved in {}:",
+                                "forge-anything mcp: using the saved bearer token in {}",
                                 p.display()
                             );
-                            eprintln!("{t}");
                         }
-                    } else if let Ok(p) = crate::token::mcp_token_path() {
-                        eprintln!(
-                            "forge-anything mcp: using the saved bearer token in {}",
-                            p.display()
-                        );
+                        t
                     }
-                    t
-                }
-                Err(e) => {
-                    eprintln!("forge-anything mcp: cannot get a bearer token: {e}");
-                    return ExitCode::from(1);
-                }
+                    Err(e) => {
+                        eprintln!("forge-anything mcp: cannot get a bearer token: {e}");
+                        return ExitCode::from(1);
+                    }
+                },
             },
-        };
+        );
+    }
+    let security =
+        crate::security::Security::new(policy, crate::token::config_dir().ok(), token.clone());
+    let server = Server::with_security(layers, media, security);
+    if http {
+        let token = token.expect("HTTP mode resolves a token above");
         return crate::http::serve_http(
             std::sync::Arc::new(server),
             &host,
@@ -288,11 +334,28 @@ pub fn run(args: &[String]) -> ExitCode {
     ExitCode::from(0)
 }
 
+/// A loopback listen address: HTTP bound here is local mode, not public.
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "::1" | "[::1]" | "localhost")
+}
+
 impl Server {
+    /// Test-only constructor: the production path (`run`) loads the
+    /// policy and builds through `with_security`.
+    #[cfg(test)]
     pub(crate) fn new(layers: rs_source::Layers, media: MediaConfig) -> Self {
+        Self::with_security(layers, media, crate::security::Security::default_local())
+    }
+
+    pub(crate) fn with_security(
+        layers: rs_source::Layers,
+        media: MediaConfig,
+        security: crate::security::Security,
+    ) -> Self {
         Server {
             layers,
             media,
+            security,
             state: Arc::new(Mutex::new(State::default())),
         }
     }
@@ -301,6 +364,7 @@ impl Server {
 pub(crate) struct Server {
     layers: rs_source::Layers,
     media: MediaConfig,
+    security: crate::security::Security,
     state: Arc<Mutex<State>>,
 }
 
@@ -595,9 +659,46 @@ impl Server {
         }
     }
 
-    /// Dispatch one tool call by name. `execute` calls this too, one level
-    /// deep (a nested `execute` is rejected).
+    /// Dispatch one tool call by name, through the security layer.
+    /// `execute` calls this too, one level deep (a nested `execute` is
+    /// rejected), so nested calls are gated one by one. The `security`
+    /// tool is the control plane: it always runs, and it is exempt
+    /// from the rate limit, so the operator can always reach approvals
+    /// and undo. An unknown tool skips the gate and errors in the
+    /// dispatch, as before.
     fn call_tool(&self, name: &str, args: &Json) -> Result<String, String> {
+        if name == "security" {
+            return self.tool_security(args);
+        }
+        if !is_known_tool(name) {
+            return self.dispatch_tool(name, args);
+        }
+        match self.security.policy.verdict(name) {
+            crate::security::Verdict::Deny => Err(format!(
+                "{name} is denied by policy ({})",
+                self.security.policy.verdict_source(name)
+            )),
+            crate::security::Verdict::Ask => {
+                let id = self.security.approvals.queue(name, args)?;
+                Err(format!(
+                    "approval required: {name} is ask-gated by policy ({}); queued as approval #{id} — approve it with the security tool (op approve, id {id})",
+                    self.security.policy.verdict_source(name)
+                ))
+            }
+            crate::security::Verdict::Allow => {
+                self.security.rate.check(name)?;
+                self.dispatch_tool(name, args)
+            }
+        }
+    }
+
+    /// The ungated dispatch: one match arm per tool. The approve
+    /// replay calls this directly (after re-checking the policy is not
+    /// `deny`), so an approved call runs exactly once, with snapshots
+    /// and redaction still applied — but a nested call inside an
+    /// approved `execute` still goes through `call_tool`, so an
+    /// approved batch cannot smuggle a denied tool.
+    fn dispatch_tool(&self, name: &str, args: &Json) -> Result<String, String> {
         match name {
             "list_skills" => self.list_skills(),
             "read_skill" => self.read_skill(arg_str(args, "name")),
@@ -666,7 +767,9 @@ impl Server {
     /// JSON-RPC error, so the client can show the message.) An image
     /// outcome carries the PNG as `image` content first, then the text
     /// (the saved file path) as the fallback, the same shape as
-    /// `image-generate`'s saved-path text.
+    /// `image-generate`'s saved-path text. Both arms are redacted:
+    /// secrets must not leak into agent context, logs, or chat
+    /// transcripts through a tool result — success or error.
     fn tool_result(&self, outcome: Result<ToolOutcome, String>) -> Json {
         match outcome {
             Ok(ToolOutcome::Text(text)) => json::obj(vec![
@@ -674,7 +777,7 @@ impl Server {
                     "content",
                     Json::Arr(vec![json::obj(vec![
                         ("type", Json::Str("text".to_string())),
-                        ("text", Json::Str(text)),
+                        ("text", Json::Str(self.security.redact(&text))),
                     ])]),
                 ),
                 ("isError", Json::Bool(false)),
@@ -690,7 +793,7 @@ impl Server {
                         ]),
                         json::obj(vec![
                             ("type", Json::Str("text".to_string())),
-                            ("text", Json::Str(text)),
+                            ("text", Json::Str(self.security.redact(&text))),
                         ]),
                     ]),
                 ),
@@ -701,7 +804,7 @@ impl Server {
                     "content",
                     Json::Arr(vec![json::obj(vec![
                         ("type", Json::Str("text".to_string())),
-                        ("text", Json::Str(message)),
+                        ("text", Json::Str(self.security.redact(&message))),
                     ])]),
                 ),
                 ("isError", Json::Bool(true)),
@@ -913,6 +1016,16 @@ impl Server {
         Ok(lines[start..end].join("\n"))
     }
 
+    /// Snapshot a file's current bytes before a mutation, so `security`
+    /// op `undo` can restore them. A snapshot that cannot be taken
+    /// blocks the mutation: fail closed, so a file is never rewritten
+    /// without a way back. Without a state dir snapshots are disabled
+    /// and this is a no-op.
+    fn snapshot_before(&self, tool: &str, path: &Path) -> Result<(), String> {
+        let _ = self.security.snapshots.snapshot(tool, path)?;
+        Ok(())
+    }
+
     /// `write`: create or replace a file with the given text. Parent
     /// directories are created when missing.
     fn tool_write(&self, args: &Json) -> Result<String, String> {
@@ -924,6 +1037,7 @@ impl Server {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create '{}': {e}", parent.display()))?;
         }
+        self.snapshot_before("write", &full)?;
         fs::write(&full, &content)
             .map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
         Ok(format!(
@@ -957,6 +1071,7 @@ impl Server {
             ));
         }
         let out = text.replacen(&old, &new, 1);
+        self.snapshot_before("edit", &full)?;
         fs::write(&full, &out).map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
         Ok(format!("edited '{}'", full.display()))
     }
@@ -999,6 +1114,9 @@ impl Server {
                 Some(i) => pending[i].1 = out,
                 None => pending.push((full, out)),
             }
+        }
+        for (full, _out) in &pending {
+            self.snapshot_before("patch", full)?;
         }
         for (full, out) in &pending {
             fs::write(full, out).map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
@@ -1328,6 +1446,7 @@ impl Server {
             .unwrap_or_else(|| temp_file("forge-image", "png"));
         if let Some(b64) = data.get("b64_json").and_then(Json::as_str) {
             let bytes = base64_decode(b64)?;
+            self.snapshot_before("image-generate", &output)?;
             fs::write(&output, &bytes)
                 .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
             return Ok(format!(
@@ -1343,6 +1462,7 @@ impl Server {
                     "image-generate: failed to download the image (curl exit {code})"
                 ));
             }
+            self.snapshot_before("image-generate", &output)?;
             fs::write(&output, body.as_bytes())
                 .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
             return Ok(format!(
@@ -1422,6 +1542,7 @@ impl Server {
         let output = arg_str(args, "output")
             .map(|o| absolutize(&o))
             .unwrap_or_else(|| temp_file("forge-video", "mp4"));
+        self.snapshot_before("video-generate", &output)?;
         fs::write(&output, &bytes)
             .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
         Ok(format!(
@@ -2135,6 +2256,7 @@ impl Server {
             None => self.project_dir().join("MEMORY.md"),
         };
         let bullet = format!("- {}: {content}\n", today_local());
+        self.snapshot_before("memory-retain", &target)?;
         if !target.exists() {
             // Only the project MEMORY.md is created, with a one-line
             // header naming it as the project memory; an agent's
@@ -2266,15 +2388,20 @@ impl Server {
 
     /// `artifact`: write a durable output file (a report, a note, a
     /// generated doc) and return its path. `path` is relative to the
-    /// working directory; `content` is the file text.
+    /// working directory; `content` is the file text. It goes through
+    /// `call_tool`, not straight to `tool_write`, so the policy gate
+    /// and the undo snapshot apply exactly as they do to `write`.
     fn tool_artifact(&self, args: &Json) -> Result<String, String> {
         let path = arg_str(args, "path").ok_or("artifact needs a 'path' argument (string)")?;
         let content =
             arg_str(args, "content").ok_or("artifact needs a 'content' argument (string)")?;
-        self.tool_write(&json::obj(vec![
-            ("path", Json::Str(path)),
-            ("content", Json::Str(content)),
-        ]))
+        self.call_tool(
+            "write",
+            &json::obj(vec![
+                ("path", Json::Str(path)),
+                ("content", Json::Str(content)),
+            ]),
+        )
     }
 
     /// `automation`: run a script file (a `.sh` in the source checkout
@@ -2296,7 +2423,9 @@ impl Server {
                 pairs.push(("timeout".to_string(), Json::Num(t as f64)));
             }
         }
-        self.tool_shell(&call)
+        // Through `call_tool`, not straight to `tool_shell`: automation
+        // must not smuggle a shell call past the policy gate.
+        self.call_tool("shell", &call)
     }
 
     /// `machine`: this machine's facts: OS, architecture, working
@@ -2464,6 +2593,7 @@ impl Server {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create '{}': {e}", parent.display()))?;
         }
+        self.snapshot_before("plan", &path)?;
         fs::write(&path, &out).map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
         Ok(format!("wrote plan to '{}'", path.display()))
     }
@@ -2490,6 +2620,126 @@ impl Server {
             }
         }
         Ok(results.join("\n---\n"))
+    }
+
+    /// `security`: the operator control plane for the security layer.
+    /// Ops: `list` (pending approvals, then the last 10 decided),
+    /// `approve` (needs `id`: replays the queued call),
+    /// `deny` (needs `id`), `snapshots` (lists undo snapshots),
+    /// `undo` (needs `id`: restores a file's snapshotted bytes),
+    /// `policy` (the effective policy). This tool always runs and is
+    /// rate-limit exempt: the operator must always reach approvals
+    /// and undo. Arguments and results in `list` are redacted, so a
+    /// secret queued in an argument cannot leak through the queue.
+    fn tool_security(&self, args: &Json) -> Result<String, String> {
+        let op = arg_str(args, "op").ok_or(
+            "security needs an 'op' argument (list, approve, deny, snapshots, undo, or policy)",
+        )?;
+        match op.as_str() {
+            "list" => {
+                let entries = self.security.approvals.list();
+                if entries.is_empty() {
+                    return Ok("no approvals yet".to_string());
+                }
+                let mut lines = Vec::new();
+                for e in &entries {
+                    let mut line = format!(
+                        "#{} {} {} {}",
+                        e.id,
+                        e.tool,
+                        e.status.as_str(),
+                        crate::security::ago(e.created_ms)
+                    );
+                    if self.security.approvals.is_expired(e) {
+                        line.push_str(" (expired)");
+                    }
+                    line.push_str(&format!(
+                        "\n  args: {}",
+                        self.security.redact(&e.arguments.to_string_compact())
+                    ));
+                    if let Some(result) = &e.result {
+                        line.push_str(&format!("\n  result: {}", self.security.redact(result)));
+                    }
+                    lines.push(line);
+                }
+                Ok(lines.join("\n"))
+            }
+            "approve" => {
+                let id = arg_i64(args, "id")
+                    .ok_or("security approve needs an 'id' argument (integer: the approval id)")?;
+                let entry = self
+                    .security
+                    .approvals
+                    .get(id as u64)
+                    .ok_or_else(|| format!("no approval #{id}"))?;
+                if entry.status != crate::security::ApprovalStatus::Pending {
+                    return Err(format!(
+                        "approval #{id} is already {}",
+                        entry.status.as_str()
+                    ));
+                }
+                if self.security.approvals.is_expired(&entry) {
+                    return Err(format!(
+                        "approval #{id} expired (pending approvals last 1 hour); the call was never run"
+                    ));
+                }
+                if self.security.policy.verdict(&entry.tool) == crate::security::Verdict::Deny {
+                    return Err(format!(
+                        "approval #{id} refused: {} is now denied by policy",
+                        entry.tool
+                    ));
+                }
+                // Claim first, so two approvers cannot both replay the
+                // same call; then replay and record the outcome.
+                self.security.approvals.claim(entry.id)?;
+                let outcome = self.dispatch_tool(&entry.tool, &entry.arguments);
+                let result = match &outcome {
+                    Ok(text) => text.clone(),
+                    Err(msg) => msg.clone(),
+                };
+                let _ = self.security.approvals.set_result(entry.id, result);
+                outcome.map(|text| format!("approved #{id}: {} executed\n{text}", entry.tool))
+            }
+            "deny" => {
+                let id = arg_i64(args, "id")
+                    .ok_or("security deny needs an 'id' argument (integer: the approval id)")?;
+                let entry = self.security.approvals.decide(
+                    id as u64,
+                    crate::security::ApprovalStatus::Denied,
+                    None,
+                )?;
+                Ok(format!("denied #{}: {}", entry.id, entry.tool))
+            }
+            "snapshots" => {
+                let entries = self.security.snapshots.list();
+                if entries.is_empty() {
+                    return Ok("no snapshots yet".to_string());
+                }
+                Ok(entries
+                    .iter()
+                    .map(|e| {
+                        format!(
+                            "#{} {} {} {}",
+                            e.id,
+                            e.tool,
+                            e.path,
+                            crate::security::ago(e.created_ms)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            "undo" => {
+                let id = arg_i64(args, "id")
+                    .ok_or("security undo needs an 'id' argument (integer: the snapshot id)")?;
+                let (path, new_id) = self.security.snapshots.undo(id as u64)?;
+                Ok(format!("restored '{path}' (undo snapshot #{new_id})"))
+            }
+            "policy" => Ok(self.security.policy.describe()),
+            _ => Err(format!(
+                "unknown security op '{op}' (list, approve, deny, snapshots, undo, policy)"
+            )),
+        }
     }
 }
 
@@ -3025,9 +3275,16 @@ const TOOL_NAMES: &[&str] = &[
     "lsp",
     "plan",
     "execute",
+    "security",
 ];
 
-/// The `tools/list` payload: all 43 tools with their input schemas.
+/// Whether a name is a tool this server carries (`TOOL_NAMES`), for
+/// the policy file's unknown-name warnings.
+pub(crate) fn is_known_tool(name: &str) -> bool {
+    TOOL_NAMES.contains(&name)
+}
+
+/// The `tools/list` payload: all 44 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -3594,6 +3851,21 @@ fn tools_list() -> Json {
             )],
             vec!["calls"],
         ),
+        tool(
+            "security",
+            "The operator control plane for the security layer. Ops: list (pending approvals, then the last 10 decided), approve (replay a queued call, needs id), deny (needs id), snapshots (list undo snapshots), undo (restore a file's snapshotted bytes, needs id), policy (the effective policy). Always allowed, never queued, exempt from the rate limit.",
+            vec![
+                (
+                    "op",
+                    str_prop("list, approve, deny, snapshots, undo, or policy."),
+                ),
+                (
+                    "id",
+                    int_prop("The approval id (approve, deny) or snapshot id (undo)."),
+                ),
+            ],
+            vec!["op"],
+        ),
     ])
 }
 
@@ -3875,6 +4147,12 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
                         when there is none, the CLI generates and saves one)\n\
        --public-url <u> Base URL the OAuth metadata advertises\n\
                         (default: derived from each request)\n\
+       --policy <f>   Policy file for the security layer (or\n\
+                        FORGE_MCP_POLICY; default\n\
+                        ~/.config/forge-anything/policy.json when it\n\
+                        exists, else the mode defaults)\n\
+       --public       Force public-mode policy defaults (reads allow,\n\
+                        mutations ask, dangerous deny), even over stdio\n\
        --image-api-key <k>\n\
                        API key for image-generate (or FORGE_IMAGE_API_KEY)\n\
        --image-api-base <u>\n\
@@ -3892,7 +4170,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 43 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 44 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, webfetch,\n\
@@ -3900,7 +4178,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      browser-type, browser-read, browser-screenshot, browser-close, skill,\n\
      subagent, todo, question, session-search, forge, mcp-events, mcp-resource,\n\
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
-     memory-retain. It reads the\n\
+     memory-retain, security. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
