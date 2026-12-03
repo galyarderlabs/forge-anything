@@ -59,7 +59,7 @@ and commands from `.agents/` in three layers, in priority order:
    `npx skills add` land here, and every harness reads them from here.
    This is the global library on the machine.
 3. **The copy built into the binary** — extracted once to a cache dir
-   under your home directory. The last layer: the full library (176
+   under your home directory. The last layer: the full library (181
    skills, 54 agents, 30 commands) is always there, even with no
    project and no global install.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fails when a skill directory ships files meant for developing the skill.
 #
-# Everything under skills/<name>/ is installed next to SKILL.md, and agents
+# Everything under .agents/skills/<name>/ is installed next to SKILL.md, and agents
 # read and grep those directories during normal work. Pressure-test scenarios
 # open with lines like "This is a real scenario. You must choose and act", and
 # an agent that finds one there can take it as live instructions (#2277).
@@ -18,7 +18,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-found=$(find "$REPO_ROOT/skills" -maxdepth 2 -type f \( -name 'CREATION-LOG.md' -o -name 'test-*.md' \) | sort)
+found=$(find "$REPO_ROOT/.agents/skills" -maxdepth 2 -type f \( -name 'CREATION-LOG.md' -o -name 'test-*.md' \) | sort)
 
 if [[ -n "$found" ]]; then
   while IFS= read -r file; do

@@ -15,7 +15,7 @@ thread.
 Forge Anything is at version 4.4.0. The repo is
 `galyarderlabs/forge-anything`, licensed GPL-3.0-or-later.
 
-The repo currently holds 176 individual skills (0 bundles), 54 agents, and 30 commands. That is
+The repo currently holds 181 individual skills (0 bundles), 54 agents, and 30 commands. That is
 the inventory as it stands, not a target. The direction is to curate down
 to essential only, and to keep the standard layout: skills, agents, and
 commands live in `.agents/`, the MCP reads them in layers, and the scaffold

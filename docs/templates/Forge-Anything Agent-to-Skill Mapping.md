@@ -95,10 +95,14 @@ Primary skills:
 - `verification-before-completion`
 - `finishing-a-development-branch`
 - `create-agent-adapter`
+- `performance-optimization`
+- `browser-testing-with-devtools`
+- `constraint-driven-development`
 
 ### `super-architect`
 Primary skills:
-- none
+- `api-and-interface-design`
+- `deprecation-and-migration`
 
 ## Creative
 ### `design-engineer`
@@ -376,7 +380,7 @@ Primary skills:
 - `dating-coach`
 
 ## Unpaired skills
-None. All 176 skills are rostered to an agent above.
+None. All 181 skills are rostered to an agent above.
 
 ## Current Priorities
 1. Keep this mapping in step with the agent rosters; a roster change updates this file.
