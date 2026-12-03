@@ -20,11 +20,15 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (35): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! Tools (43): the Forge tools (`list_skills`, `read_skill`, `read_command`,
 //! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
 //! with `session-interrupt` and `task-status`), web tools (`webfetch`, `websearch`,
 //! `image-generate`, `video-generate` — the last two need an API key),
+//! browser tools (`browser-open`, `browser-click`, `browser-type`,
+//! `browser-read`, `browser-screenshot`, `browser-close` — these drive a
+//! system Chrome/Chromium over CDP through chromiumoxide and need a Chrome
+//! binary at runtime),
 //! and the workflow tools (`skill`, `subagent`, `todo`, `question`,
 //! `session-search`, `forge`, `mcp-events`, `mcp-resource`, `artifact`,
 //! `automation`, `machine`, `lsp`, `plan`, `execute`).
@@ -64,14 +68,17 @@
 //! content.
 
 use crate::json::{self, Json};
+use chromiumoxide::browser::{Browser, BrowserConfig};
+use chromiumoxide::page::{Page, ScreenshotParams};
 use forge_scaffold::{scaffold as rs_scaffold, source as rs_source};
+use futures::StreamExt;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const SERVER_NAME: &str = "forge-anything";
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -389,9 +396,10 @@ impl MediaConfig {
     }
 }
 
-/// Mutable server state: the todo list, running shell tasks, and the
-/// event log. Held behind one mutex; no thread ever holds it while
-/// waiting on a child process.
+/// Mutable server state: the todo list, running shell tasks, the
+/// event log, and the browser session. Held behind one mutex; no thread
+/// ever holds it while waiting on a child process or on browser work —
+/// the browser tools clone the session out, drop the lock, then run.
 struct State {
     todos: Vec<TodoItem>,
     next_todo: u64,
@@ -399,6 +407,7 @@ struct State {
     next_task: u64,
     events: Vec<String>,
     started: Instant,
+    browser: Option<BrowserSession>,
 }
 
 impl Default for State {
@@ -410,8 +419,36 @@ impl Default for State {
             next_task: 1,
             events: Vec::new(),
             started: Instant::now(),
+            browser: None,
         }
     }
+}
+
+/// One browser session per MCP server process, one page: the launched
+/// Chrome (chromiumoxide `Browser`) plus the page it opened, and the
+/// headless setting it launched with (a new `browser-open` reuses the
+/// page only when the setting matches).
+struct BrowserSession {
+    browser: Browser,
+    page: Option<Page>,
+    headless: bool,
+}
+
+/// The one shared tokio runtime the browser tools run on, built once
+/// per process. The MCP server itself is synchronous, so every browser
+/// tool drives its async chromiumoxide work through this runtime with
+/// `block_on`; the runtime is never created per call.
+static BROWSER_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+fn browser_runtime() -> &'static tokio::runtime::Runtime {
+    BROWSER_RT.get_or_init(|| tokio::runtime::Runtime::new().expect("browser tokio runtime starts"))
+}
+
+/// What a tool call returns: text, or (only `browser-screenshot`) a
+/// PNG as base64 image content plus the text (the saved file path).
+enum ToolOutcome {
+    Text(String),
+    Image { text: String, base64_png: String },
 }
 
 struct TodoItem {
@@ -539,7 +576,7 @@ impl Server {
         if !matches!(args, Json::Obj(_)) {
             return error_response(id, -32602, "tools/call arguments must be an object");
         }
-        let outcome = self.call_tool(name, &args);
+        let outcome = self.call_tool_outcome(name, &args);
         self.log_event(name, outcome.is_ok());
         result_response(id, self.tool_result(outcome))
     }
@@ -583,6 +620,16 @@ impl Server {
             "websearch" => self.tool_websearch(args),
             "image-generate" => self.tool_image_generate(args),
             "video-generate" => self.tool_video_generate(args),
+            "browser-open" => self.tool_browser_open(args),
+            "browser-click" => self.tool_browser_click(args),
+            "browser-type" => self.tool_browser_type(args),
+            "browser-read" => self.tool_browser_read(args),
+            // `browser-screenshot` through `call_tool` returns the text
+            // only (the saved file path); the image content needs the
+            // `ToolOutcome` path, which `call_tool_outcome` uses. So
+            // `execute` nesting a screenshot still works, as text.
+            "browser-screenshot" => self.browser_screenshot_text(args),
+            "browser-close" => self.tool_browser_close(args),
             "skill" => self.tool_skill(args),
             "subagent" => self.tool_subagent(args),
             "todo" => self.tool_todo(args),
@@ -603,18 +650,49 @@ impl Server {
         }
     }
 
+    /// Dispatch one tool call by name, with the full outcome: most
+    /// tools return text, but `browser-screenshot` also returns image
+    /// content. `execute` uses `call_tool` directly and gets the text
+    /// part of every tool.
+    fn call_tool_outcome(&self, name: &str, args: &Json) -> Result<ToolOutcome, String> {
+        if name == "browser-screenshot" {
+            return self.tool_browser_screenshot(args);
+        }
+        self.call_tool(name, args).map(ToolOutcome::Text)
+    }
+
     /// Wrap a tool outcome as a `tools/call` result: `content` with an
     /// `isError` flag on failure. (A tool-level failure is a result, not a
-    /// JSON-RPC error, so the client can show the message.)
-    fn tool_result(&self, outcome: Result<String, String>) -> Json {
+    /// JSON-RPC error, so the client can show the message.) An image
+    /// outcome carries the PNG as `image` content first, then the text
+    /// (the saved file path) as the fallback, the same shape as
+    /// `image-generate`'s saved-path text.
+    fn tool_result(&self, outcome: Result<ToolOutcome, String>) -> Json {
         match outcome {
-            Ok(text) => json::obj(vec![
+            Ok(ToolOutcome::Text(text)) => json::obj(vec![
                 (
                     "content",
                     Json::Arr(vec![json::obj(vec![
                         ("type", Json::Str("text".to_string())),
                         ("text", Json::Str(text)),
                     ])]),
+                ),
+                ("isError", Json::Bool(false)),
+            ]),
+            Ok(ToolOutcome::Image { text, base64_png }) => json::obj(vec![
+                (
+                    "content",
+                    Json::Arr(vec![
+                        json::obj(vec![
+                            ("type", Json::Str("image".to_string())),
+                            ("data", Json::Str(base64_png)),
+                            ("mimeType", Json::Str("image/png".to_string())),
+                        ]),
+                        json::obj(vec![
+                            ("type", Json::Str("text".to_string())),
+                            ("text", Json::Str(text)),
+                        ]),
+                    ]),
                 ),
                 ("isError", Json::Bool(false)),
             ]),
@@ -1351,6 +1429,422 @@ impl Server {
             bytes.len(),
             output.display()
         ))
+    }
+
+    // -- Browser tools ------------------------------------------------------
+    //
+    // Drive a system Chrome/Chromium over CDP through chromiumoxide
+    // (one browser, one page per server process). The MCP server is
+    // synchronous, so each tool runs its async work on the one shared
+    // tokio runtime (`browser_runtime`) with a wall-clock timeout, and
+    // never holds the state lock while browser work runs. When no
+    // Chrome/Chromium binary is found, every browser tool errors in
+    // plain words naming what is missing and how to install it; nothing
+    // here installs a browser.
+
+    /// The open page, cloned out of the session. Errors when no page
+    /// is open, naming the tool that needs it.
+    fn open_page(&self, tool: &str) -> Result<Page, String> {
+        let locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        match locked.browser.as_ref().and_then(|s| s.page.clone()) {
+            Some(page) => Ok(page),
+            None => Err(format!("{tool}: no page is open (call browser-open first)")),
+        }
+    }
+
+    /// Launch a fresh Chrome and return the session (no page yet).
+    /// `headless=false` needs a display; headless uses Chrome's new
+    /// headless mode (the old `--headless` was removed from Chrome).
+    fn launch_browser(&self, headless: bool, timeout_secs: u64) -> Result<BrowserSession, String> {
+        let exe = find_chrome().ok_or_else(|| {
+            "browser tools need a Chrome or Chromium binary, and none was found (looked for google-chrome, chromium, and chromium-browser on PATH and in /opt/google/chrome). Install Google Chrome or Chromium and make sure it is on PATH, then call browser-open again."
+                .to_string()
+        })?;
+        if !headless
+            && std::env::var_os("DISPLAY").is_none()
+            && std::env::var_os("WAYLAND_DISPLAY").is_none()
+        {
+            return Err(
+                "browser-open with headless=false needs a display (no DISPLAY or WAYLAND_DISPLAY set)"
+                    .to_string(),
+            );
+        }
+        let mut builder = BrowserConfig::builder()
+            .chrome_executable(exe)
+            .request_timeout(Duration::from_secs(timeout_secs));
+        if headless {
+            builder = builder.new_headless_mode();
+        } else {
+            builder = builder.with_head();
+        }
+        let config = builder
+            .build()
+            .map_err(|e| format!("browser-open: cannot configure Chrome: {e}"))?;
+        let (browser, mut handler) = run_browser(
+            timeout_secs,
+            "browser-open: Chrome failed to start",
+            async {
+                Browser::launch(config)
+                    .await
+                    .map_err(|e| format!("browser-open: Chrome failed to start: {e}"))
+            },
+        )?;
+        // The handler must be driven for the browser to answer at all:
+        // one task on the shared runtime, draining events until the
+        // browser goes away.
+        browser_runtime().spawn(async move {
+            while let Some(res) = handler.next().await {
+                if res.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(BrowserSession {
+            browser,
+            page: None,
+            headless,
+        })
+    }
+
+    /// `browser-open`: open a URL in the session's page. A new call
+    /// reuses the open page when the headless setting matches,
+    /// otherwise it closes the old browser and launches a fresh one.
+    /// Only http/https URLs, the same rule as `webfetch`. Returns
+    /// `OK: status=<n> title="<t>" url=<u>`; the status comes from the
+    /// navigation timing entry (`responseStatus`), or 0 when Chrome
+    /// reports no navigation entry.
+    fn tool_browser_open(&self, args: &Json) -> Result<String, String> {
+        let url = arg_str(args, "url").ok_or("browser-open needs a 'url' argument (string)")?;
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err("browser-open only opens http(s) URLs".to_string());
+        }
+        let headless = arg_bool(args, "headless").unwrap_or(true);
+        let wait_until =
+            arg_str(args, "wait_until").unwrap_or_else(|| "domcontentloaded".to_string());
+        if !matches!(
+            wait_until.as_str(),
+            "domcontentloaded" | "load" | "networkidle"
+        ) {
+            return Err(format!(
+                "browser-open: unknown wait_until '{wait_until}' (domcontentloaded, load, networkidle)"
+            ));
+        }
+        let timeout = arg_i64(args, "timeout").unwrap_or(30).clamp(1, 60) as u64;
+        let reuse = {
+            let locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            locked
+                .browser
+                .as_ref()
+                .is_some_and(|s| s.headless == headless && s.page.is_some())
+        };
+        if reuse {
+            let page = self.open_page("browser-open")?;
+            return self.navigate_page(&page, &url, &wait_until, timeout);
+        }
+        let old = {
+            let mut locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            locked.browser.take()
+        };
+        if let Some(mut session) = old {
+            let _ = run_browser(timeout, "browser-open: close the old browser", async {
+                session
+                    .browser
+                    .close()
+                    .await
+                    .map_err(|e| format!("browser-open: cannot close the old browser: {e}"))
+            });
+        }
+        let mut session = self.launch_browser(headless, timeout)?;
+        let page = run_browser(timeout, "browser-open: cannot open a page", async {
+            session
+                .browser
+                .new_page(url.as_str())
+                .await
+                .map_err(|e| format!("browser-open: cannot open a page: {e}"))
+        })?;
+        self.wait_ready(&page, &wait_until, timeout)?;
+        let (title, final_url, status) = self.page_facts(&page)?;
+        {
+            let mut locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            session.page = Some(page);
+            locked.browser = Some(session);
+        }
+        Ok(format!(
+            "OK: status={status} title=\"{}\" url={final_url}",
+            title.replace('\\', "\\\\").replace('"', "\\\"")
+        ))
+    }
+
+    /// Navigate the open page to `url` (the reuse path of
+    /// `browser-open`): `goto` resolves after the page loaded, then
+    /// the ready-state wait applies `wait_until`.
+    fn navigate_page(
+        &self,
+        page: &Page,
+        url: &str,
+        wait_until: &str,
+        timeout_secs: u64,
+    ) -> Result<String, String> {
+        run_browser(timeout_secs, "browser-open: navigation failed", async {
+            page.goto(url)
+                .await
+                .map_err(|e| format!("browser-open: navigation to {url} failed: {e}"))?;
+            Ok(())
+        })?;
+        self.wait_ready(page, wait_until, timeout_secs)?;
+        let (title, final_url, status) = self.page_facts(page)?;
+        Ok(format!(
+            "OK: status={status} title=\"{}\" url={final_url}",
+            title.replace('\\', "\\\\").replace('"', "\\\"")
+        ))
+    }
+
+    /// Wait until the page reaches the ready state `wait_until` asks
+    /// for: `domcontentloaded` means interactive or complete, `load`
+    /// and `networkidle` mean complete. CDP navigation carries no
+    /// waitUntil of its own, so `networkidle` here waits for load
+    /// complete, not for true request quiescence — the page may still
+    /// have requests in flight after it returns.
+    fn wait_ready(&self, page: &Page, wait_until: &str, timeout_secs: u64) -> Result<(), String> {
+        let want_complete = wait_until != "domcontentloaded";
+        run_browser(
+            timeout_secs,
+            "browser-open: the page did not finish loading",
+            async {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+                loop {
+                    let state = page
+                        .evaluate("document.readyState")
+                        .await
+                        .map_err(|e| format!("browser-open: cannot read the page state: {e}"))?
+                        .into_value::<String>()
+                        .map_err(|e| format!("browser-open: cannot read the page state: {e}"))?;
+                    if state == "complete" || (!want_complete && state == "interactive") {
+                        return Ok(());
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(format!(
+                            "browser-open: the page did not reach {} in {timeout_secs}s",
+                            if want_complete {
+                                "load"
+                            } else {
+                                "domcontentloaded"
+                            }
+                        ));
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            },
+        )
+    }
+
+    /// The page's title, current URL, and navigation status, for the
+    /// `browser-open` result line.
+    fn page_facts(&self, page: &Page) -> Result<(String, String, u16), String> {
+        run_browser(30, "browser-open: cannot read the page", async {
+            let title = page
+                .get_title()
+                .await
+                .map_err(|e| format!("browser-open: cannot read the title: {e}"))?
+                .unwrap_or_default();
+            let url = page
+                .url()
+                .await
+                .map_err(|e| format!("browser-open: cannot read the URL: {e}"))?
+                .unwrap_or_default();
+            // `PerformanceNavigationTiming.responseStatus` is the HTTP
+            // status of the navigation; 0 when Chrome reports no entry.
+            let status = page
+                .evaluate(
+                    "(() => { const n = performance.getEntriesByType('navigation')[0]; return n ? n.responseStatus : 0; })()",
+                )
+                .await
+                .map_err(|e| format!("browser-open: cannot read the status: {e}"))?
+                .into_value::<u16>()
+                .unwrap_or(0);
+            Ok((title, url, status))
+        })
+    }
+
+    /// `browser-click`: click the element matching `selector` (CSS, or
+    /// `text=...` for the deepest element whose visible text contains
+    /// it). Errors when no page is open or the element does not appear
+    /// within `timeout` (default 10, max 30). The click does not wait
+    /// for a navigation it may trigger; read the page again to see the
+    /// result.
+    fn tool_browser_click(&self, args: &Json) -> Result<String, String> {
+        let selector = arg_str(args, "selector")
+            .ok_or("browser-click needs a 'selector' argument (string)")?;
+        let timeout = arg_i64(args, "timeout").unwrap_or(10).clamp(1, 30) as u64;
+        let page = self.open_page("browser-click")?;
+        let element = run_browser(
+            timeout,
+            &format!("browser-click: no element matches '{selector}'"),
+            find_element_wait(&page, &selector, Duration::from_secs(timeout)),
+        )?;
+        run_browser(timeout, "browser-click: the click failed", async {
+            element
+                .click()
+                .await
+                .map_err(|e| format!("browser-click: the click failed: {e}"))?;
+            Ok(())
+        })?;
+        let url = run_browser(10, "browser-click: cannot read the URL", async {
+            Ok(page
+                .url()
+                .await
+                .map_err(|e| format!("browser-click: cannot read the URL: {e}"))?
+                .unwrap_or_default())
+        })
+        .unwrap_or_default();
+        Ok(format!("OK: clicked \"{selector}\" (url={url})"))
+    }
+
+    /// `browser-type`: type `text` into the element matching
+    /// `selector` (CSS, or `text=...`). With `clear` (default true)
+    /// the field is emptied first; with `press_enter` Enter is pressed
+    /// after typing. Errors when no page is open or the element does
+    /// not appear within `timeout` (default 10, max 30).
+    fn tool_browser_type(&self, args: &Json) -> Result<String, String> {
+        let selector =
+            arg_str(args, "selector").ok_or("browser-type needs a 'selector' argument (string)")?;
+        let text = arg_str(args, "text").ok_or("browser-type needs a 'text' argument (string)")?;
+        let press_enter = arg_bool(args, "press_enter").unwrap_or(false);
+        let clear = arg_bool(args, "clear").unwrap_or(true);
+        let timeout = arg_i64(args, "timeout").unwrap_or(10).clamp(1, 30) as u64;
+        let page = self.open_page("browser-type")?;
+        let element = run_browser(
+            timeout,
+            &format!("browser-type: no element matches '{selector}'"),
+            find_element_wait(&page, &selector, Duration::from_secs(timeout)),
+        )?;
+        let chars = text.chars().count();
+        run_browser(timeout, "browser-type: typing failed", async {
+            if clear {
+                element
+                    .call_js_fn(
+                        "function() { if ('value' in this) { this.value = ''; this.dispatchEvent(new Event('input', {bubbles: true})); } }",
+                        true,
+                    )
+                    .await
+                    .map_err(|e| format!("browser-type: cannot clear the field: {e}"))?;
+            }
+            element
+                .click()
+                .await
+                .map_err(|e| format!("browser-type: cannot focus the field: {e}"))?;
+            element
+                .type_str(&text)
+                .await
+                .map_err(|e| format!("browser-type: typing failed: {e}"))?;
+            if press_enter {
+                element
+                    .press_key("Enter")
+                    .await
+                    .map_err(|e| format!("browser-type: pressing Enter failed: {e}"))?;
+            }
+            Ok(())
+        })?;
+        Ok(format!("OK: typed {chars} chars into \"{selector}\""))
+    }
+
+    /// `browser-read`: the open page's visible text (not raw HTML),
+    /// with its title and URL. `selector` defaults to `body`;
+    /// `max_chars` defaults to 20000, max 50000. Errors when no page
+    /// is open or the selector matches nothing.
+    fn tool_browser_read(&self, args: &Json) -> Result<String, String> {
+        let selector = arg_str(args, "selector").unwrap_or_else(|| "body".to_string());
+        let max_chars = arg_i64(args, "max_chars").unwrap_or(20000).clamp(1, 50000) as usize;
+        let page = self.open_page("browser-read")?;
+        let (title, url, text) = run_browser(30, "browser-read: cannot read the page", async {
+            let title = page
+                .get_title()
+                .await
+                .map_err(|e| format!("browser-read: cannot read the title: {e}"))?
+                .unwrap_or_default();
+            let url = page
+                .url()
+                .await
+                .map_err(|e| format!("browser-read: cannot read the URL: {e}"))?
+                .unwrap_or_default();
+            let element = page
+                .find_element(&selector)
+                .await
+                .map_err(|e| format!("browser-read: no element matches '{selector}': {e}"))?;
+            let text = element
+                .inner_text()
+                .await
+                .map_err(|e| format!("browser-read: cannot read the text: {e}"))?
+                .unwrap_or_default();
+            Ok((title, url, text))
+        })?;
+        let text: String = text.chars().take(max_chars).collect();
+        Ok(format!("title: {title}\nurl: {url}\n{text}"))
+    }
+
+    /// `browser-screenshot`: a PNG of the open page (`full_page`
+    /// captures beyond the viewport), as image content plus the saved
+    /// file path in text (same fallback shape as `image-generate`).
+    /// Errors when no page is open.
+    fn tool_browser_screenshot(&self, args: &Json) -> Result<ToolOutcome, String> {
+        let (text, base64_png) = self.browser_screenshot_png(args)?;
+        Ok(ToolOutcome::Image { text, base64_png })
+    }
+
+    /// `browser-screenshot` through `call_tool` (used by `execute`):
+    /// the text only, the saved file path.
+    fn browser_screenshot_text(&self, args: &Json) -> Result<String, String> {
+        Ok(self.browser_screenshot_png(args)?.0)
+    }
+
+    fn browser_screenshot_png(&self, args: &Json) -> Result<(String, String), String> {
+        let full_page = arg_bool(args, "full_page").unwrap_or(false);
+        let page = self.open_page("browser-screenshot")?;
+        let png = run_browser(30, "browser-screenshot: cannot capture the page", async {
+            page.screenshot(ScreenshotParams::builder().full_page(full_page).build())
+                .await
+                .map_err(|e| format!("browser-screenshot: cannot capture the page: {e}"))
+        })?;
+        let path = temp_file("forge-screenshot", "png");
+        fs::write(&path, &png).map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+        let text = format!("saved {} bytes to '{}'", png.len(), path.display());
+        Ok((text, base64_encode(&png)))
+    }
+
+    /// `browser-close`: close the browser (and its page). Errors when
+    /// no browser is open.
+    fn tool_browser_close(&self, _args: &Json) -> Result<String, String> {
+        let session = {
+            let mut locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            locked.browser.take()
+        };
+        let Some(mut session) = session else {
+            return Err("browser-close: no browser is open".to_string());
+        };
+        run_browser(10, "browser-close: cannot close the browser", async {
+            session
+                .browser
+                .close()
+                .await
+                .map_err(|e| format!("browser-close: cannot close the browser: {e}"))?;
+            Ok(())
+        })?;
+        Ok("OK: browser closed".to_string())
     }
 
     // -- Workflow tools -----------------------------------------------------
@@ -2172,6 +2666,137 @@ fn html_unescape(text: &str) -> String {
         .replace("&#39;", "'")
 }
 
+/// Run one async browser step on the shared runtime, with a
+/// wall-clock timeout. On timeout the error is `what` (the caller
+/// phrases it as the tool's own failure); any error the step itself
+/// returns passes through unchanged.
+fn run_browser<F, T>(timeout_secs: u64, what: &str, fut: F) -> Result<T, String>
+where
+    F: std::future::Future<Output = Result<T, String>>,
+{
+    let out = browser_runtime()
+        .block_on(async { tokio::time::timeout(Duration::from_secs(timeout_secs), fut).await });
+    match out {
+        Ok(result) => result,
+        Err(_) => Err(format!("{what} (timed out after {timeout_secs}s)")),
+    }
+}
+
+/// Find a system Chrome/Chromium binary, mirroring chromiumoxide's own
+/// detection (PATH names, then the usual install paths). `None` when
+/// there is no browser at all, which the browser tools report in plain
+/// words instead of launching.
+fn find_chrome() -> Option<PathBuf> {
+    const NAMES: &[&str] = &[
+        "google-chrome-stable",
+        "google-chrome",
+        "chrome",
+        "chrome-browser",
+        "google-chrome-beta",
+        "google-chrome-dev",
+        "chromium",
+        "chromium-browser",
+    ];
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for name in NAMES {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    for candidate in [
+        "/opt/google/chrome/chrome",
+        "/opt/chromium.org/chromium/chromium",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+    ] {
+        let path = PathBuf::from(candidate);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Find the element matching `selector`, polling until it appears or
+/// `timeout` runs out: a plain CSS selector, or `text=...` for the
+/// deepest element whose visible text contains the text (XPath, so the
+/// match is the element itself, not `html` or `body` which contain
+/// every text on the page).
+async fn find_element_wait(
+    page: &Page,
+    selector: &str,
+    timeout: Duration,
+) -> Result<chromiumoxide::element::Element, String> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let found = if let Some(text) = selector.strip_prefix("text=") {
+            let xpath = format!(
+                "//*[contains(normalize-space(), {}) and not(descendant::*[contains(normalize-space(), {})])]",
+                xpath_literal(text),
+                xpath_literal(text)
+            );
+            page.find_xpath(xpath).await
+        } else {
+            page.find_element(selector).await
+        };
+        match found {
+            Ok(element) => return Ok(element),
+            Err(e) => {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(format!("element not found: {selector} ({e})"));
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+}
+
+/// One string as an XPath literal: single quotes normally, double
+/// quotes when the text holds a single quote, `concat(...)` when it
+/// holds both.
+fn xpath_literal(text: &str) -> String {
+    if !text.contains('\'') {
+        format!("'{text}'")
+    } else if !text.contains('"') {
+        format!("\"{text}\"")
+    } else {
+        // Both quote kinds: concat('before', "'", 'after', ...).
+        let parts: Vec<String> = text.split('\'').map(|p| format!("'{p}'")).collect();
+        format!("concat({})", parts.join(", \"'\", "))
+    }
+}
+
+/// Encode bytes as standard base64 (with padding).
+fn base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        out.push(ALPHABET[(b[0] >> 2) as usize] as char);
+        out.push(ALPHABET[(((b[0] & 0x03) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(((b[1] & 0x0F) << 2) | (b[2] >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[(b[2] & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 /// Decode standard base64 (with or without padding) to bytes.
 fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     let mut values = Vec::new();
@@ -2378,6 +3003,12 @@ const TOOL_NAMES: &[&str] = &[
     "websearch",
     "image-generate",
     "video-generate",
+    "browser-open",
+    "browser-click",
+    "browser-type",
+    "browser-read",
+    "browser-screenshot",
+    "browser-close",
     "skill",
     "subagent",
     "todo",
@@ -2396,7 +3027,7 @@ const TOOL_NAMES: &[&str] = &[
     "execute",
 ];
 
-/// The `tools/list` payload: all 37 tools with their input schemas.
+/// The `tools/list` payload: all 43 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -2711,6 +3342,93 @@ fn tools_list() -> Json {
                 ),
             ],
             vec!["prompt"],
+        ),
+        tool(
+            "browser-open",
+            "Open a URL in the browser (a system Chrome/Chromium over CDP; headless by default). One browser session per server process, one page; a new call reuses the page when the headless setting matches. Destructive, open-world: it loads a page outside the repo. Needs a Chrome or Chromium binary installed; without one it errors in plain words.",
+            vec![
+                ("url", str_prop("The http(s) URL to open.")),
+                (
+                    "headless",
+                    bool_prop("Headless Chrome (default true). Headed needs a display."),
+                ),
+                (
+                    "wait_until",
+                    str_prop(
+                        "domcontentloaded, load, or networkidle (default domcontentloaded). networkidle waits for load complete, not true request quiescence.",
+                    ),
+                ),
+                ("timeout", int_prop("Seconds to wait (default 30, max 60).")),
+            ],
+            vec!["url"],
+        ),
+        tool(
+            "browser-click",
+            "Click the element matching a CSS selector (or text=... for the deepest element whose visible text contains it). Destructive, open-world: it changes the page. Errors when no page is open, or the element does not appear within the timeout.",
+            vec![
+                (
+                    "selector",
+                    str_prop("CSS selector, or text=... to match by visible text."),
+                ),
+                (
+                    "timeout",
+                    int_prop("Seconds to wait for the element (default 10, max 30)."),
+                ),
+            ],
+            vec!["selector"],
+        ),
+        tool(
+            "browser-type",
+            "Type text into the element matching a CSS selector (or text=...). Clears the field first unless clear is false; presses Enter after typing when press_enter is true. Destructive, open-world: it changes the page. Errors when no page is open, or the element does not appear within the timeout.",
+            vec![
+                (
+                    "selector",
+                    str_prop("CSS selector, or text=... to match by visible text."),
+                ),
+                ("text", str_prop("The text to type.")),
+                (
+                    "press_enter",
+                    bool_prop("Press Enter after typing (default false)."),
+                ),
+                ("clear", bool_prop("Clear the field first (default true).")),
+                (
+                    "timeout",
+                    int_prop("Seconds to wait for the element (default 10, max 30)."),
+                ),
+            ],
+            vec!["selector", "text"],
+        ),
+        tool(
+            "browser-read",
+            "Read the open page's visible text (not raw HTML), with its title and URL. Read-only; it never writes.",
+            vec![
+                (
+                    "selector",
+                    str_prop("The element to read (CSS selector, default body)."),
+                ),
+                (
+                    "max_chars",
+                    int_prop(
+                        "Truncate the text to this many characters (default 20000, max 50000).",
+                    ),
+                ),
+            ],
+            vec![],
+        ),
+        tool(
+            "browser-screenshot",
+            "Screenshot the open page as a PNG (image content plus the saved file path in text). Read-only; it never writes to the page.",
+            vec![(
+                "full_page",
+                bool_prop("Capture beyond the viewport (default false)."),
+            )],
+            vec![],
+        ),
+        tool(
+            "browser-close",
+            "Close the browser (and its page). Destructive, open-world: it ends the session.",
+            vec![],
+            vec![],
         ),
         tool(
             "skill",
@@ -3174,12 +3892,13 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 37 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 43 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, webfetch,\n\
-     websearch, image-generate, video-generate, skill, subagent, todo,\n\
-     question, session-search, forge, mcp-events, mcp-resource,\n\
+     websearch, image-generate, video-generate, browser-open, browser-click,\n\
+     browser-type, browser-read, browser-screenshot, browser-close, skill,\n\
+     subagent, todo, question, session-search, forge, mcp-events, mcp-resource,\n\
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
      memory-retain. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
@@ -3243,6 +3962,34 @@ mod tests {
             .filter_map(Json::as_str)
             .collect();
         assert_eq!(names.as_slice(), TOOL_NAMES);
+    }
+
+    #[test]
+    fn base64_round_trips() {
+        for bytes in [
+            &b""[..],
+            b"f",
+            b"fo",
+            b"foo",
+            b"foobar",
+            b"\x89PNG\r\n\x1a\n",
+        ] {
+            let encoded = base64_encode(bytes);
+            assert_eq!(base64_decode(&encoded).unwrap(), bytes);
+        }
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+    }
+
+    #[test]
+    fn xpath_literal_quotes_strings() {
+        assert_eq!(xpath_literal("plain"), "'plain'");
+        assert_eq!(xpath_literal("it's"), "\"it's\"");
+        assert_eq!(xpath_literal("say \"hi\""), "'say \"hi\"'");
+        assert_eq!(
+            xpath_literal("it's \"quoted\""),
+            "concat('it', \"'\", 's \"quoted\"')"
+        );
     }
 
     #[test]
