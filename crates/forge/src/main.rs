@@ -30,10 +30,12 @@
 //! The version comes from the source checkout's `package.json`, falling
 //! back to the crate version.
 
+mod binary_inspect;
 mod company;
 mod delegate;
 mod deploy;
 mod http;
+mod js_inspect;
 mod json;
 mod mcp;
 mod oauth;

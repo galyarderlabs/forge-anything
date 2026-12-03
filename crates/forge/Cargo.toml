@@ -17,7 +17,10 @@ forge-scaffold = { path = "../forge-scaffold" }
 # lockfile pins tokio and futures too. No Node, no Playwright, no service.
 chromiumoxide = "=0.9.1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
-futures = "0.3"
+futures = "0.3"# Binary inspect tools (binary-overview, list-strings): parse
+# ELF/PE/Mach-O and list strings. goblin is pinned exactly,
+# pure Rust, no decompiler, no external service.
+goblin = "=0.10.7"
 
 [profile.release]
 opt-level = "s"
