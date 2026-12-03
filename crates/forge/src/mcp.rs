@@ -20,7 +20,7 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (52): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! Tools (53): the Forge tools (`list_skills`, `read_skill`, `read_command`,
 //! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
 //! with `session-interrupt` and `task-status`), background jobs (`start-job`,
@@ -34,7 +34,7 @@
 //! `session-search`, `forge`, `mcp-events`, `mcp-resource`, `artifact`,
 //! `automation`, `machine`, `lsp`, `plan`, `execute`, `memory-search`,
 //! `memory-retain`, `binary-overview`, `list-strings`,
-//! `analyze-javascript-application`, `issue`), plus `security`,
+//! `analyze-javascript-application`, `issue`, `skills-search`), plus `security`,
 //! the operator control plane for the security layer (approvals, undo,
 //! policy).
 //!
@@ -880,6 +880,7 @@ impl Server {
             "list-strings" => self.tool_list_strings(args),
             "analyze-javascript-application" => self.tool_analyze_javascript_application(args),
             "issue" => self.tool_issue(args),
+            "skills-search" => self.tool_skills_search(args),
             "forge" => self.tool_forge(args),
             "mcp-events" => self.tool_mcp_events(args),
             "mcp-resource" => self.tool_mcp_resource(args),
@@ -1043,6 +1044,99 @@ impl Server {
             }
         }
         Ok(out)
+    }
+
+    /// `skills-search`: find skills by a literal query (substring, not
+    /// regex) over the skill name, the frontmatter description, and the
+    /// SKILL.md body. One result per skill, at its best tier (name,
+    /// then description, then body), ordered by tier, then layer (repo
+    /// scope, user scope, bundle), then name. The same name in an
+    /// earlier layer wins, exactly as `list_skills` dedups, so a skill
+    /// is returned once. Returns a compact JSON array of
+    /// `{name, description, matched_in, excerpt}`; no match is an empty
+    /// array, not an error. Read-only.
+    fn tool_skills_search(&self, args: &Json) -> Result<String, String> {
+        let query =
+            arg_str(args, "query").ok_or("skills-search needs a 'query' argument (string)")?;
+        let query = query.trim();
+        if query.is_empty() {
+            return Err("skills-search needs a non-empty 'query' argument".to_string());
+        }
+        let case_insensitive = arg_bool(args, "case_insensitive").unwrap_or(true);
+        let max_results = arg_i64(args, "max_results").unwrap_or(20).clamp(1, 100) as usize;
+        let needle = if case_insensitive {
+            query.to_lowercase()
+        } else {
+            query.to_string()
+        };
+        // (tier, layer, name, description, matched_in, excerpt).
+        let mut hits: Vec<(u8, usize, String, String, &'static str, String)> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for (layer, dir) in self.layers.kind_dirs("skills").iter().enumerate() {
+            let entries = read_dir_sorted(dir)?;
+            for entry in entries {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let skill_md = path.join("SKILL.md");
+                if !skill_md.is_file() {
+                    continue;
+                }
+                let Ok(text) = fs::read_to_string(&skill_md) else {
+                    continue;
+                };
+                let (fm_name, fm_desc) = parse_frontmatter(&text);
+                let name =
+                    fm_name.unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
+                let description = fm_desc.unwrap_or_default();
+                // A name in an earlier layer wins: the repo scope
+                // overrides the user scope, which overrides the bundle.
+                if seen.contains(&name) {
+                    continue;
+                }
+                seen.push(name.clone());
+                let hay = |s: &str| {
+                    if case_insensitive {
+                        s.to_lowercase()
+                    } else {
+                        s.to_string()
+                    }
+                };
+                let (tier, matched_in, excerpt) = if hay(&name).contains(&needle) {
+                    (0u8, "name", name.clone())
+                } else if hay(&description).contains(&needle) {
+                    (1u8, "description", description.clone())
+                } else {
+                    let mut excerpt = String::new();
+                    for line in skill_body(&text).lines() {
+                        if hay(line).contains(&needle) {
+                            excerpt = line.trim().chars().take(200).collect();
+                            break;
+                        }
+                    }
+                    if excerpt.is_empty() {
+                        continue;
+                    }
+                    (2u8, "body", excerpt)
+                };
+                hits.push((tier, layer, name, description, matched_in, excerpt));
+            }
+        }
+        hits.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        hits.truncate(max_results);
+        let rows: Vec<Json> = hits
+            .into_iter()
+            .map(|(_, _, name, description, matched_in, excerpt)| {
+                json::obj(vec![
+                    ("name", Json::Str(name)),
+                    ("description", Json::Str(description)),
+                    ("matched_in", Json::Str(matched_in.to_string())),
+                    ("excerpt", Json::Str(excerpt)),
+                ])
+            })
+            .collect();
+        Ok(Json::Arr(rows).to_string_compact())
     }
 
     fn read_command(&self, name: Option<String>) -> Result<String, String> {
@@ -4010,6 +4104,7 @@ const TOOL_NAMES: &[&str] = &[
     "list-strings",
     "analyze-javascript-application",
     "issue",
+    "skills-search",
     "forge",
     "mcp-events",
     "mcp-resource",
@@ -4028,7 +4123,7 @@ pub(crate) fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-/// The `tools/list` payload: all 52 tools with their input schemas.
+/// The `tools/list` payload: all 53 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -4634,6 +4729,22 @@ fn tools_list() -> Json {
             vec!["op"],
         ),
         tool(
+            "skills-search",
+            "Search Forge Anything skills by a word or phrase (literal substring, not regex) over the skill name, description, and SKILL.md body. Name matches rank first, then description, then body. Returns a JSON array of {name, description, matched_in, excerpt}. Read-only; it never writes.",
+            vec![
+                ("query", str_prop("The word or phrase to find.")),
+                (
+                    "case_insensitive",
+                    bool_prop("Match without case (default true)."),
+                ),
+                (
+                    "max_results",
+                    int_prop("Maximum skills to return (default 20, max 100)."),
+                ),
+            ],
+            vec!["query"],
+        ),
+        tool(
             "forge",
             "This server's session info (name, version, working directory, source, tool count, uptime).",
             vec![],
@@ -5066,6 +5177,19 @@ fn read_dir_sorted(dir: &Path) -> Result<Vec<fs::DirEntry>, String> {
     Ok(entries)
 }
 
+/// The SKILL.md body: the text after the frontmatter `---` block, or
+/// the whole text when there is no frontmatter. The header is not
+/// body, so a description match is never also counted as a body match.
+fn skill_body(content: &str) -> &str {
+    let Some(rest) = content.strip_prefix("---\n") else {
+        return content;
+    };
+    match rest.find("\n---\n") {
+        Some(i) => &rest[i + 5..],
+        None => content,
+    }
+}
+
 /// Parse the YAML frontmatter (`---` block) of a SKILL.md file, returning
 /// the `name` and `description` values. Handles quoted strings, plain
 /// strings, and folded block scalars (`description: >` with indented
@@ -5177,7 +5301,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 52 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 53 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
@@ -5187,7 +5311,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      subagent, todo, question, session-search, forge, mcp-events, mcp-resource,\n\
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
      memory-retain, binary-overview, list-strings,\n\
-     analyze-javascript-application, issue, security. It reads the\n\
+     analyze-javascript-application, issue, skills-search, security. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
@@ -5224,6 +5348,20 @@ mod tests {
                 Some("release".to_string()),
                 Some("Coordinate a full release across engineering, npm, and GitHub.".to_string())
             )
+        );
+    }
+
+    #[test]
+    fn skill_body_skips_frontmatter() {
+        let md = "---\nname: release\ndescription: Coordinate a release.\n---\n\n# Release\n\nBody line here.\n";
+        assert_eq!(skill_body(md), "\n# Release\n\nBody line here.\n");
+        assert_eq!(
+            skill_body("no frontmatter\nbody\n"),
+            "no frontmatter\nbody\n"
+        );
+        assert_eq!(
+            skill_body("---\nname: x\nno closing fence\n"),
+            "---\nname: x\nno closing fence\n"
         );
     }
 
