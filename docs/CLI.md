@@ -1,0 +1,254 @@
+# CLI reference
+
+One binary, `forge-anything`, with one subcommand per job. Every
+subcommand answers `--help`; this page is a copy of what those print,
+so when in doubt run the command itself.
+
+```text
+forge-anything <command> [options]
+```
+
+| Command | What it does |
+| --- | --- |
+| `scaffold` | Initialize a new Forge Anything project |
+| `company` | Work with agent-company packages: import, list, read |
+| `mcp` | Run the Forge Anything MCP server |
+| `deploy` | Put the MCP server on the internet |
+| `smoke` | Run system integrity checks |
+| `verify` | Run the verification end to end (stdio, or HTTP with `--http`) |
+| `version` | Show the installed version |
+| `help` | Show the top-level help |
+
+`forge-anything --help` prints the same table. There is no subcommand
+that calls the MCP over HTTP: the server is checked with `verify`
+(`--http` for the HTTP path), and the tools themselves are called by
+a chatbot or an agent through the MCP.
+
+## scaffold
+
+Initialize a new Forge Anything project.
+
+```bash
+forge-anything scaffold [OPTIONS] [dir]
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--source <dir>` | auto-detect, else the built-in copy (`FORGE_SOURCE`) | Forge Anything checkout to copy from |
+| `--name <name>` | the target directory's name | Project name for the generated README |
+| `--force` | off | Scaffold into a non-empty directory |
+
+No dir means the current directory. The scaffolded project gets the
+docs structure, the 17 departments with their audit templates, and
+the empty `.agents/` layout for the project's own skills, agents,
+and commands. The skills, agents, and commands themselves live in
+the layers, not in the project. See [docs/QUICK_START.md](QUICK_START.md),
+phase 2.
+
+```bash
+mkdir -p ~/projects/my-startup
+cd ~/projects/my-startup
+forge-anything scaffold
+```
+
+## company
+
+Work with agent-company packages.
+
+```bash
+forge-anything company <action> [options]
+```
+
+| Action | What it does |
+| --- | --- |
+| `import` | Import an agent-company package into a project |
+| `list` | List the companies imported in a project |
+| `read` | Read one imported company package |
+| `help` | Show this help message |
+
+### company import
+
+```bash
+forge-anything company import --from <path> [OPTIONS] [dir]
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--from <path>` | required | Company package directory to import |
+| `--force` | off | Overwrite the company if it is already imported |
+
+The package must have COMPANY.md at its root, with schema
+`agentcompanies/v1` and a URL-safe slug. The package is copied into
+`<dir>/company/<slug>/` (default dir: the current directory). The
+package stays self-contained under `company/<slug/>`; its skills are
+not copied into the project's root `.agents/skills/` and its agents
+are not copied into the project's root `.agents/agents/`. See
+[docs/company-import.md](company-import.md).
+
+```bash
+forge-anything company import --from ./my-company ./my-project --force
+```
+
+### company list
+
+```bash
+forge-anything company list [dir]
+```
+
+The project directory defaults to the current directory. Each
+imported company is listed with its name, slug, description, and
+manifest counts.
+
+### company read
+
+```bash
+forge-anything company read <slug> [dir]
+```
+
+The project directory defaults to the current directory. Prints the
+company's full COMPANY.md body, then one line per manifest in the
+package.
+
+## mcp
+
+Run the Forge Anything MCP server. Stdio by default; `--http` serves
+the same JSON-RPC over HTTP.
+
+```bash
+forge-anything mcp [OPTIONS]
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--source <dir>` | auto-detect, else the built-in copy (`FORGE_SOURCE`) | Forge Anything checkout to read skills from |
+| `--http` | off (stdio) | Serve JSON-RPC over HTTP instead of stdio |
+| `--host <addr>` | `127.0.0.1` | HTTP listen address |
+| `--port <n>` | `8931` | HTTP listen port |
+| `--auth-token <t>` | `FORGE_MCP_TOKEN`, else the saved file `~/.config/forge-anything/mcp-token` (generated and saved when there is none) | Bearer token for HTTP mode |
+| `--public-url <u>` | derived from each request | Base URL the OAuth metadata advertises |
+| `--policy <f>` | `FORGE_MCP_POLICY`, else `~/.config/forge-anything/policy.json` when it exists, else the mode defaults | Policy file for the security layer |
+| `--public` | off | Force public-mode policy defaults (reads allow, mutations ask, dangerous deny), even over stdio |
+| `--image-api-key <k>` | `FORGE_IMAGE_API_KEY` | API key for image-generate |
+| `--image-api-base <u>` | `FORGE_IMAGE_API_BASE`, default `https://api.openai.com/v1` | Base URL for image-generate |
+| `--image-model <m>` | `FORGE_IMAGE_MODEL`, default `dall-e-3` | Model for image-generate |
+| `--video-api-key <k>` | `FORGE_VIDEO_API_KEY` | API key for video-generate |
+| `--video-api-base <u>` | `FORGE_VIDEO_API_BASE`, default `https://api.openai.com/v1` | Base URL for video-generate |
+| `--video-model <m>` | `FORGE_VIDEO_MODEL`, default `sora-2` | Model for video-generate |
+
+The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:
+`initialize`, `ping`, `tools/list`, `tools/call` (55 tools). With
+`--http` the same JSON-RPC is served at POST `/mcp` (GET `/health`
+answers without a token). See [docs/MCP.md](MCP.md) for the tool
+list, the image and video settings, and the security model.
+
+```bash
+forge-anything mcp --http --port 8931
+```
+
+## deploy
+
+Put the MCP server on the internet through Cloudflare Tunnel.
+
+```bash
+forge-anything deploy --domain <host> [OPTIONS]
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--domain <host>` | required | Hostname for the MCP, e.g. mcp.example.com (the domain must be on the user's Cloudflare account) |
+| `--name <name>` | `forge-anything-mcp` | Tunnel and deploy name |
+| `--port <n>` | `8931` | Local MCP port |
+| `--host <addr>` | `127.0.0.1` | Local MCP listen address |
+| `--api-token <t>` | `CLOUDFLARE_API_TOKEN` | Cloudflare API token; without it, deploy uses the cloudflared login (browser opens once) instead |
+| `--account-id <id>` | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID; only used with `--api-token` |
+| `--cloudflared <p>` | `cloudflared` | cloudflared binary |
+| `--image-api-key <k>` | `FORGE_IMAGE_API_KEY` | API key for image-generate on the deployed server |
+| `--image-api-base <u>` | `FORGE_IMAGE_API_BASE` | Base URL for image-generate |
+| `--image-model <m>` | `FORGE_IMAGE_MODEL` | Model for image-generate |
+| `--video-api-key <k>` | `FORGE_VIDEO_API_KEY` | API key for video-generate on the deployed server |
+| `--video-api-base <u>` | `FORGE_VIDEO_API_BASE` | Base URL for video-generate |
+| `--video-model <m>` | `FORGE_VIDEO_MODEL` | Model for video-generate |
+| `--service` | on when systemd is available | Install the systemd user services |
+| `--no-service` | off | Run the MCP server and the tunnel in the foreground instead (Ctrl-C stops both) |
+| `--force` | off | Recreate the bearer token and redo the tunnel and DNS even when a saved deploy exists |
+| `--dry-run` | off | Print every step without doing any of it |
+
+One command does it all: Cloudflare login (browser once, only if not
+logged in yet), find or create the tunnel, point the hostname at it
+(automatic DNS), generate the bearer token, save everything to
+`~/.config/forge-anything/deploy-<name>.json` (mode 0600), install
+and start the systemd user services, and verify the public URL
+answers. The MCP is served at `https://<host>/mcp`. See
+[docs/DEPLOY.md](DEPLOY.md).
+
+```bash
+forge-anything deploy --domain mcp.example.com --dry-run
+forge-anything deploy --domain mcp.example.com
+```
+
+## smoke
+
+Run system integrity checks.
+
+```bash
+forge-anything smoke
+```
+
+`smoke` runs the repo's `scripts/smoke.sh` with the arguments passed
+through, and the CLI exits with the script's exit code. In a project
+it checks the 17 departments are present; in the repo it also checks
+manifest version parity, the monolith-free boot policy, the lazy
+neural-link policy, broken symlinks, and the marketplace manifest.
+This is the structural check: it checks structure, not live behavior.
+For the live behavior check, see `verify` below.
+
+## verify
+
+Run the verification end to end: the QUICK_START phase 3 checks over
+stdio, or the phase 4 checks over HTTP with `--http`.
+
+```bash
+forge-anything verify [--http] [--help]
+```
+
+It runs in a fresh temp dir (removed when done) and prints one PASS
+or FAIL line per step, then an overall verdict. Exit 0 when every
+step passes, 1 naming the failing step otherwise.
+
+Plain form (7 checks): `version`, `scaffold` (43 files), `gitkeep`
+(the three `.agents/*/.gitkeep` files), `mcp-list-skills` (the MCP
+server answers `list_skills` over stdio), `company-package` (the
+minimal Lean Dev Shop example is written), `company-import` (1 agent,
+1 skill), `company-read` (list and read show it back).
+
+With `--http` (8 checks): `version`, `scaffold`, `gitkeep`,
+`http-health` (GET /health with no token), `http-tools-list` (POST
+/mcp `tools/list` returns 55 tools), `company-package`,
+`http-company-import` (POST /mcp `company_import` into a second
+project), `http-company-read` (`list_companies` and `read_company`
+over HTTP). The server starts on 127.0.0.1 with an ephemeral port
+and a generated token, and is stopped when done. See
+[docs/QUICK_START.md](QUICK_START.md), phases 3 and 4.
+
+```bash
+forge-anything verify
+forge-anything verify --http
+```
+
+## version
+
+Show the installed version.
+
+```bash
+forge-anything version
+# prints: Forge Anything v4.11.0
+```
+
+## help
+
+Show the top-level help: the command table above.
+
+```bash
+forge-anything help
+forge-anything --help
+```
