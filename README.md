@@ -97,6 +97,7 @@ Step by step, including local install and other tools, is in [docs/QUICK_START.m
 ## Documentation
 
 - [Quick start](docs/QUICK_START.md): install and first run
+- [CLI](docs/CLI.md): every subcommand, its flags, and what it does
 - [MCP server](docs/MCP.md): the 55 tools, install, and how to run it
 - [Chatbot](docs/CHATBOT.md): connect any chatbot to the MCP, step by step
 - [Deploy](docs/DEPLOY.md): put the MCP server on the internet through Cloudflare Tunnel

@@ -125,56 +125,60 @@ behavior.
 
 ## Phase 4: Serve the MCP over HTTP and check it
 
-The MCP is served over HTTP, always behind a bearer token. Check it
-locally first, in two terminals. The server is started from the test
-folder, so its repo scope is that folder (the company tools resolve
-relative paths against the server's working directory), and the skills
-come from the layers: the folder's own `.agents/` first, then
-`~/.agents`, then the copy built into the binary.
-
-Set up the test folder first: `verify` cleans up its own temp dir,
-so phase 4 makes its own copy of the minimal example company (this
-is the spec's example name, not a real company).
+The MCP is served over HTTP, always behind a bearer token. One command
+checks it locally: it starts this binary's MCP server on 127.0.0.1
+with an ephemeral port and a generated token, runs the checks over
+HTTP, and stops the server when done. Nothing is left behind.
 
 ```bash
-mkdir -p ~/forge-local-test/lean-dev-shop/agents/ceo ~/forge-local-test/lean-dev-shop/skills/code-review
-cat > ~/forge-local-test/lean-dev-shop/COMPANY.md <<'EOF'
----
-name: Lean Dev Shop
-description: Small engineering-focused AI company
-slug: lean-dev-shop
-schema: agentcompanies/v1
----
-
-Lean Dev Shop builds software.
-EOF
-cat > ~/forge-local-test/lean-dev-shop/agents/ceo/AGENTS.md <<'EOF'
----
-name: CEO
-title: Chief Executive Officer
-reportsTo: null
-skills:
-  - forge
----
-
-You are the CEO.
-EOF
-cat > ~/forge-local-test/lean-dev-shop/skills/code-review/SKILL.md <<'EOF'
----
-name: code-review
-description: Thorough code review skill
----
-
-Review code changes.
-EOF
+forge-anything verify --http
 ```
 
+It prints one PASS or FAIL line per step, then an overall verdict:
+
+```text
+verify: working in /tmp/forge-verify-12345 (removed when done)
+verify: http server on 127.0.0.1:38397 (stopped when done)
+Forge Anything v4.11.0
+PASS version
+PASS scaffold
+PASS gitkeep
+PASS http-health
+PASS http-tools-list
+PASS company-package
+PASS http-company-import
+PASS http-company-read
+VERIFY PASSED: all 8 checks passed.
+```
+
+What it checks:
+
+1. `version`: the binary runs and reports its version.
+2. `scaffold`: a throwaway project scaffolds (43 files, the same
+   layout phase 2 creates).
+3. `gitkeep`: the three `.agents/*/.gitkeep` files exist in it.
+4. `http-health`: GET /health answers with no token (status ok, the
+   binary's version).
+5. `http-tools-list`: POST /mcp `tools/list` returns 55 tools.
+6. `company-package`: the minimal Lean Dev Shop example is written
+   (COMPANY.md plus one agent and one skill).
+7. `http-company-import`: POST /mcp `company_import` imports it into
+   a second project (1 agent, 0 teams, 0 projects, 0 tasks, 1 skill).
+8. `http-company-read`: `list_companies` and `read_company` over HTTP
+   show it back with its manifests.
+
+The plain `forge-anything verify` (no flag) runs the same checks over
+stdio instead; see phase 3.
+
+To run the server by hand — phase 6 needs a running server to connect
+a chatbot to — start it from your project and keep the terminal open:
+
 ```bash
-# terminal 1: start the server from the test folder, and keep this terminal open
-cd ~/forge-local-test
+cd ~/projects/my-startup
 forge-anything mcp --http --port 8931
 # prints the bearer token once (saved in ~/.config/forge-anything/mcp-token),
 # then: listening on http://127.0.0.1:8931/mcp (bearer token required)
+# Ctrl-C stops the server.
 ```
 
 `image-generate` / `video-generate` need their keys in the shell
@@ -183,35 +187,6 @@ video"): `FORGE_IMAGE_API_KEY` / `FORGE_VIDEO_API_KEY`, with optional
 `_BASE` (default `https://api.openai.com/v1`) and `_MODEL` for each.
 Without the key the tool reports not configured — the rest of the
 server works fine.
-
-```bash
-# terminal 2: read the token the server saved
-TOKEN=$(cat ~/.config/forge-anything/mcp-token)
-
-# the server is up (no token needed for this one)
-curl -s http://127.0.0.1:8931/health
-# prints: {"status":"ok","server":"forge-anything","version":"4.11.0","transport":"http"}
-
-# the server answers over HTTP: 55 tools
-curl -s http://127.0.0.1:8931/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -o '"name":"[^"]*"' | wc -l
-# prints: 55
-
-# import the company through the MCP, into a second project
-mkdir -p ~/forge-local-test/my-project-b
-curl -s http://127.0.0.1:8931/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"company_import","arguments":{"from":"lean-dev-shop","dir":"my-project-b"}}}'
-# prints the same one-line summary as the CLI import.
-
-# read it back through the MCP
-curl -s http://127.0.0.1:8931/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_companies","arguments":{"dir":"my-project-b"}}}'
-curl -s http://127.0.0.1:8931/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_company","arguments":{"slug":"lean-dev-shop","dir":"my-project-b"}}}'
-# the list names the company; the read carries its COMPANY.md body and manifest lines.
-
-# back in terminal 1, Ctrl-C stops the server.
-```
 
 ## Phase 5: Put it on the internet
 
@@ -269,7 +244,7 @@ failure cases are in [docs/CHATBOT.md](CHATBOT.md).
 ## How the pieces connect
 
 1. **Forge Anything** provides the agents, skills, commands, and workflow.
-2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server over HTTP (`forge-anything mcp --http`, always behind a bearer token). `forge-anything deploy` puts that same server on the internet through your own Cloudflare account. The MCP server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so it serves the full library from any working directory and a project's own skills override the global ones; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only pins the repo scope to a different checkout. The full MCP reference, with all 55 tools and step-by-step install, is in [docs/MCP.md](MCP.md).
+2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server over HTTP (`forge-anything mcp --http`, always behind a bearer token). `forge-anything deploy` puts that same server on the internet through your own Cloudflare account. The MCP server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so it serves the full library from any working directory and a project's own skills override the global ones; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only pins the repo scope to a different checkout. The full MCP reference, with all 55 tools and step-by-step install, is in [docs/MCP.md](MCP.md). The full command reference, with every subcommand and its flags, is in [docs/CLI.md](CLI.md).
 3. **Your harness plugin** loads the skills, commands, and MCP server into the agent you already use.
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.

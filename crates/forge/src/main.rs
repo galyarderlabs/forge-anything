@@ -28,6 +28,9 @@
 //! runs the QUICK_START phase 3 checks (version, scaffold, gitkeep,
 //! MCP list_skills over stdio, company import and read-back) in a fresh
 //! temp dir that is removed when done, and prints PASS or FAIL per step.
+//! With `--http` it runs the phase 4 checks over HTTP instead: the
+//! server starts on 127.0.0.1 with an ephemeral port and a generated
+//! token, and is stopped when done.
 //! Installation is via each harness's native plugin manifest, not through
 //! this CLI.
 //!
@@ -246,6 +249,8 @@ const SCAFFOLD_HELP: &str = "forge-anything scaffold: initialize a new Forge Any
        --force          Scaffold into a non-empty directory\n\
        --help           Show this help\n\
      \n\
-     No dir means the current directory. The scaffolded repo gets the docs\n\
-     structure, the 17 departments with their audit templates, the curated\n\
-     skills and agents, all slash commands, and the host manifests.\n";
+     No dir means the current directory. The scaffolded project gets the docs\n\
+     structure, the 17 departments with their audit templates, and the empty\n\
+     .agents/ layout for the project's own skills, agents, and commands.\n\
+     The skills, agents, and commands themselves live in the layers, not\n\
+     in the project.\n";
