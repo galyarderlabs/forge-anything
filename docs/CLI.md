@@ -14,6 +14,9 @@ forge-anything <command> [options]
 | `company` | Work with agent-company packages: import, list, read |
 | `mcp` | Run the Forge Anything MCP server |
 | `deploy` | Put the MCP server on the internet |
+| `start` | Start the deployed MCP server and tunnel |
+| `stop` | Stop the deployed MCP server and tunnel |
+| `status` | Show whether the deployed services are running |
 | `smoke` | Run system integrity checks |
 | `verify` | Run the verification end to end (stdio, or HTTP with `--http`) |
 | `version` | Show the installed version |
@@ -168,7 +171,7 @@ forge-anything deploy --domain <host> [OPTIONS]
 | `--video-api-key <k>` | `FORGE_VIDEO_API_KEY` | API key for video-generate on the deployed server |
 | `--video-api-base <u>` | `FORGE_VIDEO_API_BASE` | Base URL for video-generate |
 | `--video-model <m>` | `FORGE_VIDEO_MODEL` | Model for video-generate |
-| `--service` | on when systemd is available | Install the systemd user services |
+| `--service` | on when a service backend is available | Install the services for this OS (see below) |
 | `--no-service` | off | Run the MCP server and the tunnel in the foreground instead (Ctrl-C stops both) |
 | `--force` | off | Recreate the bearer token and redo the tunnel and DNS even when a saved deploy exists |
 | `--dry-run` | off | Print every step without doing any of it |
@@ -177,13 +180,104 @@ One command does it all: Cloudflare login (browser once, only if not
 logged in yet), find or create the tunnel, point the hostname at it
 (automatic DNS), generate the bearer token, save everything to
 `~/.config/forge-anything/deploy-<name>.json` (mode 0600), install
-and start the systemd user services, and verify the public URL
+and start the services for this OS, and verify the public URL
 answers. The MCP is served at `https://<host>/mcp`. See
 [docs/DEPLOY.md](DEPLOY.md).
+
+The services use the backend for the OS, so the same deploy works
+on all three:
+
+| OS | Backend | What is installed |
+| --- | --- | --- |
+| Linux | systemd user services | Two units in `~/.config/systemd/user/` |
+| macOS | LaunchAgents | Two plists in `~/Library/LaunchAgents/` (0600; the token lives in the plist) |
+| Windows | Task Scheduler | Two tasks at logon, running `.cmd` wrappers in the config dir that read the deploy env file |
+
+On a machine with no backend, deploy runs the server and the tunnel
+in the foreground instead and says so. `start`, `stop`, and `status`
+below manage what deploy installed; `FORGE_SERVICE_BACKEND`
+(`systemd`, `launchd`, `schtasks`, `none`) overrides detection,
+for testing.
 
 ```bash
 forge-anything deploy --domain mcp.example.com --dry-run
 forge-anything deploy --domain mcp.example.com
+```
+
+## start
+
+Start the deployed MCP server and tunnel.
+
+```bash
+forge-anything start [--name <name>]
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--name <name>` | `forge-anything-mcp` | Deploy name |
+
+Starts the two services `deploy` installed for the named deploy, on
+the service backend for this OS. Services that already run are left
+alone and reported as already running. When no deploy by that name
+exists, or nothing was installed as a service (for example the
+deploy was made with `--no-service`), the command says so instead
+of deploying anything. See [docs/DEPLOY.md](DEPLOY.md).
+
+```bash
+forge-anything start
+forge-anything start --name work
+```
+
+## stop
+
+Stop the deployed MCP server and tunnel.
+
+```bash
+forge-anything stop [--name <name>]
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--name <name>` | `forge-anything-mcp` | Deploy name |
+
+Stops the two services `deploy` installed for the named deploy.
+Services that are already stopped are left alone and reported as
+already stopped. On macOS the services are unloaded, so they stay
+stopped until `start` loads them again. When no deploy by that name
+exists, or nothing was installed as a service, the command says so
+instead of deploying anything. See [docs/DEPLOY.md](DEPLOY.md).
+
+```bash
+forge-anything stop
+```
+
+## status
+
+Show whether the deployed services are running.
+
+```bash
+forge-anything status [--name <name>]
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--name <name>` | `forge-anything-mcp` | Deploy name |
+
+Prints each service for the named deploy in plain words (running,
+stopped, failed, not installed) plus the public URL. Exits 0
+whenever it could answer, even when a service is stopped. When no
+deploy by that name exists, or nothing was installed as a service,
+the command says so instead of deploying anything. See
+[docs/DEPLOY.md](DEPLOY.md).
+
+```bash
+forge-anything status
+```
+
+```text
+forge-anything-mcp (https://mcp.example.com/mcp)
+  MCP server: running
+  Tunnel: running
 ```
 
 ## smoke

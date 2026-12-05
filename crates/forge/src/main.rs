@@ -9,6 +9,9 @@
 //! company   Import an agent-company package into a project
 //! mcp       Run the Forge Anything MCP server (stdio, or HTTP with --http)
 //! deploy    Put the MCP server on the internet via Cloudflare Tunnel
+//! start     Start the deployed MCP server and tunnel
+//! stop      Stop the deployed MCP server and tunnel
+//! status    Show whether the deployed services are running
 //! smoke     Run system integrity checks
 //! verify    Run the QUICK_START phase 3 verification end to end
 //! version   Show current Forge Anything version
@@ -22,7 +25,9 @@
 //! scaffold, company_import) over JSON-RPC 2.0 on stdin/stdout, or over HTTP with
 //! `--http` (bearer token required). `deploy` creates a Cloudflare
 //! Tunnel for the user's own account, sets the hostname's DNS, and runs
-//! the MCP server plus the tunnel. `smoke`
+//! the MCP server plus the tunnel. `start`, `stop`, and `status`
+//! manage the services `deploy` installed, on the service backend
+//! for the OS. `smoke`
 //! still runs the repo's `scripts/smoke.sh` with the arguments passed
 //! through, and the CLI exits with the script's exit code. `verify`
 //! runs the QUICK_START phase 3 checks (version, scaffold, gitkeep,
@@ -44,9 +49,11 @@ mod deploy;
 mod http;
 mod js_inspect;
 mod json;
+mod lifecycle;
 mod mcp;
 mod oauth;
 mod security;
+mod service;
 mod token;
 mod verify;
 mod version;
@@ -92,6 +99,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "company" => company::run(&rest),
         "mcp" => Ok(mcp::run(&rest)),
         "deploy" => Ok(deploy::run(&rest)),
+        "start" | "stop" | "status" => lifecycle::run(&command, &rest),
         "smoke" => run_script_command(&command, &rest),
         "verify" => verify::run(&rest),
         _ => {
@@ -220,6 +228,9 @@ fn help_text() -> String {
          \x20 company   Import an agent-company package into a project\n\
          \x20 mcp       Run the Forge Anything MCP server\n\
          \x20 deploy    Put the MCP server on the internet\n\
+         \x20 start     Start the deployed MCP server and tunnel\n\
+         \x20 stop      Stop the deployed MCP server and tunnel\n\
+         \x20 status    Show whether the deployed services are running\n\
          \x20 smoke     Run system integrity checks\n\
          \x20 verify    Run the phase 3 verification end to end\n\
          \x20 version   Show current Forge Anything version\n\
@@ -230,6 +241,8 @@ fn help_text() -> String {
          \x20 forge-anything company import --from ./my-company\n\
          \x20 forge-anything mcp\n\
          \x20 forge-anything deploy --domain mcp.example.com\n\
+         \x20 forge-anything start\n\
+         \x20 forge-anything status\n\
          \x20 forge-anything smoke\n\
          \x20 forge-anything verify\n\
          \x20   \n"

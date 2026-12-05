@@ -25,10 +25,11 @@
 //! 5. Writes the state (tunnel, hostname, tokens) to
 //!    `~/.config/forge-anything/deploy-<name>.json` (mode 0600), the
 //!    cloudflared config, and a 0600 env file with the tokens.
-//! 6. Installs and starts two systemd user services (the MCP server
-//!    and the tunnel), so the MCP keeps running after the terminal
-//!    closes and across reboots. `--no-service` runs both in the
-//!    foreground instead.
+//! 6. Installs and starts two services for this OS (systemd user
+//!    services on Linux, LaunchAgents on macOS, scheduled tasks on
+//!    Windows): the MCP server and the tunnel, so the MCP keeps
+//!    running after the terminal closes and across reboots.
+//!    `--no-service` runs both in the foreground instead.
 //! 7. Verifies the public URL answers, retrying briefly for DNS.
 //!
 //! `--dry-run` prints every step (the cloudflared commands, the
@@ -40,6 +41,7 @@
 
 use crate::http::DEFAULT_PORT;
 use crate::json::{self, Json};
+use crate::service::{self, ServiceSpec};
 use crate::token::{config_dir, generate_token};
 use std::env;
 use std::fs;
@@ -68,10 +70,10 @@ pub fn run(args: &[String]) -> ExitCode {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum ServiceMode {
-    /// Install the systemd user services when possible, else run in
+    /// Install the services for this OS when possible, else run in
     /// the foreground.
     Auto,
-    /// Install the systemd user services (fail if systemctl is missing).
+    /// Install the services (fail when the install itself fails).
     Service,
     /// Run the MCP server and the tunnel in the foreground.
     Foreground,
@@ -257,7 +259,7 @@ fn take_port(args: &[String], i: usize, flag: &str) -> Result<u16, String> {
 
 /// A tunnel name becomes a file name: lowercase letters, digits, and
 /// dashes only; anything else turns into a dash.
-fn sanitize_name(name: &str) -> Result<String, String> {
+pub(crate) fn sanitize_name(name: &str) -> Result<String, String> {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -533,40 +535,48 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
             verify_public(&args.domain);
             watch_children(children)
         }
-        mode => match install_services(args, &config_path, &env_path) {
-            Ok(true) => {
-                println!(
-                    "installed as user services: {} and {} (systemctl --user status <name> to check, --stop to stop).",
-                    mcp_unit_name(&args.name),
-                    tunnel_unit_name(&args.name)
-                );
-                verify_public(&args.domain);
-                ExitCode::from(0)
-            }
-            Ok(false) => {
-                println!(
-                    "systemd user services are not available here; running in the foreground instead (pass --no-service to always do this)."
-                );
-                println!("starting the MCP server and the tunnel (Ctrl-C stops both)...");
-                let children =
-                    match spawn_children(args, &config_path, &mcp_token, tunnel_token.as_deref()) {
-                        Ok(c) => c,
-                        Err(e) => {
-                            eprintln!("forge-anything deploy: {e}");
-                            return ExitCode::from(2);
-                        }
-                    };
-                verify_public(&args.domain);
-                watch_children(children)
-            }
-            Err(e) => {
-                if mode == ServiceMode::Service {
-                    eprintln!("forge-anything deploy: cannot install the services: {e}");
-                    ExitCode::from(1)
-                } else {
+        mode => {
+            let spec = match service_spec(
+                args,
+                &config_path,
+                &env_path,
+                &mcp_token,
+                tunnel_token.as_deref(),
+            ) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("forge-anything deploy: {e}");
+                    return ExitCode::from(1);
+                }
+            };
+            let installed = match service::detect() {
+                Some(backend) => service::install(backend, &spec),
+                None => Ok(false),
+            };
+            match installed {
+                Ok(true) => {
+                    let backend = service::detect().expect("a backend installed the services");
+                    let (mcp, tunnel) = service::service_names(backend, &args.name);
                     println!(
-                        "could not install the services ({e}); running in the foreground instead."
+                        "installed as {}: {} and {} (manage them with: forge-anything start|stop|status --name {}).",
+                        service::describe(backend),
+                        mcp,
+                        tunnel,
+                        args.name
                     );
+                    verify_public(&args.domain);
+                    ExitCode::from(0)
+                }
+                Ok(false) => {
+                    match service::detect() {
+                        Some(backend) => println!(
+                            "the {} backend is not available here; running in the foreground instead (pass --no-service to always do this).",
+                            service::describe(backend)
+                        ),
+                        None => println!(
+                            "no service backend is available on this machine (no systemd, launchd, or Task Scheduler); running in the foreground instead (pass --no-service to always do this)."
+                        ),
+                    }
                     println!("starting the MCP server and the tunnel (Ctrl-C stops both)...");
                     let children = match spawn_children(
                         args,
@@ -583,8 +593,33 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
                     verify_public(&args.domain);
                     watch_children(children)
                 }
+                Err(e) => {
+                    if mode == ServiceMode::Service {
+                        eprintln!("forge-anything deploy: cannot install the services: {e}");
+                        ExitCode::from(1)
+                    } else {
+                        println!(
+                            "could not install the services ({e}); running in the foreground instead."
+                        );
+                        println!("starting the MCP server and the tunnel (Ctrl-C stops both)...");
+                        let children = match spawn_children(
+                            args,
+                            &config_path,
+                            &mcp_token,
+                            tunnel_token.as_deref(),
+                        ) {
+                            Ok(c) => c,
+                            Err(e) => {
+                                eprintln!("forge-anything deploy: {e}");
+                                return ExitCode::from(2);
+                            }
+                        };
+                        verify_public(&args.domain);
+                        watch_children(children)
+                    }
+                }
             }
-        },
+        }
     }
 }
 
@@ -632,32 +667,21 @@ fn print_dry_run(args: &DeployArgs) {
             .unwrap_or_else(|_| "<config dir>".to_string())
     );
     println!(
-        "[dry-run] 5. install and start the user services (or run in the foreground with --no-service):"
+        "[dry-run] 5. install and start the services for this OS (or run in the foreground with --no-service):"
     );
-    println!(
-        "  {}",
-        systemd_unit_dir()
-            .map(|d| d
-                .join(format!("{}.service", mcp_unit_name(&args.name)))
-                .display()
-                .to_string())
-            .unwrap_or_else(|_| "<systemd dir>".to_string())
-    );
-    println!(
-        "  {}",
-        systemd_unit_dir()
-            .map(|d| d
-                .join(format!("{}.service", tunnel_unit_name(&args.name)))
-                .display()
-                .to_string())
-            .unwrap_or_else(|_| "<systemd dir>".to_string())
-    );
-    println!("  systemctl --user daemon-reload");
-    println!(
-        "  systemctl --user enable --now {} {}",
-        mcp_unit_name(&args.name),
-        tunnel_unit_name(&args.name)
-    );
+    match service::detect() {
+        Some(backend) => match service::dry_run_lines(backend, &args.name) {
+            Ok(lines) => {
+                for line in lines {
+                    println!("  {line}");
+                }
+            }
+            Err(e) => println!("  (cannot show the service plan: {e})"),
+        },
+        None => println!(
+            "  no service backend on this machine; the server and tunnel run in the foreground."
+        ),
+    }
     println!("[dry-run] 6. verify https://{}/mcp answers", args.domain);
     println!(
         "[dry-run] the MCP server runs as: forge-anything mcp --http --host {} --port {} --public-url https://{}",
@@ -787,23 +811,16 @@ fn cloudflared_config(
     out
 }
 
-/// The user's home dir (`$HOME`).
-fn home_dir() -> Result<PathBuf, String> {
-    env::var("HOME")
-        .map(PathBuf::from)
-        .map_err(|_| "HOME is not set".to_string())
-}
-
 /// The `cloudflared` login certificate: present means the machine is
 /// already logged in to Cloudflare.
 fn cloudflared_cert_path() -> Result<PathBuf, String> {
-    Ok(home_dir()?.join(".cloudflared").join("cert.pem"))
+    Ok(service::home_dir()?.join(".cloudflared").join("cert.pem"))
 }
 
 /// The credentials file `cloudflared tunnel create` writes for one
 /// tunnel.
 fn cloudflared_credentials_path(tunnel_id: &str) -> Result<PathBuf, String> {
-    Ok(home_dir()?
+    Ok(service::home_dir()?
         .join(".cloudflared")
         .join(format!("{tunnel_id}.json")))
 }
@@ -1045,143 +1062,29 @@ const MEDIA_ENV_VARS: &[&str] = &[
     "FORGE_VIDEO_MODEL",
 ];
 
-/// The systemd user unit dir: `$XDG_CONFIG_HOME/systemd/user` or
-/// `~/.config/systemd/user`.
-fn systemd_unit_dir() -> Result<PathBuf, String> {
-    if let Ok(dir) = env::var("XDG_CONFIG_HOME") {
-        if !dir.is_empty() {
-            return Ok(PathBuf::from(dir).join("systemd").join("user"));
-        }
-    }
-    Ok(home_dir()?.join(".config").join("systemd").join("user"))
-}
-
-/// The MCP service name: `forge-anything-mcp` for the default deploy,
-/// `forge-anything-mcp-<name>` for any other.
-fn mcp_unit_name(name: &str) -> String {
-    if name == "forge-anything-mcp" {
-        "forge-anything-mcp".to_string()
-    } else {
-        format!("forge-anything-mcp-{name}")
-    }
-}
-
-/// The tunnel service name: `forge-anything-mcp-tunnel` for the
-/// default deploy, `forge-anything-mcp-<name>-tunnel` otherwise.
-fn tunnel_unit_name(name: &str) -> String {
-    format!("{}-tunnel", mcp_unit_name(name))
-}
-
-/// The MCP service: runs the server on loopback, reads its token from
-/// the env file, restarts on failure.
-fn mcp_unit(exe: &Path, args: &DeployArgs, env_path: &Path) -> String {
-    format!(
-        "[Unit]\n\
-         Description=Forge Anything MCP server ({})\n\
-         \n\
-         [Service]\n\
-         ExecStart={} mcp --http --host {} --port {} --public-url https://{}\n\
-         EnvironmentFile={}\n\
-         Restart=on-failure\n\
-         \n\
-         [Install]\n\
-         WantedBy=default.target\n",
-        args.name,
-        exe.display(),
-        args.host,
-        args.port,
-        args.domain,
-        env_path.display()
-    )
-}
-
-/// The tunnel service: runs cloudflared from the deploy config,
-/// after the MCP service, restarts on failure. The tunnel credential
-/// comes from the config's credentials file (login path) or the
-/// TUNNEL_TOKEN in the env file (API path).
-fn tunnel_unit(args: &DeployArgs, config_path: &Path, env_path: &Path) -> String {
-    format!(
-        "[Unit]\n\
-         Description=Cloudflare Tunnel for Forge Anything MCP ({})\n\
-         After={}.service\n\
-         \n\
-         [Service]\n\
-         ExecStart=/usr/bin/env {} tunnel --config {} run\n\
-         EnvironmentFile={}\n\
-         Restart=on-failure\n\
-         \n\
-         [Install]\n\
-         WantedBy=default.target\n",
-        args.name,
-        mcp_unit_name(&args.name),
-        args.cloudflared,
-        config_path.display(),
-        env_path.display()
-    )
-}
-
-/// `systemctl --user <args>`; true when it exits 0.
-fn systemctl_user(args: &[&str]) -> bool {
-    Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
-/// Install and start the two user services. Returns true when they
-/// are installed and running, false when systemd user services are
-/// not available here (the caller falls back to the foreground).
-fn install_services(
+/// The service spec for this deploy: what the service backend
+/// needs to install and start the MCP server and the tunnel.
+fn service_spec(
     args: &DeployArgs,
     config_path: &Path,
     env_path: &Path,
-) -> Result<bool, String> {
+    mcp_token: &str,
+    tunnel_token: Option<&str>,
+) -> Result<ServiceSpec, String> {
     let exe =
         env::current_exe().map_err(|e| format!("cannot find the forge-anything binary: {e}"))?;
-    if !systemctl_user(&["--version"]) {
-        return Ok(false);
-    }
-    let dir = systemd_unit_dir()?;
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let mcp_path = dir.join(format!("{}.service", mcp_unit_name(&args.name)));
-    let tunnel_path = dir.join(format!("{}.service", tunnel_unit_name(&args.name)));
-    fs::write(&mcp_path, mcp_unit(&exe, args, env_path))
-        .map_err(|e| format!("cannot write {}: {e}", mcp_path.display()))?;
-    fs::write(&tunnel_path, tunnel_unit(args, config_path, env_path))
-        .map_err(|e| format!("cannot write {}: {e}", tunnel_path.display()))?;
-    if !systemctl_user(&["daemon-reload"]) {
-        return Ok(false);
-    }
-    let mcp_unit = mcp_unit_name(&args.name);
-    let tunnel_unit = tunnel_unit_name(&args.name);
-    if !systemctl_user(&["enable", "--now", &mcp_unit, &tunnel_unit]) {
-        return Err(format!(
-            "systemctl --user enable --now {mcp_unit} {tunnel_unit} failed"
-        ));
-    }
-    // Best effort: keep the services running after logout and reboot.
-    // A failure here is only a note; the services still run now.
-    let user = env::var("USER").unwrap_or_default();
-    if !user.is_empty() {
-        let lingered = Command::new("loginctl")
-            .arg("enable-linger")
-            .arg(&user)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if !lingered {
-            println!(
-                "note: loginctl enable-linger {user} did not run; the services stop when you log out unless linger is on."
-            );
-        }
-    }
-    Ok(true)
+    Ok(ServiceSpec {
+        name: args.name.clone(),
+        exe,
+        host: args.host.clone(),
+        port: args.port,
+        domain: args.domain.clone(),
+        cloudflared: args.cloudflared.clone(),
+        config_path: config_path.to_path_buf(),
+        env_path: env_path.to_path_buf(),
+        mcp_token: mcp_token.to_string(),
+        tunnel_token: tunnel_token.map(|t| t.to_string()),
+    })
 }
 
 /// The HTTP code curl reports for a URL, or -1 when curl cannot reach
@@ -1237,14 +1140,25 @@ fn now_unix() -> u64 {
 /// user's config dir, mode 0600, never in the repo. `tunnel_token` is
 /// set on the API path only; the `cloudflared` login path runs the
 /// tunnel from its credentials file instead.
-struct DeployState {
+pub(crate) struct DeployState {
     tunnel_id: String,
     tunnel_name: String,
-    hostname: String,
+    pub(crate) hostname: String,
     port: u16,
     mcp_token: String,
     tunnel_token: Option<String>,
     created_at: u64,
+}
+
+/// The saved deploy for a name, or None when no deploy by that name
+/// exists yet. A state file that exists but cannot be read is an
+/// error, not a missing deploy.
+pub(crate) fn load_deploy_state(name: &str) -> Result<Option<DeployState>, String> {
+    let path = state_path(name)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    load_state(&path).map(Some)
 }
 
 fn state_path(name: &str) -> Result<PathBuf, String> {
@@ -1514,8 +1428,8 @@ const DEPLOY_HELP: &str = "forge-anything deploy: put the MCP server on the inte
       --video-api-base <u>\n\
                          Base URL for video-generate (or FORGE_VIDEO_API_BASE)\n\
       --video-model <m> Model for video-generate (or FORGE_VIDEO_MODEL)\n\
-       --service         Install the systemd user services (the default\n\
-                         when systemd is available)\n\
+       --service         Install the services for this OS (the default\n\
+                         when a service backend is available)\n\
        --no-service      Run the MCP server and the tunnel in the\n\
                          foreground instead (Ctrl-C stops both)\n\
        --force           Recreate the bearer token and redo the tunnel\n\
@@ -1527,11 +1441,12 @@ const DEPLOY_HELP: &str = "forge-anything deploy: put the MCP server on the inte
      not logged in yet), find or create the tunnel, point the hostname\n\
      at it (automatic DNS), generate the bearer token, save everything\n\
      to ~/.config/forge-anything/deploy-<name>.json (mode 0600), install\n\
-     and start the systemd user services, and verify the public URL\n\
-     answers. The MCP is served at https://<host>/mcp; clients pass\n\
-     the bearer token as Authorization: Bearer <token>. Stop it with\n\
-     systemctl --user disable --now forge-anything-mcp\n\
-     forge-anything-mcp-tunnel. See docs/DEPLOY.md.\n";
+     and start the services for this OS (systemd user services on\n\
+     Linux, LaunchAgents on macOS, scheduled tasks on Windows), and\n\
+     verify the public URL answers. The MCP is served at\n\
+     https://<host>/mcp; clients pass the bearer token as\n\
+     Authorization: Bearer <token>. Manage the services with\n\
+     forge-anything start|stop|status. See docs/DEPLOY.md.\n";
 
 #[cfg(test)]
 mod tests {
@@ -1660,49 +1575,6 @@ mod tests {
             Some("123e4567-e89b-12d3-a456-426614174000")
         );
         assert_eq!(parse_created_tunnel_id("nothing here"), None);
-    }
-
-    #[test]
-    fn unit_names_stay_short_for_the_default_deploy() {
-        assert_eq!(mcp_unit_name("forge-anything-mcp"), "forge-anything-mcp");
-        assert_eq!(
-            tunnel_unit_name("forge-anything-mcp"),
-            "forge-anything-mcp-tunnel"
-        );
-        assert_eq!(mcp_unit_name("work"), "forge-anything-mcp-work");
-        assert_eq!(tunnel_unit_name("work"), "forge-anything-mcp-work-tunnel");
-    }
-
-    #[test]
-    fn units_carry_the_right_commands_and_files() {
-        let args =
-            parse_args(&["--domain".to_string(), "mcp.example.com".to_string()]).expect("parse");
-        let exe = Path::new("/home/u/.local/bin/forge-anything");
-        let env_path = Path::new("/home/u/.config/forge-anything/deploy-forge-anything-mcp.env");
-        let config = Path::new("/home/u/.config/forge-anything/cloudflared-forge-anything-mcp.yml");
-        let mcp = mcp_unit(exe, &args, env_path);
-        assert!(
-            mcp.contains("ExecStart=/home/u/.local/bin/forge-anything mcp --http --host 127.0.0.1 --port 8931 --public-url https://mcp.example.com"),
-            "{mcp}"
-        );
-        assert!(
-            mcp.contains(
-                "EnvironmentFile=/home/u/.config/forge-anything/deploy-forge-anything-mcp.env"
-            ),
-            "{mcp}"
-        );
-        assert!(mcp.contains("Restart=on-failure"), "{mcp}");
-        assert!(!mcp.contains("--auth-token"), "{mcp}");
-        let tunnel = tunnel_unit(&args, config, env_path);
-        assert!(
-            tunnel.contains("After=forge-anything-mcp.service"),
-            "{tunnel}"
-        );
-        assert!(
-            tunnel.contains("ExecStart=/usr/bin/env cloudflared tunnel --config /home/u/.config/forge-anything/cloudflared-forge-anything-mcp.yml run"),
-            "{tunnel}"
-        );
-        assert!(tunnel.contains("Restart=on-failure"), "{tunnel}");
     }
 
     #[test]

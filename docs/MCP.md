@@ -471,7 +471,7 @@ then downloads `{base}/videos/{job}/content`. A trailing slash on the
 base URL is tolerated. The image is saved to `output` when given, else
 a temp file; same for the video.
 
-- **Deployed server (`forge-anything deploy`):** a systemd service
+- **Deployed server (`forge-anything deploy`):** a service
   does not inherit your shell, so `deploy` copies any of the six
   settings — from the `--image-api-key` / `--video-api-key` (and
   `--image-api-base`, `--image-model`, `--video-api-base`,
@@ -480,8 +480,8 @@ a temp file; same for the video.
   (`~/.config/forge-anything/deploy-<name>.env`, mode 0600), and the
   service reads it. `deploy --dry-run` says which ones it found
   (names only, never values). To change them later, edit that env file
-  and restart the service (`systemctl --user restart
-  forge-anything-mcp`), or set them and redeploy. See `docs/DEPLOY.md`.
+  and restart the service (`forge-anything stop &&
+  forge-anything start`), or set them and redeploy. See `docs/DEPLOY.md`.
 
 ## Verify it yourself
 
