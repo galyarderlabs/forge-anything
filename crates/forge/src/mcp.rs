@@ -2542,7 +2542,7 @@ impl Server {
         })?;
         let gui = find_artcraft_binary(entry.gui, entry.mac_app).ok_or_else(|| {
             format!(
-                "artcraft-open: {app} is not installed (looked for '{}' on PATH, in /Applications/{}.app, and in the usual install locations). Install it from https://getartcraft.com/apps, then call artcraft-open again.",
+                "artcraft-open: {app} is not installed (looked for '{}' on PATH, in /Applications/{}.app, and in the usual install locations). Install it from https://getartcraft.com/apps, then call artcraft-open again. AppImage installs are not auto-detected, so install the app's regular CLI package instead.",
                 entry.gui, entry.mac_app
             )
         })?;
@@ -2640,7 +2640,7 @@ impl Server {
         }
         let cli = find_artcraft_binary(entry.cli, entry.mac_app).ok_or_else(|| {
             format!(
-                "artcraft-call: {app} is not installed (looked for '{}' on PATH, in /Applications/{}.app, and in the usual install locations). Install it from https://getartcraft.com/apps, then call artcraft-call again.",
+                "artcraft-call: {app} is not installed (looked for '{}' on PATH, in /Applications/{}.app, and in the usual install locations). Install it from https://getartcraft.com/apps, then call artcraft-call again. AppImage installs are not auto-detected, so install the app's regular CLI package instead.",
                 entry.cli, entry.mac_app
             )
         })?;

@@ -285,7 +285,9 @@ the agent opens the app itself and designs visibly in it.
   install locations) and spawns its GUI detached, returning
   `OK: <app> opened (pid <n>)`. When the app is not installed it
   errors in plain words naming what is missing and how to install
-  it. On Linux it needs a display (`DISPLAY` or `WAYLAND_DISPLAY`).
+  it. AppImage installs are not auto-detected, so install the
+  app's regular CLI package instead. On Linux it needs a display
+  (`DISPLAY` or `WAYLAND_DISPLAY`).
   `file` opens a document in the app; `args` passes extra CLI
   arguments to the GUI binary (for example `--control 7979` so
   CADCraft's attach mode can reach it).
@@ -310,9 +312,10 @@ the agent opens the app itself and designs visibly in it.
   `--read-root` / `--write-root`, `--root`, or a positional path,
   per app). In attach mode there is no confinement: the open app
   works on whatever it has open, and the operator can see it.
-- The server is spawned on first use per app and reused; a dead
-  server is respawned on the next call. One call per app runs at a
-  time. `timeout` defaults to 30 seconds (max 60).
+- The server is spawned on first use per app and launch shape
+  (headless root, or attach) and reused; a dead server is
+  respawned on the next call. One call per app runs at a time.
+  `timeout` defaults to 30 seconds (max 60).
 - Both tools are `Dangerous` in the security layer: denied on a
   public deploy, allowed in local mode. They only work when the
   server runs on the same machine as the screen and the app.

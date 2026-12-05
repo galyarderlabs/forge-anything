@@ -19,6 +19,7 @@ to prove the client drops notifications.
 """
 
 import json
+import os
 import sys
 
 # A 1x1 transparent PNG.
@@ -51,6 +52,13 @@ def text_content(text):
 
 
 def main():
+    # Record the spawn argv when the test asks for it, so the test can
+    # prove the bridge spawns a fresh server per launch shape instead
+    # of reusing one child across different roots or attach modes.
+    log = os.environ.get("MOCK_ARTCRAFT_SPAWN_LOG")
+    if log:
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"argv": sys.argv[1:]}) + "\n")
     for line in sys.stdin:
         line = line.strip()
         if not line:
