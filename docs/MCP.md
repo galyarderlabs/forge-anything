@@ -186,10 +186,10 @@ user scope and the copy built into the binary. Add
 `"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (37)
+## The tools (43)
 
 Four groups. The Forge tools read the repo itself; the OpenCode tools
-are the general coding-agent set; the last six are the Forge additions
+are the general coding-agent set; the last twelve are the Forge additions
 on top of that set.
 
 ### Forge (7)
@@ -243,7 +243,7 @@ on top of that set.
 | `automation` | Run a script file through the local shell (same timeout as `shell`). Needs `script`. |
 | `machine` | This machine's facts (OS, architecture, working directory, CPU count, `forge-anything` version). |
 
-### Forge additions (6)
+### Forge additions (12)
 
 | Tool | What it does |
 | --- | --- |
@@ -253,6 +253,12 @@ on top of that set.
 | `task-status` | The state of an async shell task (running, or done with its exit code, stdout, and stderr). The companion to `shell` and `session-interrupt`. Needs `task_id`. |
 | `memory-search` | Search the Forge memory corpus (project `MEMORY.md`, agent `MEMORY.md` files, department READMEs, then the user scope, then the built-in bundle) for a literal string. One matching line per result, as `path:line: text`. Needs `query`. |
 | `memory-retain` | Append one dated bullet (`- YYYY-MM-DD: content`) to the project `MEMORY.md`, or to an agent's `MEMORY.md` with `agent`. Appends only. Needs `content`. |
+| `browser-open` | Open an http(s) URL in the browser (a system Chrome/Chromium over CDP, headless by default). One browser, one page per server process; a new call reuses the page when the headless setting matches. Needs `url`. |
+| `browser-click` | Click the element matching a CSS selector, or `text=...` for the deepest element whose visible text contains it. Needs `selector`. |
+| `browser-type` | Type text into the element matching a CSS selector (or `text=...`); clears the field first unless `clear` is false, presses Enter after typing when `press_enter` is true. Needs `selector`, `text`. |
+| `browser-read` | Read the open page's visible text (not raw HTML), with its title and URL. `selector` defaults to `body`. |
+| `browser-screenshot` | Screenshot the open page as a PNG (image content plus the saved file path in text). `full_page` captures beyond the viewport. |
+| `browser-close` | Close the browser (and its page). |
 
 ## How the server behaves
 
@@ -266,6 +272,13 @@ on top of that set.
 - **Image and video need keys:** `image-generate` and `video-generate`
   call an OpenAI-compatible endpoint. Without the key the tool reports
   that it is not configured.
+- **Browser tools need Chrome:** `browser-open`, `browser-click`,
+  `browser-type`, `browser-read`, `browser-screenshot`, and
+  `browser-close` drive a system Chrome/Chromium over CDP
+  (chromiumoxide, headless by default). Without a Chrome/Chromium
+  binary on PATH they error in plain words naming what is missing.
+  One browser, one page per server process; the screenshot comes back
+  as image content plus the saved file path in text.
 - **Resources:** besides the tools, the server serves
   `forge://skills/<name>`, `forge://commands/<name>`, and
   `forge://agents/<slug>` through `mcp-resource`.
@@ -335,7 +348,7 @@ printf '%s\n' \
 ```
 
 The reply to id 2 carries a `tools` array. Count the `"name"` entries
-in it: **37**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+in it: **43**. The end-to-end tests in `crates/forge/tests/mcp.rs`
 drive the same session (initialize, tools/list, a call for every tool,
 ping, an unknown method, a notification) and must pass with 0 failures:
 

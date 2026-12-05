@@ -12,6 +12,12 @@ path = "src/main.rs"
 
 [dependencies]
 forge-scaffold = { path = "../forge-scaffold" }
+# Browser tools (browser-open/click/type/read/screenshot/close): drive a
+# system Chrome/Chromium over CDP. chromiumoxide is pinned exactly; the
+# lockfile pins tokio and futures too. No Node, no Playwright, no service.
+chromiumoxide = "=0.9.1"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
+futures = "0.3"
 
 [profile.release]
 opt-level = "s"

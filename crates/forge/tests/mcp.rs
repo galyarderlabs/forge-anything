@@ -138,7 +138,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 37 tools.
+    // tools/list: all 43 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -873,7 +873,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 37"),
+        response_for(&lines, 33).contains("tools: 43"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -1802,4 +1802,291 @@ fn mcp_memory_tools_work() {
 
     let _ = fs::remove_dir_all(&tmp);
     let _ = fs::remove_dir_all(&home);
+}
+
+/// Whether a Chrome/Chromium binary is on this machine (the same names
+/// the server looks for). The browser e2e gates on this: without Chrome
+/// it asserts the no-Chrome error path and skips the live drive.
+fn chrome_present() -> bool {
+    const NAMES: &[&str] = &[
+        "google-chrome-stable",
+        "google-chrome",
+        "chrome",
+        "chrome-browser",
+        "google-chrome-beta",
+        "google-chrome-dev",
+        "chromium",
+        "chromium-browser",
+    ];
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for name in NAMES {
+                if dir.join(name).is_file() {
+                    return true;
+                }
+            }
+        }
+    }
+    Path::new("/opt/google/chrome/chrome").is_file()
+        || Path::new("/opt/chromium.org/chromium/chromium").is_file()
+        || Path::new("/usr/bin/google-chrome").is_file()
+        || Path::new("/usr/bin/chromium").is_file()
+        || Path::new("/usr/bin/chromium-browser").is_file()
+}
+
+const BROWSER_TEST_PAGE: &str = r#"<!doctype html><html><head><title>Forge Browser Test</title></head><body>
+<h1>Hello Forge</h1>
+<button id="btn" onclick="document.getElementById('out').textContent='clicked!';">Press me</button>
+<p id="out">not clicked</p>
+<input id="name" type="text" value="">
+<button id="show" onclick="document.getElementById('shown').textContent=document.getElementById('name').value;">Show</button>
+<p id="shown"></p>
+</body></html>"#;
+
+/// Serve the test page on localhost. The thread is detached and loops
+/// until the test process exits, which ends it.
+fn serve_local_page() -> u16 {
+    use std::io::{Read, Write};
+    let listener =
+        std::net::TcpListener::bind("127.0.0.1:0").expect("bind the local test page server");
+    let port = listener.local_addr().expect("test page address").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                continue;
+            };
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = BROWSER_TEST_PAGE;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    port
+}
+
+/// The saved screenshot path out of a `browser-screenshot` response
+/// line (`... saved N bytes to '<path>'`).
+fn screenshot_path(response: &str) -> &str {
+    let start = response
+        .find("to '")
+        .map(|i| i + 4)
+        .expect("screenshot response names the saved path");
+    let end = response[start..]
+        .find('\'')
+        .map(|i| i + start)
+        .expect("screenshot path is quoted");
+    &response[start..end]
+}
+
+#[test]
+fn mcp_browser_tools_work() {
+    let pid = std::process::id();
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-browser-{pid}"));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("make temp dir");
+    let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}";
+
+    // Argument validation and the no-page errors run the same with or
+    // without Chrome installed.
+    let requests = vec![
+        init.to_string(),
+        tool_call(2, "browser-read", "{}"),
+        tool_call(3, "browser-click", "{\"selector\":\"#btn\"}"),
+        tool_call(4, "browser-type", "{\"selector\":\"#name\",\"text\":\"x\"}"),
+        tool_call(5, "browser-screenshot", "{}"),
+        tool_call(6, "browser-close", "{}"),
+        tool_call(7, "browser-open", "{\"url\":\"ftp://example.com/\"}"),
+        tool_call(
+            8,
+            "browser-open",
+            "{\"url\":\"https://example.com/\",\"wait_until\":\"bogus\"}",
+        ),
+        tool_call(9, "browser-open", "{}"),
+        tool_call(10, "browser-click", "{}"),
+        tool_call(11, "browser-type", "{\"selector\":\"#name\"}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd(&req_refs, &tmp);
+    for id in [2, 3, 4, 5] {
+        assert!(
+            response_for(&lines, id).contains("no page is open"),
+            "browser tool {id} errors with no page open: {}",
+            response_for(&lines, id)
+        );
+    }
+    assert!(
+        response_for(&lines, 6).contains("no browser is open"),
+        "browser-close with no browser errors: {}",
+        response_for(&lines, 6)
+    );
+    assert!(
+        response_for(&lines, 7).contains("only opens http(s)"),
+        "browser-open refuses a non-http(s) URL: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 8).contains("unknown wait_until"),
+        "browser-open refuses an unknown wait_until: {}",
+        response_for(&lines, 8)
+    );
+    assert!(
+        response_for(&lines, 9).contains("browser-open needs a 'url'"),
+        "browser-open without a url errors: {}",
+        response_for(&lines, 9)
+    );
+    assert!(
+        response_for(&lines, 10).contains("browser-click needs a 'selector'"),
+        "browser-click without a selector errors: {}",
+        response_for(&lines, 10)
+    );
+    assert!(
+        response_for(&lines, 11).contains("browser-type needs a 'text'"),
+        "browser-type without text errors: {}",
+        response_for(&lines, 11)
+    );
+
+    if !chrome_present() {
+        // The no-Chrome error path: a real open fails in plain words
+        // naming what is missing and how to install it.
+        let open_requests = [
+            init.to_string(),
+            tool_call(2, "browser-open", "{\"url\":\"http://127.0.0.1:9/\"}"),
+        ];
+        let open_refs: Vec<&str> = open_requests.iter().map(String::as_str).collect();
+        let open_lines = run_session_cwd(&open_refs, &tmp);
+        assert!(
+            response_for(&open_lines, 2).contains("\"isError\":true"),
+            "browser-open without Chrome errors: {}",
+            response_for(&open_lines, 2)
+        );
+        assert!(
+            response_for(&open_lines, 2).contains("need a Chrome or Chromium binary"),
+            "browser-open without Chrome names what is missing: {}",
+            response_for(&open_lines, 2)
+        );
+        assert!(
+            response_for(&open_lines, 2).contains("Install Google Chrome or Chromium"),
+            "browser-open without Chrome says how to install it: {}",
+            response_for(&open_lines, 2)
+        );
+        eprintln!("skipping the live browser drive: no Chrome/Chromium binary on this machine");
+        let _ = fs::remove_dir_all(&tmp);
+        return;
+    }
+
+    // Live drive against the local page (no external network).
+    let port = serve_local_page();
+    let page_url = format!("http://127.0.0.1:{port}/");
+    let requests = vec![
+        init.to_string(),
+        tool_call(2, "browser-open", &format!("{{\"url\":\"{page_url}\"}}")),
+        tool_call(3, "browser-read", "{}"),
+        tool_call(4, "browser-click", "{\"selector\":\"text=Press me\"}"),
+        tool_call(5, "browser-read", "{}"),
+        tool_call(
+            6,
+            "browser-type",
+            "{\"selector\":\"#name\",\"text\":\"forge\"}",
+        ),
+        tool_call(7, "browser-click", "{\"selector\":\"#show\"}"),
+        tool_call(8, "browser-read", "{}"),
+        tool_call(9, "browser-screenshot", "{}"),
+        tool_call(10, "browser-screenshot", "{\"full_page\":true}"),
+        tool_call(11, "browser-close", "{}"),
+        tool_call(12, "browser-read", "{}"),
+        tool_call(13, "browser-close", "{}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd(&req_refs, &tmp);
+
+    assert!(
+        response_for(&lines, 2).contains("OK: status=200"),
+        "browser-open returns status 200: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 2).contains("Forge Browser Test"),
+        "browser-open returns the page title: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 2).contains(&page_url),
+        "browser-open returns the page URL: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 3).contains("Hello Forge"),
+        "browser-read returns the rendered text: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 3).contains("not clicked"),
+        "browser-read shows the button not yet clicked: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 4).contains("OK: clicked"),
+        "browser-click by visible text ok: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 5).contains("clicked!"),
+        "browser-read after the click shows the change: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 6).contains("OK: typed 5 chars"),
+        "browser-type ok: {}",
+        response_for(&lines, 6)
+    );
+    assert!(
+        response_for(&lines, 8).contains("forge"),
+        "browser-read after type + show shows the typed text: {}",
+        response_for(&lines, 8)
+    );
+    for id in [9, 10] {
+        let response = response_for(&lines, id);
+        assert!(
+            response.contains("\"type\":\"image\""),
+            "browser-screenshot {id} returns image content: {response}"
+        );
+        assert!(
+            response.contains("\"mimeType\":\"image/png\""),
+            "browser-screenshot {id} is a PNG: {response}"
+        );
+        assert!(
+            response.contains("saved "),
+            "browser-screenshot {id} names the saved file: {response}"
+        );
+        let path = screenshot_path(response);
+        let bytes = fs::read(path).expect("read the saved screenshot");
+        assert_eq!(
+            &bytes[..8],
+            b"\x89PNG\r\n\x1a\n",
+            "browser-screenshot {id} saves a real PNG: {path}"
+        );
+        assert!(!bytes.is_empty(), "screenshot {id} is non-empty");
+    }
+    assert!(
+        response_for(&lines, 11).contains("OK: browser closed"),
+        "browser-close ok: {}",
+        response_for(&lines, 11)
+    );
+    assert!(
+        response_for(&lines, 12).contains("no page is open"),
+        "browser-read after close errors: {}",
+        response_for(&lines, 12)
+    );
+    assert!(
+        response_for(&lines, 13).contains("no browser is open"),
+        "browser-close twice errors: {}",
+        response_for(&lines, 13)
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
 }
