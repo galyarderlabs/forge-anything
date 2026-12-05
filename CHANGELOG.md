@@ -2,6 +2,23 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.12.0] - 2026-12-06
+
+### Added
+
+- **One command verifies the whole quick start: `forge-anything verify`.** It runs the old phase 3 flow end to end in a fresh temp dir that is removed on pass and fail: version, scaffold (43 files), the three `.agents/*/.gitkeep` files, MCP `list_skills` over stdio, and a minimal Lean Dev Shop company package imported and read back. Seven checks, one PASS/FAIL line each, exit 0 on all-pass. `verify --http` covers the HTTP path the same way: health, tools/list (55 tools), company import and read over HTTP on a temp port. QUICK_START phases 3 and 4 are now one command each, and the long `curl -d` JSON blobs are gone.
+- **Deploy lifecycle commands: `forge-anything start`, `stop`, and `status`.** They manage what `deploy` installed, by name (default `forge-anything-mcp`), and say plainly when nothing is deployed instead of deploying silently. The service backend is native per OS: systemd user services on Linux, LaunchAgents on macOS, Task Scheduler tasks at logon on Windows.
+- **A Windows installer: `install.ps1`.** `irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex` installs the prebuilt binary with the same contract as `install.sh`: latest or a pinned version, SHA256 verified against SHA256SUMS, version checked after install. It never touches PATH; it prints the exact command to add the install folder.
+- **A CLI reference: `docs/CLI.md`.** Every subcommand with its flags and defaults, verified against the binary's `--help` output.
+
+### Changed
+
+- **Deploy on macOS and Windows now installs native services instead of running in the foreground.** The MCP server and the tunnel become a LaunchAgent on macOS and a scheduled task at logon on Windows, so they keep running after the terminal closes and across reboots, like the systemd user services on Linux. Pass `--no-service` to keep the old foreground behavior.
+
+### Fixed
+
+- **The landing page install section now shows the Windows one-liner** next to the curl one, and the stale `forge` name there is corrected to `forge-anything`.
+
 ## [4.11.0] - 2026-12-05
 ### Added
 - **The MCP server grows from 35 to 55 tools.** Seven batches, all built-in, no external apps or services: memory tools (`memory-search`, `memory-retain` — the project `MEMORY.md`, agent memories, and department docs searched as one corpus; append-only retain), browser automation (`browser-open`, `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`, `browser-close` — the server launches its own headless Chrome), a security model (per-tool allow/ask/deny, an approval queue, undo snapshots for writes, rate limits, and secret redaction in results), background jobs (`start-job`, `get-job-output`, `list-jobs`, `stop-job`), binary inspection (`binary-overview`, `list-strings`, `analyze-javascript-application` — pure Rust, no decompiler), file-based issues (one `issue` tool: create, list, get, update, status, comment; Markdown in `.agents/issues/`), skills search (`skills-search` across the repo, user, and bundle layers), and the ArtCraft bridge (`artcraft-open`, `artcraft-call` — check-and-launch for the 17 Crafting Apps, then forward calls to each app's own local MCP server over stdio, headless or attached to the running app).

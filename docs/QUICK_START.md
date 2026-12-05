@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/i
 Or install a specific version:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.11.0
+curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.12.0
 ```
 
 On Windows (PowerShell):
@@ -37,7 +37,7 @@ irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.
 Or install a specific version on Windows:
 
 ```powershell
-$env:FORGE_VERSION = '4.11.0'; irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex
+$env:FORGE_VERSION = '4.12.0'; irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex
 ```
 
 The script downloads the binary for your platform from the latest GitHub
@@ -99,7 +99,7 @@ It prints one PASS or FAIL line per step, then an overall verdict:
 
 ```text
 verify: working in /tmp/forge-verify-12345 (removed when done)
-Forge Anything v4.11.0
+Forge Anything v4.12.0
 PASS version
 PASS scaffold
 PASS gitkeep
@@ -154,7 +154,7 @@ It prints one PASS or FAIL line per step, then an overall verdict:
 ```text
 verify: working in /tmp/forge-verify-12345 (removed when done)
 verify: http server on 127.0.0.1:38397 (stopped when done)
-Forge Anything v4.11.0
+Forge Anything v4.12.0
 PASS version
 PASS scaffold
 PASS gitkeep
