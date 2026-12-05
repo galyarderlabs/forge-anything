@@ -2813,24 +2813,61 @@ impl Server {
                 }
                 let body = arg_str(args, "body").unwrap_or_default();
                 let body = body.trim().to_string();
-                let id = next_issue_id(&dir);
                 let today = today_local();
-                let mut out = format!(
-                    "---\nid: {id}\ntitle: {title}\nstatus: open\ncreated: {today}\nupdated: {today}\n---\n"
-                );
-                if !body.is_empty() {
-                    out.push('\n');
-                    out.push_str(&body);
-                    out.push('\n');
-                }
                 fs::create_dir_all(&dir)
                     .map_err(|e| format!("cannot create '{}': {e}", dir.display()))?;
-                let path = dir.join(format!("{id:03}.md"));
-                // Snapshot even though the file does not exist yet:
-                // the snapshot records that, so undo deletes it.
-                self.snapshot_before("issue", &path)?;
-                fs::write(&path, &out)
-                    .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+                // Allocate the id and the file atomically: the HTTP
+                // server runs one thread per connection, so two
+                // concurrent creates could otherwise compute the same
+                // max+1 and the second write would overwrite the
+                // first. `create_new` fails when the file already
+                // exists, so a collision just retries with the next
+                // id (which the winner's file now raises). The
+                // snapshot is taken before the create, so it records
+                // the file as absent and undo deletes what this call
+                // created; a losing collision leaves a snapshot entry
+                // for a file this call never touched, whose restore
+                // is a no-op.
+                let (id, path) = {
+                    let mut attempt = 0;
+                    loop {
+                        let id = next_issue_id(&dir);
+                        let path = dir.join(format!("{id:03}.md"));
+                        self.snapshot_before("issue", &path)?;
+                        match fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&path)
+                        {
+                            Ok(mut file) => {
+                                let mut out = format!(
+                                    "---\nid: {id}\ntitle: {title}\nstatus: open\ncreated: {today}\nupdated: {today}\n---\n"
+                                );
+                                if !body.is_empty() {
+                                    out.push('\n');
+                                    out.push_str(&body);
+                                    out.push('\n');
+                                }
+                                if let Err(e) = file.write_all(out.as_bytes()) {
+                                    let _ = fs::remove_file(&path);
+                                    return Err(format!("cannot write '{}': {e}", path.display()));
+                                }
+                                break (id, path);
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                                attempt += 1;
+                                if attempt >= 10 {
+                                    return Err(format!(
+                                        "cannot allocate an issue id after {attempt} collisions"
+                                    ));
+                                }
+                            }
+                            Err(e) => {
+                                return Err(format!("cannot write '{}': {e}", path.display()));
+                            }
+                        }
+                    }
+                };
                 let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 Ok(format!("issue {id} created: {}", display_path(&path, &cwd)))
             }
@@ -4036,6 +4073,20 @@ fn tools_list() -> Json {
             ("description", Json::Str(desc.to_string())),
         ])
     };
+    // An id that accepts an integer or a string that parses as one
+    // (the `issue` tool's `id`: `1` or `"001"`).
+    let int_or_str_prop = |desc: &str| {
+        json::obj(vec![
+            (
+                "type",
+                Json::Arr(vec![
+                    Json::Str("integer".to_string()),
+                    Json::Str("string".to_string()),
+                ]),
+            ),
+            ("description", Json::Str(desc.to_string())),
+        ])
+    };
     let bool_prop = |desc: &str| {
         json::obj(vec![
             ("type", Json::Str("boolean".to_string())),
@@ -4560,7 +4611,9 @@ fn tools_list() -> Json {
                 ),
                 (
                     "id",
-                    int_prop("The issue id (for get, update, status, comment)."),
+                    int_or_str_prop(
+                        "The issue id (for get, update, status, comment); an integer, or a zero-padded string like \"001\".",
+                    ),
                 ),
                 (
                     "title",
