@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/i
 Or install a specific version:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.10.0
+curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.11.0
 ```
 
 The script downloads the binary for your platform from the latest GitHub
@@ -80,7 +80,7 @@ things inside: `my-project`, `my-project-b`, `lean-dev-shop`.
 ```bash
 # 1. the installed version
 forge-anything --version
-# prints: Forge Anything v4.10.0
+# prints: Forge Anything v4.11.0
 
 # 2. scaffold a throwaway project
 mkdir -p ~/forge-local-test/my-project
@@ -165,12 +165,12 @@ TOKEN=$(cat ~/.config/forge-anything/mcp-token)
 
 # the server is up (no token needed for this one)
 curl -s http://127.0.0.1:8931/health
-# prints: {"status":"ok","server":"forge-anything","version":"4.10.0","transport":"http"}
+# prints: {"status":"ok","server":"forge-anything","version":"4.11.0","transport":"http"}
 
 # the server answers over HTTP: 55 tools
 curl -s http://127.0.0.1:8931/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -o '"name":"[^"]*"' | wc -l
-# prints: 38
+# prints: 55
 
 # import the company through the MCP, into a second project
 mkdir -p ~/forge-local-test/my-project-b
@@ -212,7 +212,7 @@ forge-anything deploy --domain mcp.example.com
 # (use the token deploy printed, not the local mcp-token from phase 4)
 curl -s https://mcp.example.com/mcp -H "Authorization: Bearer <your-token>" -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -o '"name":"[^"]*"' | wc -l
-# prints: 38
+# prints: 55
 ```
 
 How to stop the services and rotate the token is in

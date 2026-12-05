@@ -40,7 +40,7 @@ for any user through their own Cloudflare account; see
    forge-anything --version
    ```
 
-   It prints `Forge Anything v4.10.0` (or newer).
+   It prints `Forge Anything v4.11.0` (or newer).
 
 ## Run it, step by step
 
