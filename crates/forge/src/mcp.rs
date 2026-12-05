@@ -2826,6 +2826,9 @@ impl Server {
                 fs::create_dir_all(&dir)
                     .map_err(|e| format!("cannot create '{}': {e}", dir.display()))?;
                 let path = dir.join(format!("{id:03}.md"));
+                // Snapshot even though the file does not exist yet:
+                // the snapshot records that, so undo deletes it.
+                self.snapshot_before("issue", &path)?;
                 fs::write(&path, &out)
                     .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
                 let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -2930,6 +2933,7 @@ impl Server {
                             parts.body = body;
                         }
                         set_issue_fm(&mut parts.fm, "updated", &today_local());
+                        self.snapshot_before("issue", &path)?;
                         fs::write(&path, render_issue(&parts))
                             .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
                         Ok(format!("issue {id} updated"))
@@ -2945,6 +2949,7 @@ impl Server {
                         }
                         set_issue_fm(&mut parts.fm, "status", &status);
                         set_issue_fm(&mut parts.fm, "updated", &today_local());
+                        self.snapshot_before("issue", &path)?;
                         fs::write(&path, render_issue(&parts))
                             .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
                         Ok(format!("issue {id} status set to {status}"))
@@ -2964,6 +2969,7 @@ impl Server {
                         }
                         parts.comments.push(format!("- {}: {text}", today_local()));
                         set_issue_fm(&mut parts.fm, "updated", &today_local());
+                        self.snapshot_before("issue", &path)?;
                         fs::write(&path, render_issue(&parts))
                             .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
                         Ok(format!("comment added to issue {id}"))
@@ -4905,18 +4911,32 @@ fn split_issue_lines(text: &str) -> Option<(Vec<String>, Vec<String>)> {
 }
 
 /// Parse an issue file into its parts. None when the file has no
-/// frontmatter block.
+/// frontmatter block. The comments section is the LAST `## Comments`
+/// heading: the body is free-form markdown and may contain one of its
+/// own, while the tool's own section is always appended at the end.
 fn parse_issue(text: &str) -> Option<IssueParts> {
     let (fm, rest) = split_issue_lines(text)?;
-    let comments_at = rest.iter().position(|l| l == "## Comments");
+    let comments_at = rest.iter().rposition(|l| l == "## Comments");
     let (body_lines, comment_lines) = match comments_at {
         Some(i) => (&rest[..i], &rest[i + 1..]),
         None => (&rest[..], &[][..]),
     };
     let body = body_lines.join("\n").trim().to_string();
-    let comments: Vec<String> = comment_lines
+    // Blank lines between comments are content (a user spacing their
+    // comments out by hand); only the structural blanks at the edges
+    // of the section — the blank line after the heading, trailing
+    // blanks at end of file — are trimmed, so render -> parse ->
+    // render is stable.
+    let mut start = 0;
+    while start < comment_lines.len() && comment_lines[start].trim().is_empty() {
+        start += 1;
+    }
+    let mut end = comment_lines.len();
+    while end > start && comment_lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let comments: Vec<String> = comment_lines[start..end]
         .iter()
-        .filter(|l| !l.trim().is_empty())
         .map(|l| l.to_string())
         .collect();
     Some(IssueParts { fm, body, comments })
@@ -5220,6 +5240,38 @@ mod tests {
         assert_eq!(
             parts.comments,
             vec!["- 2026-12-03: reproduced on mobile.".to_string()]
+        );
+        assert_eq!(render_issue(&parts), text);
+    }
+
+    #[test]
+    fn issue_body_may_contain_a_comments_heading() {
+        // The body is free-form markdown: a `## Comments` heading in
+        // the body must stay body. The tool's own comments section is
+        // the LAST such heading.
+        let text = "---\nid: 2\ntitle: Notes\nstatus: open\ncreated: 2026-12-03\nupdated: 2026-12-03\n---\n\nSee the thread.\n\n## Comments\n\nThe old thread lives here.\n\n## Comments\n\n- 2026-12-03: tracked.\n";
+        let parts = parse_issue(text).expect("parses an issue file");
+        assert!(parts.body.contains("## Comments"), "{}", parts.body);
+        assert!(
+            parts.body.contains("The old thread lives here."),
+            "{}",
+            parts.body
+        );
+        assert_eq!(parts.comments, vec!["- 2026-12-03: tracked.".to_string()]);
+        assert_eq!(render_issue(&parts), text);
+    }
+
+    #[test]
+    fn issue_blank_lines_between_comments_survive_a_round_trip() {
+        let text = "---\nid: 3\ntitle: Spaced\nstatus: open\ncreated: 2026-12-03\nupdated: 2026-12-03\n---\n\nBody.\n\n## Comments\n\n- 2026-12-03: first.\n\n- 2026-12-03: second.\n";
+        let parts = parse_issue(text).expect("parses an issue file");
+        assert_eq!(
+            parts.comments,
+            vec![
+                "- 2026-12-03: first.".to_string(),
+                "".to_string(),
+                "- 2026-12-03: second.".to_string(),
+            ]
         );
         assert_eq!(render_issue(&parts), text);
     }
