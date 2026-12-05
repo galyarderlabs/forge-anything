@@ -13,9 +13,9 @@ name: release
 #   SHA256SUMS
 #
 # Each archive contains a single `forge-anything` binary (`forge-anything.exe` on Windows).
-# The install script (`install.sh` at the repo root) downloads the archive
-# for the host platform from the latest release and verifies it against
-# SHA256SUMS.
+# The install scripts (`install.sh` and `install.ps1` at the repo root)
+# download the archive for the host platform from the latest release and
+# verify it against SHA256SUMS.
 #
 # The CLI is distributed only through these release binaries.
 #
