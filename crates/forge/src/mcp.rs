@@ -2679,7 +2679,9 @@ impl Server {
                         .state
                         .lock()
                         .map_err(|_| "server state is poisoned".to_string())?;
-                    locked.artcraft.insert(session_key.clone(), Arc::clone(&arc));
+                    locked
+                        .artcraft
+                        .insert(session_key.clone(), Arc::clone(&arc));
                     arc
                 }
             }
