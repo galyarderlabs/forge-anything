@@ -20,7 +20,7 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (53): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! Tools (55): the Forge tools (`list_skills`, `read_skill`, `read_command`,
 //! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
 //! with `session-interrupt` and `task-status`), background jobs (`start-job`,
@@ -36,7 +36,9 @@
 //! `memory-retain`, `binary-overview`, `list-strings`,
 //! `analyze-javascript-application`, `issue`, `skills-search`), plus `security`,
 //! the operator control plane for the security layer (approvals, undo,
-//! policy).
+//! policy), and the ArtCraft bridge (`artcraft-open`, `artcraft-call` —
+//! these open an ArtCraft app on the screen and forward calls to its own
+//! MCP server, and need the app installed).
 //!
 //! The server is local only by default: it never listens on a port. The
 //! web tools fetch through the local `curl` binary, and the image/video
@@ -81,8 +83,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 const SERVER_NAME: &str = "forge-anything";
@@ -464,9 +466,11 @@ impl MediaConfig {
 }
 
 /// Mutable server state: the todo list, running shell tasks, background
-/// jobs, the event log, and the browser session. Held behind one mutex; no thread
-/// ever holds it while waiting on a child process or on browser work —
-/// the browser tools clone the session out, drop the lock, then run.
+/// jobs, the event log, the browser session, and the ArtCraft app
+/// sessions. Held behind one mutex; no thread ever holds it while
+/// waiting on a child process or on browser work — the browser tools
+/// clone the session out, drop the lock, then run, and the ArtCraft
+/// tools hold one per-app session mutex instead.
 struct State {
     todos: Vec<TodoItem>,
     next_todo: u64,
@@ -477,6 +481,7 @@ struct State {
     events: Vec<String>,
     started: Instant,
     browser: Option<BrowserSession>,
+    artcraft: HashMap<String, Arc<Mutex<ArtcraftSession>>>,
 }
 
 impl Default for State {
@@ -491,6 +496,7 @@ impl Default for State {
             events: Vec::new(),
             started: Instant::now(),
             browser: None,
+            artcraft: HashMap::new(),
         }
     }
 }
@@ -515,8 +521,8 @@ fn browser_runtime() -> &'static tokio::runtime::Runtime {
     BROWSER_RT.get_or_init(|| tokio::runtime::Runtime::new().expect("browser tokio runtime starts"))
 }
 
-/// What a tool call returns: text, or (only `browser-screenshot`) a
-/// PNG as base64 image content plus the text (the saved file path).
+/// What a tool call returns: text, or (only `browser-screenshot` and
+/// `artcraft-call`) a PNG as base64 image content plus the text.
 enum ToolOutcome {
     Text(String),
     Image { text: String, base64_png: String },
@@ -869,6 +875,12 @@ impl Server {
             // `execute` nesting a screenshot still works, as text.
             "browser-screenshot" => self.browser_screenshot_text(args),
             "browser-close" => self.tool_browser_close(args),
+            "artcraft-open" => self.tool_artcraft_open(args),
+            // `artcraft-call` through `call_tool` returns the text
+            // only; an upstream image result needs the `ToolOutcome`
+            // path, which `call_tool_outcome` uses. So `execute`
+            // nesting a call still works, as text.
+            "artcraft-call" => self.tool_artcraft_call(args),
             "skill" => self.tool_skill(args),
             "subagent" => self.tool_subagent(args),
             "todo" => self.tool_todo(args),
@@ -895,15 +907,19 @@ impl Server {
     }
 
     /// Dispatch one tool call by name, with the full outcome: most
-    /// tools return text, but `browser-screenshot` also returns image
-    /// content. `execute` uses `call_tool` directly and gets the text
-    /// part of every tool.
+    /// tools return text, but `browser-screenshot` and `artcraft-call`
+    /// also return image content. `execute` uses `call_tool` directly
+    /// and gets the text part of every tool.
     fn call_tool_outcome(&self, name: &str, args: &Json) -> Result<ToolOutcome, String> {
         if name == "browser-screenshot" {
             // Gated like every other tool (deny / ask / allow + rate
             // limit); only the outcome shape differs (image content).
             self.gate(name, args)?;
             return self.tool_browser_screenshot(args);
+        }
+        if name == "artcraft-call" {
+            self.gate(name, args)?;
+            return self.tool_artcraft_call_outcome(args);
         }
         self.call_tool(name, args).map(ToolOutcome::Text)
     }
@@ -2495,6 +2511,201 @@ impl Server {
         Ok("OK: browser closed".to_string())
     }
 
+    // -- ArtCraft bridge tools ----------------------------------------------
+    //
+    // Two tools that reach ArtCraft's Crafting Apps (FigCraft, WordCraft,
+    // and fifteen more) through the apps' own MCP servers: `artcraft-open`
+    // checks the app is installed and opens it on the screen;
+    // `artcraft-call` forwards one tool call to the app's MCP server
+    // (spawned as a stdio subprocess) and returns its result. The apps
+    // are an external runtime requirement, like Chrome for the browser
+    // tools: when one is absent, both tools error in plain words. The
+    // workflow is a laptop/PC with a screen, not a server — the agent
+    // opens the app and works visibly in it. The full app map, with
+    // sources, is `forge-artcraft-apps-map.md` next to the specs.
+
+    /// `artcraft-open`: check the app is installed and open it on the
+    /// screen (spawns the GUI binary detached; a reaper thread waits on
+    /// it so no zombie accumulates over a long server run). Errors in
+    /// plain words when the app is not installed or, on Linux, when
+    /// there is no display.
+    fn tool_artcraft_open(&self, args: &Json) -> Result<String, String> {
+        let app = arg_str(args, "app").ok_or(format!(
+            "artcraft-open needs an 'app' argument (one of: {})",
+            artcraft_slugs()
+        ))?;
+        let entry = artcraft_app(&app).ok_or_else(|| {
+            format!(
+                "unknown ArtCraft app '{app}' (one of: {})",
+                artcraft_slugs()
+            )
+        })?;
+        let gui = find_artcraft_binary(entry.gui, entry.mac_app).ok_or_else(|| {
+            format!(
+                "artcraft-open: {app} is not installed (looked for '{}' on PATH, in /Applications/{}.app, and in the usual install locations). Install it from https://getartcraft.com/apps, then call artcraft-open again.",
+                entry.gui, entry.mac_app
+            )
+        })?;
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            return Err(
+                "artcraft-open needs a display (no DISPLAY or WAYLAND_DISPLAY set) — run on a laptop or PC with a screen"
+                    .to_string(),
+            );
+        }
+        let mut cmd = Command::new(&gui);
+        // Extra CLI arguments first, then the document to open.
+        if let Some(Json::Arr(extra)) = args.get("args") {
+            for a in extra {
+                let s = a
+                    .as_str()
+                    .ok_or("artcraft-open 'args' must be an array of strings")?;
+                cmd.arg(s);
+            }
+        }
+        if let Some(file) = arg_str(args, "file") {
+            cmd.arg(file);
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("artcraft-open: cannot open {app}: {e}"))?;
+        let pid = child.id();
+        // Reap the child when it exits, so no zombie accumulates.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(format!("OK: {app} opened (pid {pid})"))
+    }
+
+    /// `artcraft-call`: forward one tool call to an app's MCP server and
+    /// return its result text. The server is spawned on first use per
+    /// app and reused; a dead server is respawned on the next call.
+    fn tool_artcraft_call(&self, args: &Json) -> Result<String, String> {
+        let (text, _image) = self.artcraft_call_parts(args)?;
+        Ok(text)
+    }
+
+    /// `artcraft-call` through `call_tool_outcome`: an upstream image
+    /// result comes back as image content, the same shape as
+    /// `browser-screenshot`.
+    fn tool_artcraft_call_outcome(&self, args: &Json) -> Result<ToolOutcome, String> {
+        let (text, image) = self.artcraft_call_parts(args)?;
+        match image {
+            Some(base64_png) => Ok(ToolOutcome::Image { text, base64_png }),
+            None => Ok(ToolOutcome::Text(text)),
+        }
+    }
+
+    /// The shared core of `artcraft-call`: resolve the app and its CLI,
+    /// build the server argv (headless or attach, plus confinement),
+    /// get or spawn the session, make the call. Returns the result
+    /// text and, when the upstream returned a PNG image, its base64.
+    /// An upstream tool error is a Forge error carrying the upstream
+    /// message; a transport failure (spawn, handshake, timeout, EOF)
+    /// drops the dead session so the next call respawns a fresh server.
+    fn artcraft_call_parts(&self, args: &Json) -> Result<(String, Option<String>), String> {
+        let app = arg_str(args, "app").ok_or(format!(
+            "artcraft-call needs an 'app' argument (one of: {})",
+            artcraft_slugs()
+        ))?;
+        let entry = artcraft_app(&app).ok_or_else(|| {
+            format!(
+                "unknown ArtCraft app '{app}' (one of: {})",
+                artcraft_slugs()
+            )
+        })?;
+        let tool = arg_str(args, "tool")
+            .ok_or("artcraft-call needs a 'tool' argument (the upstream tool name)")?;
+        let arguments = args.get("arguments").cloned().unwrap_or(Json::Obj(vec![]));
+        if !matches!(arguments, Json::Obj(_)) {
+            return Err("artcraft-call 'arguments' must be an object".to_string());
+        }
+        let attach = arg_bool(args, "attach").unwrap_or(false);
+        let timeout = arg_i64(args, "timeout").unwrap_or(30).clamp(1, 60) as u64;
+        let root = arg_str(args, "root").unwrap_or_else(|| {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .to_string_lossy()
+                .into_owned()
+        });
+        // The attach check comes before CLI resolution, so it errors
+        // the same way whether or not the app is installed.
+        if attach && entry.attach_args.is_none() {
+            return Err(format!(
+                "artcraft-call: {app} has no attach mode (its MCP server is headless-only); call without attach"
+            ));
+        }
+        let cli = find_artcraft_binary(entry.cli, entry.mac_app).ok_or_else(|| {
+            format!(
+                "artcraft-call: {app} is not installed (looked for '{}' on PATH, in /Applications/{}.app, and in the usual install locations). Install it from https://getartcraft.com/apps, then call artcraft-call again.",
+                entry.cli, entry.mac_app
+            )
+        })?;
+        let mut argv: Vec<String> = vec!["mcp".to_string()];
+        if attach {
+            let attach_args = entry.attach_args.expect("checked above");
+            argv.extend(attach_args.iter().map(|s| s.to_string()));
+        } else {
+            argv.extend(entry.headless_args.iter().map(|s| s.to_string()));
+            argv.extend(artcraft_root_argv(entry, &root));
+        }
+        let session = {
+            let locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            match locked.artcraft.get(&app) {
+                Some(s) => Arc::clone(s),
+                None => {
+                    // Spawn outside the state lock (it takes time),
+                    // then insert; a concurrent spawn for the same app
+                    // just wastes one child — its stdin closes when
+                    // the dropped session goes away, so it exits on
+                    // EOF by the standard MCP lifecycle.
+                    drop(locked);
+                    let spawned = ArtcraftSession::spawn(&cli, &argv, timeout).map_err(|e| {
+                        format!("artcraft-call: cannot start {app}'s MCP server: {e}")
+                    })?;
+                    let arc = Arc::new(Mutex::new(spawned));
+                    let mut locked = self
+                        .state
+                        .lock()
+                        .map_err(|_| "server state is poisoned".to_string())?;
+                    locked.artcraft.insert(app.clone(), Arc::clone(&arc));
+                    arc
+                }
+            }
+        };
+        let mut session = session
+            .lock()
+            .map_err(|_| "artcraft session is poisoned".to_string())?;
+        if !session.is_alive() {
+            // The server died since the last call: respawn in place.
+            let spawned = ArtcraftSession::spawn(&cli, &argv, timeout)
+                .map_err(|e| format!("artcraft-call: cannot restart {app}'s MCP server: {e}"))?;
+            *session = spawned;
+        }
+        let call = match session.call(&tool, &arguments, timeout) {
+            Ok(call) => call,
+            Err(e) => {
+                drop(session);
+                let mut locked = self
+                    .state
+                    .lock()
+                    .map_err(|_| "server state is poisoned".to_string())?;
+                locked.artcraft.remove(&app);
+                return Err(format!("artcraft-call: {app}: {e}"));
+            }
+        };
+        if call.is_error {
+            return Err(call.text);
+        }
+        Ok((call.text, call.image_png))
+    }
+
     // -- Workflow tools -----------------------------------------------------
 
     /// `skill`: read a skill by name (the OpenCode-named skill tool).
@@ -3802,6 +4013,544 @@ fn find_chrome() -> Option<PathBuf> {
     None
 }
 
+/// How a headless ArtCraft MCP server is confined to one directory.
+enum ArtcraftRoot {
+    /// The app takes no root flags.
+    None,
+    /// `--automation-read-root <dir> --automation-write-root <dir>`.
+    Automation,
+    /// `--read-root <dir> --write-root <dir>`.
+    ReadWrite,
+    /// `--root <dir>`.
+    Root,
+    /// The directory as a positional argument after `mcp`.
+    Positional,
+}
+
+/// One ArtCraft Crafting App: the names of its two binaries and how its
+/// MCP server is driven. Every app ships a desktop app (`<app>`) and a
+/// CLI (`<app>-cli`), and the MCP server is `<app>-cli mcp` over stdio.
+/// The full map, with sources, is `forge-artcraft-apps-map.md` next to
+/// the specs; the design is in `forge-artcraft-bridge-spec.md`.
+struct ArtcraftApp {
+    slug: &'static str,
+    /// macOS application name, for /Applications/<App>.app.
+    mac_app: &'static str,
+    /// GUI binary name (`<app>`).
+    gui: &'static str,
+    /// CLI binary name (`<app>-cli`), which hosts the MCP server.
+    cli: &'static str,
+    /// Extra args after `<cli> mcp` for a headless server.
+    headless_args: &'static [&'static str],
+    /// Extra args after `<cli> mcp` for driving the running app, or
+    /// None when the app has no attach mode. In attach mode no root
+    /// flags are passed: the app is already open with its own files.
+    attach_args: Option<&'static [&'static str]>,
+    /// How a headless server is confined to a directory.
+    root: ArtcraftRoot,
+}
+
+static ARTCRAFT_APPS: &[ArtcraftApp] = &[
+    ArtcraftApp {
+        slug: "photocraft",
+        mac_app: "PhotoCraft",
+        gui: "photocraft",
+        cli: "photocraft-cli",
+        headless_args: &[],
+        attach_args: None,
+        root: ArtcraftRoot::Automation,
+    },
+    ArtcraftApp {
+        slug: "vectorcraft",
+        mac_app: "VectorCraft",
+        gui: "vectorcraft",
+        cli: "vectorcraft-cli",
+        headless_args: &[],
+        attach_args: None,
+        root: ArtcraftRoot::Automation,
+    },
+    ArtcraftApp {
+        slug: "filmcraft",
+        mac_app: "FilmCraft",
+        gui: "filmcraft",
+        cli: "filmcraft-cli",
+        headless_args: &[],
+        attach_args: None,
+        root: ArtcraftRoot::None,
+    },
+    ArtcraftApp {
+        slug: "lightcraft",
+        mac_app: "LightCraft",
+        gui: "lightcraft",
+        cli: "lightcraft-cli",
+        headless_args: &[],
+        attach_args: Some(&["--connect", "127.0.0.1:7980"]),
+        root: ArtcraftRoot::Positional,
+    },
+    ArtcraftApp {
+        slug: "pdfcraft",
+        mac_app: "PdfCraft",
+        gui: "pdfcraft",
+        cli: "pdfcraft-cli",
+        headless_args: &[],
+        attach_args: None,
+        root: ArtcraftRoot::Root,
+    },
+    ArtcraftApp {
+        slug: "effectcraft",
+        mac_app: "EffectCraft",
+        gui: "effectcraft",
+        cli: "effectcraft-cli",
+        headless_args: &[],
+        attach_args: None,
+        root: ArtcraftRoot::None,
+    },
+    ArtcraftApp {
+        slug: "anicraft",
+        mac_app: "AniCraft",
+        gui: "anicraft",
+        cli: "anicraft-cli",
+        headless_args: &[],
+        attach_args: None,
+        root: ArtcraftRoot::Automation,
+    },
+    ArtcraftApp {
+        slug: "designcraft",
+        mac_app: "DesignCraft",
+        gui: "designcraft",
+        cli: "designcraft-cli",
+        headless_args: &["--headless"],
+        // Bare `mcp` drives the open window while the Launcher's
+        // AI-agents switch is on.
+        attach_args: Some(&[]),
+        root: ArtcraftRoot::None,
+    },
+    ArtcraftApp {
+        slug: "figcraft",
+        mac_app: "FigCraft",
+        gui: "figcraft",
+        cli: "figcraft-cli",
+        headless_args: &[],
+        attach_args: Some(&["--attach", "7979"]),
+        root: ArtcraftRoot::Automation,
+    },
+    ArtcraftApp {
+        slug: "texturecraft",
+        mac_app: "TextureCraft",
+        gui: "texturecraft",
+        cli: "texturecraft-cli",
+        headless_args: &["--headless"],
+        attach_args: None,
+        root: ArtcraftRoot::ReadWrite,
+    },
+    ArtcraftApp {
+        slug: "materialcraft",
+        mac_app: "MaterialCraft",
+        gui: "materialcraft",
+        cli: "materialcraft-cli",
+        headless_args: &["--headless"],
+        attach_args: None,
+        root: ArtcraftRoot::ReadWrite,
+    },
+    ArtcraftApp {
+        slug: "soundcraft",
+        mac_app: "SoundCraft",
+        gui: "soundcraft",
+        cli: "soundcraft-cli",
+        headless_args: &[],
+        attach_args: None,
+        root: ArtcraftRoot::Automation,
+    },
+    ArtcraftApp {
+        slug: "wordcraft",
+        mac_app: "WordCraft",
+        gui: "wordcraft",
+        cli: "wordcraft-cli",
+        headless_args: &[],
+        attach_args: None,
+        root: ArtcraftRoot::Automation,
+    },
+    ArtcraftApp {
+        slug: "deckcraft",
+        mac_app: "DeckCraft",
+        gui: "deckcraft",
+        cli: "deckcraft-cli",
+        headless_args: &[],
+        attach_args: None,
+        root: ArtcraftRoot::Automation,
+    },
+    ArtcraftApp {
+        slug: "cadcraft",
+        mac_app: "CADCraft",
+        gui: "cadcraft",
+        cli: "cadcraft-cli",
+        headless_args: &[],
+        // The app must have been started with `--control 7979`
+        // (pass it via `artcraft-open` `args`).
+        attach_args: Some(&["--connect", "127.0.0.1:7979"]),
+        root: ArtcraftRoot::Automation,
+    },
+    ArtcraftApp {
+        slug: "gridcraft",
+        mac_app: "GridCraft",
+        gui: "gridcraft",
+        cli: "gridcraft-cli",
+        headless_args: &["--headless"],
+        // Bare `mcp` drives the open window while AI agents are on.
+        attach_args: Some(&[]),
+        root: ArtcraftRoot::None,
+    },
+    ArtcraftApp {
+        slug: "craft-anything",
+        mac_app: "Craft Anything",
+        gui: "craft-anything",
+        cli: "craft-anything-cli",
+        headless_args: &[],
+        attach_args: None,
+        root: ArtcraftRoot::None,
+    },
+];
+
+fn artcraft_app(slug: &str) -> Option<&'static ArtcraftApp> {
+    ARTCRAFT_APPS.iter().find(|a| a.slug == slug)
+}
+
+/// The known app slugs, comma-separated, for plain-words errors.
+fn artcraft_slugs() -> String {
+    ARTCRAFT_APPS
+        .iter()
+        .map(|a| a.slug)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Confinement flags for a headless server: the directory the agent
+/// works in, in the form this app takes.
+fn artcraft_root_argv(entry: &ArtcraftApp, root: &str) -> Vec<String> {
+    match entry.root {
+        ArtcraftRoot::None => vec![],
+        ArtcraftRoot::Automation => vec![
+            "--automation-read-root".to_string(),
+            root.to_string(),
+            "--automation-write-root".to_string(),
+            root.to_string(),
+        ],
+        ArtcraftRoot::ReadWrite => vec![
+            "--read-root".to_string(),
+            root.to_string(),
+            "--write-root".to_string(),
+            root.to_string(),
+        ],
+        ArtcraftRoot::Root => vec!["--root".to_string(), root.to_string()],
+        ArtcraftRoot::Positional => vec![root.to_string()],
+    }
+}
+
+/// Find an ArtCraft binary by name, mirroring `find_chrome`: the
+/// `FORGE_ARTCRAFT_CLI_DIR` override first (tests and nonstandard
+/// installs), then PATH, then the known install locations. `mac_app`
+/// is the /Applications/<App>.app name for the macOS lookup. The
+/// AppImage form (`<AppImage> --cli mcp`) is NOT searched: there is no
+/// known directory to look in, so a machine with only an AppImage
+/// installed gets the plain-words not-installed error.
+fn find_artcraft_binary(name: &str, mac_app: &str) -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("FORGE_ARTCRAFT_CLI_DIR") {
+        for candidate in [
+            PathBuf::from(&dir).join(name),
+            PathBuf::from(&dir).join(format!("{name}.exe")),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    let mut candidates = vec![
+        format!("/Applications/{mac_app}.app/Contents/MacOS/{name}"),
+        format!("/usr/bin/{name}"),
+        format!("/usr/local/bin/{name}"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(format!("{home}/.cargo/bin/{name}"));
+        candidates.push(format!("{home}/.local/bin/{name}"));
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(format!(
+            "{local}\\Programs\\ArtCraft\\{mac_app}\\{name}.exe"
+        ));
+    }
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        candidates.push(format!("{pf}\\ArtCraft\\{mac_app}\\{name}.exe"));
+    }
+    for candidate in candidates {
+        let path = PathBuf::from(candidate);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// What one upstream `tools/call` returns: the joined text parts,
+/// a base64 PNG when the result had an image part, and whether the
+/// upstream marked the result an error (a tool-level error, not a
+/// transport failure — the session stays alive).
+struct ArtcraftCall {
+    text: String,
+    image_png: Option<String>,
+    is_error: bool,
+}
+
+/// One live connection to an app's MCP server: the child process, its
+/// stdin for requests, the next request id, and the channel the reader
+/// thread feeds parsed messages into. One call per app runs at a time
+/// (the per-app mutex serializes them); the `State` lock is never held
+/// while waiting on the child.
+struct ArtcraftSession {
+    child: Child,
+    stdin: ChildStdin,
+    next_id: u64,
+    incoming: mpsc::Receiver<Result<Json, String>>,
+}
+
+impl ArtcraftSession {
+    /// Spawn the app's MCP server and run the initialize handshake.
+    /// `argv` is the full argument list after the CLI binary (starting
+    /// with "mcp"). The child's stderr is inherited: its diagnostics
+    /// land in the server log, where the operator can see them.
+    fn spawn(cli: &Path, argv: &[String], timeout_secs: u64) -> Result<Self, String> {
+        let mut child = Command::new(cli)
+            .args(argv)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| {
+                format!(
+                    "cannot start the app's MCP server ('{} {}'): {e}",
+                    cli.display(),
+                    argv.join(" ")
+                )
+            })?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or("cannot open the app's MCP server stdin")?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or("cannot open the app's MCP server stdout")?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines() {
+                match line {
+                    Ok(text) => {
+                        if tx.send(crate::json::parse(&text)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ =
+                            tx.send(Err(format!("cannot read the app's MCP server output: {e}")));
+                        break;
+                    }
+                }
+            }
+        });
+        let mut session = ArtcraftSession {
+            child,
+            stdin,
+            next_id: 1,
+            incoming: rx,
+        };
+        let init = json::obj(vec![
+            ("jsonrpc", Json::Str("2.0".to_string())),
+            ("id", Json::Num(1.0)),
+            ("method", Json::Str("initialize".to_string())),
+            (
+                "params",
+                json::obj(vec![
+                    ("protocolVersion", Json::Str(PROTOCOL_VERSION.to_string())),
+                    ("capabilities", json::obj(vec![])),
+                    (
+                        "clientInfo",
+                        json::obj(vec![
+                            ("name", Json::Str(SERVER_NAME.to_string())),
+                            ("version", Json::Str(crate::version::version())),
+                        ]),
+                    ),
+                ]),
+            ),
+        ]);
+        session.send(&init)?;
+        session.next_id = 2;
+        let response = session.wait_for(1, timeout_secs, "initialize")?;
+        if response.get("error").is_some() {
+            let msg = response
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(Json::as_str)
+                .unwrap_or("unknown error");
+            return Err(format!("the app's MCP server refused initialize: {msg}"));
+        }
+        if response.get("result").is_none() {
+            return Err("the app's MCP server answered initialize without a result".to_string());
+        }
+        let initialized = json::obj(vec![
+            ("jsonrpc", Json::Str("2.0".to_string())),
+            ("method", Json::Str("notifications/initialized".to_string())),
+        ]);
+        session.send(&initialized)?;
+        Ok(session)
+    }
+
+    /// Whether the server child is still running.
+    fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Send one JSON-RPC message (one line) to the server.
+    fn send(&mut self, msg: &Json) -> Result<(), String> {
+        writeln!(self.stdin, "{}", msg.to_string_compact())
+            .map_err(|e| format!("cannot write to the app's MCP server: {e}"))
+    }
+
+    /// Wait for the response with `id`, answering server-initiated
+    /// requests with "method not found" and dropping notifications
+    /// and late responses to older calls.
+    fn wait_for(&mut self, id: u64, timeout_secs: u64, what: &str) -> Result<Json, String> {
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match self.incoming.recv_timeout(remaining) {
+                Ok(Ok(msg)) => {
+                    if let Some(method) = msg.get("method").and_then(Json::as_str) {
+                        // A request or notification from the server.
+                        if let Some(req_id) = msg.get("id") {
+                            let reply = json::obj(vec![
+                                ("jsonrpc", Json::Str("2.0".to_string())),
+                                ("id", req_id.clone()),
+                                (
+                                    "error",
+                                    json::obj(vec![
+                                        ("code", Json::Num(-32601.0)),
+                                        (
+                                            "message",
+                                            Json::Str(format!("method not found: {method}")),
+                                        ),
+                                    ]),
+                                ),
+                            ]);
+                            let _ = writeln!(self.stdin, "{}", reply.to_string_compact());
+                        }
+                        continue;
+                    }
+                    let msg_id = msg.get("id").and_then(|v| match v {
+                        Json::Num(n) => Some(*n as u64),
+                        _ => None,
+                    });
+                    if msg_id == Some(id) {
+                        return Ok(msg);
+                    }
+                    // A late response to an older call; drop it.
+                }
+                Ok(Err(e)) => return Err(e),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(format!(
+                        "timed out after {timeout_secs}s waiting for the app's MCP server ({what})"
+                    ));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("the app's MCP server exited".to_string());
+                }
+            }
+        }
+    }
+
+    /// One `tools/call` round trip. A JSON-RPC error or a transport
+    /// failure is a session failure (Err); an upstream tool error
+    /// (`isError`) comes back in the result with `is_error` set.
+    fn call(
+        &mut self,
+        tool: &str,
+        arguments: &Json,
+        timeout_secs: u64,
+    ) -> Result<ArtcraftCall, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let req = json::obj(vec![
+            ("jsonrpc", Json::Str("2.0".to_string())),
+            ("id", Json::Num(id as f64)),
+            ("method", Json::Str("tools/call".to_string())),
+            (
+                "params",
+                json::obj(vec![
+                    ("name", Json::Str(tool.to_string())),
+                    ("arguments", arguments.clone()),
+                ]),
+            ),
+        ]);
+        self.send(&req)?;
+        let resp = self.wait_for(id, timeout_secs, &format!("tools/call {tool}"))?;
+        if let Some(err) = resp.get("error") {
+            let msg = err
+                .get("message")
+                .and_then(Json::as_str)
+                .unwrap_or("unknown error");
+            return Err(format!("the app's MCP server failed the call: {msg}"));
+        }
+        let result = resp
+            .get("result")
+            .ok_or("the app's MCP server answered without a result")?;
+        let is_error = result
+            .get("isError")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
+        let mut text_parts = Vec::new();
+        let mut image_png = None;
+        if let Some(Json::Arr(parts)) = result.get("content") {
+            for part in parts {
+                let ptype = part.get("type").and_then(Json::as_str).unwrap_or("");
+                match ptype {
+                    "text" => {
+                        if let Some(t) = part.get("text").and_then(Json::as_str) {
+                            text_parts.push(t.to_string());
+                        }
+                    }
+                    "image"
+                        if image_png.is_none()
+                            && part.get("mimeType").and_then(Json::as_str) == Some("image/png") =>
+                    {
+                        image_png = part.get("data").and_then(Json::as_str).map(str::to_string);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut text = text_parts.join("\n");
+        if text.is_empty() {
+            if image_png.is_some() {
+                text = "the tool returned an image".to_string();
+            } else {
+                text = result.to_string_compact();
+            }
+        }
+        Ok(ArtcraftCall {
+            text,
+            image_png,
+            is_error,
+        })
+    }
+}
+
 /// Find the element matching `selector`, polling until it appears or
 /// `timeout` runs out: a plain CSS selector, or `text=...` for the
 /// deepest element whose visible text contains the text (XPath, so the
@@ -4115,6 +4864,8 @@ const TOOL_NAMES: &[&str] = &[
     "plan",
     "execute",
     "security",
+    "artcraft-open",
+    "artcraft-call",
 ];
 
 /// Whether a name is a tool this server carries (`TOOL_NAMES`), for
@@ -4123,7 +4874,7 @@ pub(crate) fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-/// The `tools/list` payload: all 53 tools with their input schemas.
+/// The `tools/list` payload: all 55 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -4196,6 +4947,12 @@ fn tools_list() -> Json {
                 "items",
                 json::obj(vec![("type", Json::Str(item_type.to_string()))]),
             ),
+        ])
+    };
+    let obj_prop = |desc: &str| {
+        json::obj(vec![
+            ("type", Json::Str("object".to_string())),
+            ("description", Json::Str(desc.to_string())),
         ])
     };
     Json::Arr(vec![
@@ -4844,6 +5601,67 @@ fn tools_list() -> Json {
             ],
             vec!["op"],
         ),
+        tool(
+            "artcraft-open",
+            "Open an ArtCraft app on the screen (FigCraft, WordCraft, and the other Crafting Apps): checks the app is installed, then spawns its GUI. Only works when the server runs on the same machine as the screen. Needs app (one of the 17 slugs).",
+            vec![
+                (
+                    "app",
+                    str_prop(
+                        "The app to open: photocraft, vectorcraft, filmcraft, lightcraft, pdfcraft, effectcraft, anicraft, designcraft, figcraft, texturecraft, materialcraft, soundcraft, wordcraft, deckcraft, cadcraft, gridcraft, or craft-anything.",
+                    ),
+                ),
+                (
+                    "file",
+                    str_prop("A document to open in the app (optional)."),
+                ),
+                (
+                    "args",
+                    arr_prop(
+                        "Extra CLI arguments passed to the app binary (optional), e.g. --control 7979 for CADCraft attach.",
+                        "string",
+                    ),
+                ),
+            ],
+            vec!["app"],
+        ),
+        tool(
+            "artcraft-call",
+            "Call one tool on an ArtCraft app's own MCP server (FigCraft, WordCraft, and the other Crafting Apps): forwards the call to <app>-cli mcp over stdio and returns its result. The server is spawned on first use per app and reused. attach connects to the running app instead of a headless server (only FigCraft, LightCraft, CADCraft, DesignCraft, and GridCraft have an attach mode). Needs app and tool.",
+            vec![
+                (
+                    "app",
+                    str_prop(
+                        "The app: photocraft, vectorcraft, filmcraft, lightcraft, pdfcraft, effectcraft, anicraft, designcraft, figcraft, texturecraft, materialcraft, soundcraft, wordcraft, deckcraft, cadcraft, gridcraft, or craft-anything.",
+                    ),
+                ),
+                (
+                    "tool",
+                    str_prop("The upstream tool name (e.g. list_commands, execute, type_text)."),
+                ),
+                (
+                    "arguments",
+                    obj_prop("The upstream tool's arguments object (optional, default {})."),
+                ),
+                (
+                    "attach",
+                    bool_prop(
+                        "Drive the running app instead of a headless server (default false).",
+                    ),
+                ),
+                (
+                    "root",
+                    str_prop(
+                        "The directory the headless agent works in (optional, default: the server's working directory).",
+                    ),
+                ),
+                (
+                    "timeout",
+                    int_prop("Seconds to wait for the app's server (default 30, max 60)."),
+                ),
+            ],
+            vec!["app", "tool"],
+        ),
     ])
 }
 
@@ -5306,7 +6124,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 53 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 55 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
@@ -5316,7 +6134,8 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      subagent, todo, question, session-search, forge, mcp-events, mcp-resource,\n\
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
      memory-retain, binary-overview, list-strings,\n\
-     analyze-javascript-application, issue, skills-search, security. It reads the\n\
+     analyze-javascript-application, issue, skills-search, security,\n\
+     artcraft-open, artcraft-call. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
@@ -5392,6 +6211,96 @@ mod tests {
             .filter_map(Json::as_str)
             .collect();
         assert_eq!(names.as_slice(), TOOL_NAMES);
+    }
+
+    #[test]
+    fn artcraft_registry_has_all_seventeen_apps() {
+        // The map (`forge-artcraft-apps-map.md`) lists seventeen
+        // Crafting Apps, all with a confirmed MCP server. The
+        // registry is the code form of that map.
+        assert_eq!(TOOL_NAMES.len(), 55);
+        assert_eq!(ARTCRAFT_APPS.len(), 17);
+        let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
+        slugs.sort_unstable();
+        assert_eq!(
+            slugs,
+            vec![
+                "anicraft",
+                "cadcraft",
+                "craft-anything",
+                "deckcraft",
+                "designcraft",
+                "effectcraft",
+                "figcraft",
+                "filmcraft",
+                "gridcraft",
+                "lightcraft",
+                "materialcraft",
+                "pdfcraft",
+                "photocraft",
+                "soundcraft",
+                "texturecraft",
+                "vectorcraft",
+                "wordcraft",
+            ]
+        );
+        assert!(artcraft_app("wordcraft").is_some());
+        assert!(artcraft_app("figcraft").is_some());
+        assert!(artcraft_app("not-an-app").is_none());
+    }
+
+    #[test]
+    fn artcraft_server_argv_per_app() {
+        let wordcraft = artcraft_app("wordcraft").unwrap();
+        assert!(wordcraft.headless_args.is_empty());
+        assert!(wordcraft.attach_args.is_none());
+        // WordCraft needs both roots for a headless server.
+        assert_eq!(
+            artcraft_root_argv(wordcraft, "/work/project"),
+            vec![
+                "--automation-read-root",
+                "/work/project",
+                "--automation-write-root",
+                "/work/project",
+            ]
+        );
+        let figcraft = artcraft_app("figcraft").unwrap();
+        assert_eq!(figcraft.attach_args, Some(&["--attach", "7979"][..]));
+        let gridcraft = artcraft_app("gridcraft").unwrap();
+        assert_eq!(gridcraft.headless_args, &["--headless"][..]);
+        // Bare `mcp` drives the open window.
+        assert_eq!(gridcraft.attach_args, Some(&[][..]));
+        let designcraft = artcraft_app("designcraft").unwrap();
+        assert_eq!(designcraft.headless_args, &["--headless"][..]);
+        assert_eq!(designcraft.attach_args, Some(&[][..]));
+        let lightcraft = artcraft_app("lightcraft").unwrap();
+        assert_eq!(
+            lightcraft.attach_args,
+            Some(&["--connect", "127.0.0.1:7980"][..])
+        );
+        // LightCraft takes the directory as a positional argument.
+        assert_eq!(
+            artcraft_root_argv(lightcraft, "/work/shoot"),
+            vec!["/work/shoot"]
+        );
+        let pdfcraft = artcraft_app("pdfcraft").unwrap();
+        assert_eq!(
+            artcraft_root_argv(pdfcraft, "/work/pdfs"),
+            vec!["--root", "/work/pdfs"]
+        );
+        let texturecraft = artcraft_app("texturecraft").unwrap();
+        assert_eq!(
+            artcraft_root_argv(texturecraft, "/work/project"),
+            vec![
+                "--read-root",
+                "/work/project",
+                "--write-root",
+                "/work/project",
+            ]
+        );
+        let filmcraft = artcraft_app("filmcraft").unwrap();
+        assert!(filmcraft.attach_args.is_none());
+        assert!(artcraft_root_argv(filmcraft, "/work").is_empty());
     }
 
     #[test]

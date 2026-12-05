@@ -186,10 +186,10 @@ user scope and the copy built into the binary. Add
 `"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (53)
+## The tools (55)
 
 Four groups. The Forge tools read the repo itself; the OpenCode tools
-are the general coding-agent set; the last twenty-two are the Forge additions
+are the general coding-agent set; the last twenty-four are the Forge additions
 on top of that set.
 
 ### Forge (7)
@@ -243,7 +243,7 @@ on top of that set.
 | `automation` | Run a script file through the local shell (same timeout as `shell`). Needs `script`. |
 | `machine` | This machine's facts (OS, architecture, working directory, CPU count, `forge-anything` version). |
 
-### Forge additions (22)
+### Forge additions (24)
 
 | Tool | What it does |
 | --- | --- |
@@ -269,6 +269,64 @@ on top of that set.
 | `analyze-javascript-application` | Structural analysis of a JavaScript app: a file gets its module kind, imports, and exports with line numbers; a directory gets a file inventory, entry points, and aggregate imports/exports. Needs `path`. |
 | `issue` | File-based issues in `.agents/issues/<id>.md` (git syncs them). Ops: `create` needs `title`; `list` filters by `status`; `get` / `update` / `status` / `comment` need `id`; `update` changes title and/or body; `status` is one of `open`, `in-progress`, `blocked`, `closed`; `comment` appends a dated bullet under `## Comments`. Needs `op`. |
 | `skills-search` | Search skills by a word or phrase (literal substring, not regex) over the skill name, description, and SKILL.md body. Name matches rank first, then description, then body. Returns a JSON array of `name`, `description`, `matched_in`, `excerpt`. Needs `query`. |
+| `artcraft-open` | Open an ArtCraft app on the screen (FigCraft, WordCraft, and the other Crafting Apps): checks the app is installed, then spawns its GUI. Only works when the server runs on the same machine as the screen. Needs `app`. See [ArtCraft apps](#artcraft-apps). |
+| `artcraft-call` | Call one tool on an ArtCraft app's own MCP server: forwards the call to `<app>-cli mcp` over stdio and returns its result. The server is spawned on first use per app and reused. `attach` drives the running app instead of a headless server (only FigCraft, LightCraft, CADCraft, DesignCraft, and GridCraft have an attach mode). Needs `app`, `tool`. See [ArtCraft apps](#artcraft-apps). |
+
+## ArtCraft apps
+
+ArtCraft's Crafting Apps (FigCraft, WordCraft, and fifteen more) are
+open-source rebuilds of big commercial apps, and every one of them
+already ships its own MCP server over stdio. Forge does not rebuild
+any of that: it opens the app and forwards calls to the app's own
+server. The workflow is a laptop or PC with a screen, not a server —
+the agent opens the app itself and designs visibly in it.
+
+- `artcraft-open` checks the app is installed (PATH, then the usual
+  install locations) and spawns its GUI detached, returning
+  `OK: <app> opened (pid <n>)`. When the app is not installed it
+  errors in plain words naming what is missing and how to install
+  it. On Linux it needs a display (`DISPLAY` or `WAYLAND_DISPLAY`).
+  `file` opens a document in the app; `args` passes extra CLI
+  arguments to the GUI binary (for example `--control 7979` so
+  CADCraft's attach mode can reach it).
+- `artcraft-call` forwards one upstream tool call (`app`, `tool`,
+  `arguments` object) to `<app>-cli mcp` and returns its result.
+  WordCraft alone exposes 422 commands, so no upstream tool is
+  re-exposed as a Forge tool: the upstream tool name travels as an
+  argument, and the agent discovers upstream tools through the
+  upstream's own tools (`list_commands`, `commands`, ...) via
+  `artcraft-call` itself. An upstream image result comes back as
+  image content, the same shape as `browser-screenshot`.
+- `attach` (default false) drives the running app instead of a
+  headless server. FigCraft (`--attach 7979`), LightCraft
+  (`--connect 127.0.0.1:7980`), and CADCraft (`--connect
+  127.0.0.1:7979`, the app started with `--control 7979`) take an
+  attach address; DesignCraft and GridCraft attach with bare `mcp`
+  while the Launcher's AI-agents switch is on. The other twelve apps
+  have no attach mode and work headless only.
+- A headless call is confined to a directory (`root`, default: the
+  server's working directory) through the app's own flags
+  (`--automation-read-root` / `--automation-write-root`,
+  `--read-root` / `--write-root`, `--root`, or a positional path,
+  per app). In attach mode there is no confinement: the open app
+  works on whatever it has open, and the operator can see it.
+- The server is spawned on first use per app and reused; a dead
+  server is respawned on the next call. One call per app runs at a
+  time. `timeout` defaults to 30 seconds (max 60).
+- Both tools are `Dangerous` in the security layer: denied on a
+  public deploy, allowed in local mode. They only work when the
+  server runs on the same machine as the screen and the app.
+- `FORGE_ARTCRAFT_CLI_DIR` is a directory searched first for the
+  app binaries, for nonstandard installs (and for the mock server
+  in the tests).
+
+The app map (all seventeen apps, their MCP server commands, and
+detection per OS) is `forge-artcraft-apps-map.md` in the goals
+folder; the design is `forge-artcraft-bridge-spec.md` next to it.
+The live drive against a real FigCraft/WordCraft install is not
+verified in CI: no app is installed on the test machine, so the
+tests prove forwarding against a mock MCP server and skip the live
+drive with a plain message.
 
 ## How the server behaves
 
@@ -435,7 +493,7 @@ printf '%s\n' \
 ```
 
 The reply to id 2 carries a `tools` array. Count the `"name"` entries
-in it: **53**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+in it: **55**. The end-to-end tests in `crates/forge/tests/mcp.rs`
 drive the same session (initialize, tools/list, a call for every tool,
 ping, an unknown method, a notification) and must pass with 0 failures:
 
