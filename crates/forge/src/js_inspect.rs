@@ -98,7 +98,13 @@ impl FileScan {
 /// survive) and keeping comment markers inside string literals: a `//`
 /// in `'http://x'` or a `/*` in a template literal does not eat the
 /// line. Comment characters become spaces, so columns survive too.
-pub fn strip_comments(text: &str) -> String {
+///
+/// The same pass also builds a masked copy: string literal contents
+/// are blanked to spaces (one space per byte, so byte offsets match
+/// the clean copy). Detectors run on the masked copy, so `import(` or
+/// `module.exports` inside a string literal is not mistaken for code;
+/// specifiers are still read from the clean copy.
+fn strip_and_mask(text: &str) -> (String, String) {
     #[derive(Clone, Copy, PartialEq)]
     enum Mode {
         Code,
@@ -108,7 +114,37 @@ pub fn strip_comments(text: &str) -> String {
         LineComment,
         BlockComment,
     }
-    let mut out = String::with_capacity(text.len());
+    let mut clean = String::with_capacity(text.len());
+    let mut masked = String::with_capacity(text.len());
+    // Push one char to both copies.
+    macro_rules! both {
+        ($c:expr) => {{
+            clean.push($c);
+            masked.push($c);
+        }};
+    }
+    // Push a char to the clean copy and spaces to the masked copy
+    // (one space per byte, so byte offsets stay aligned).
+    macro_rules! blank {
+        ($c:expr) => {{
+            clean.push($c);
+            if $c == '\n' {
+                masked.push('\n');
+            } else {
+                for _ in 0..$c.len_utf8() {
+                    masked.push(' ');
+                }
+            }
+        }};
+    }
+    // Push spaces to both copies (one space per char, as the old
+    // stripper did for comments).
+    macro_rules! spaces {
+        ($c:expr) => {{
+            clean.push(' ');
+            masked.push(' ');
+        }};
+    }
     let mut stack: Vec<Mode> = vec![Mode::Code];
     // Brace depth for each Code frame pushed by a `${` inside a
     // template: a `}` at depth 0 closes the interpolation.
@@ -119,30 +155,35 @@ pub fn strip_comments(text: &str) -> String {
             Mode::Code => match c {
                 '/' if chars.peek() == Some(&'/') => {
                     chars.next();
-                    out.push_str("  ");
+                    clean.push_str("  ");
+                    masked.push_str("  ");
                     stack.push(Mode::LineComment);
                     depths.push(0);
                 }
                 '/' if chars.peek() == Some(&'*') => {
                     chars.next();
-                    out.push_str("  ");
+                    clean.push_str("  ");
+                    masked.push_str("  ");
                     stack.push(Mode::BlockComment);
                     depths.push(0);
                 }
                 '\'' => {
                     stack.push(Mode::Sq);
                     depths.push(0);
-                    out.push(c);
+                    clean.push(c);
+                    masked.push(' ');
                 }
                 '"' => {
                     stack.push(Mode::Dq);
                     depths.push(0);
-                    out.push(c);
+                    clean.push(c);
+                    masked.push(' ');
                 }
                 '`' => {
                     stack.push(Mode::Tpl);
                     depths.push(0);
-                    out.push(c);
+                    clean.push(c);
+                    masked.push(' ');
                 }
                 '{' => {
                     if stack.len() > 1 {
@@ -150,7 +191,7 @@ pub fn strip_comments(text: &str) -> String {
                             *d += 1;
                         }
                     }
-                    out.push(c);
+                    both!(c);
                 }
                 '}' => {
                     if stack.len() > 1 && *depths.last().unwrap_or(&0) == 0 {
@@ -161,15 +202,15 @@ pub fn strip_comments(text: &str) -> String {
                             *d -= 1;
                         }
                     }
-                    out.push(c);
+                    both!(c);
                 }
-                _ => out.push(c),
+                _ => both!(c),
             },
             Mode::Sq => {
-                out.push(c);
+                blank!(c);
                 if c == '\\' {
                     if let Some(n) = chars.next() {
-                        out.push(n);
+                        blank!(n);
                     }
                 } else if c == '\'' {
                     stack.pop();
@@ -177,10 +218,10 @@ pub fn strip_comments(text: &str) -> String {
                 }
             }
             Mode::Dq => {
-                out.push(c);
+                blank!(c);
                 if c == '\\' {
                     if let Some(n) = chars.next() {
-                        out.push(n);
+                        blank!(n);
                     }
                 } else if c == '"' {
                     stack.pop();
@@ -188,17 +229,17 @@ pub fn strip_comments(text: &str) -> String {
                 }
             }
             Mode::Tpl => {
-                out.push(c);
+                blank!(c);
                 if c == '\\' {
                     if let Some(n) = chars.next() {
-                        out.push(n);
+                        blank!(n);
                     }
                 } else if c == '`' {
                     stack.pop();
                     depths.pop();
                 } else if c == '$' && chars.peek() == Some(&'{') {
                     chars.next();
-                    out.push('{');
+                    both!('{');
                     stack.push(Mode::Code);
                     depths.push(0);
                 }
@@ -207,26 +248,27 @@ pub fn strip_comments(text: &str) -> String {
                 if c == '\n' {
                     stack.pop();
                     depths.pop();
-                    out.push(c);
+                    both!(c);
                 } else {
-                    out.push(' ');
+                    spaces!(c);
                 }
             }
             Mode::BlockComment => {
                 if c == '*' && chars.peek() == Some(&'/') {
                     chars.next();
-                    out.push_str("  ");
+                    clean.push_str("  ");
+                    masked.push_str("  ");
                     stack.pop();
                     depths.pop();
                 } else if c == '\n' {
-                    out.push(c);
+                    both!(c);
                 } else {
-                    out.push(' ');
+                    spaces!(c);
                 }
             }
         }
     }
-    out
+    (clean, masked)
 }
 
 /// The first quoted string in `s` (single or double quotes), or
@@ -277,23 +319,26 @@ fn declared_name(line: &str) -> Option<String> {
 }
 
 /// Scan one file's text (comments stripped first) for imports and
-/// exports. Line numbers are the original file's.
+/// exports. Line numbers are the original file's. Detection runs on
+/// the masked copy (string contents blanked, so a pattern inside a
+/// string literal is not mistaken for code); specifiers and names are
+/// read from the clean copy at the same byte offsets.
 pub fn scan_file(text: &str) -> FileScan {
-    let clean = strip_comments(text);
+    let (clean, masked) = strip_and_mask(text);
     let mut scan = FileScan {
         shebang: text.lines().next().is_some_and(|l| l.starts_with("#!")),
         lines: text.lines().count(),
         ..FileScan::default()
     };
-    for (i, line) in clean.lines().enumerate() {
+    for (i, (line, mline)) in clean.lines().zip(masked.lines()).enumerate() {
         let n = i + 1;
         let trimmed = line.trim();
-        // Static imports: a statement starting with `import`.
-        if trimmed.starts_with("import ")
-            || trimmed.starts_with("import{")
-            || trimmed.starts_with("import'")
-            || trimmed.starts_with("import\"")
-        {
+        let mtrimmed = mline.trim();
+        // Static imports: a statement starting with `import`, then
+        // whitespace, `{`, or a quote (so `import  'x'` and
+        // `import\t'x'` count, while `import(` and `import.meta`
+        // do not).
+        if is_static_import(mtrimmed) {
             if let Some(spec) = first_quoted(trimmed) {
                 scan.imports.push(Import {
                     line: n,
@@ -302,42 +347,51 @@ pub fn scan_file(text: &str) -> FileScan {
                 });
             }
         }
-        // Dynamic imports and requires: every occurrence on the line,
-        // so a minified bundle still yields its calls.
-        let mut rest = line;
+        // Dynamic imports and requires: every occurrence on the
+        // masked line, so a minified bundle still yields its calls.
+        // The specifier is read from the clean line at the same byte
+        // offset (masking preserves byte lengths).
+        let mut rest = mline;
+        let mut clean_rest = line;
         while let Some(at) = rest.find("import(") {
-            let after = &rest[at + "import(".len()..];
+            let after = &clean_rest[at + "import(".len()..];
             let spec = first_quoted(after).unwrap_or_else(|| "(computed)".to_string());
             scan.imports.push(Import {
                 line: n,
                 kind: ImportKind::Dynamic,
                 spec,
             });
-            rest = after;
+            rest = &rest[at + "import(".len()..];
+            clean_rest = after;
         }
-        let mut rest = line;
+        let mut rest = mline;
+        let mut clean_rest = line;
         while let Some(at) = rest.find("require(") {
-            let after = &rest[at + "require(".len()..];
+            let after = &clean_rest[at + "require(".len()..];
             let spec = first_quoted(after).unwrap_or_else(|| "(computed)".to_string());
             scan.imports.push(Import {
                 line: n,
                 kind: ImportKind::Require,
                 spec,
             });
-            rest = after;
+            rest = &rest[at + "require(".len()..];
+            clean_rest = after;
         }
-        // Exports.
-        if let Some(after) = trimmed.strip_prefix("export ") {
+        // Exports: detected on the masked line, described from the
+        // clean line.
+        if let Some(after) = mtrimmed.strip_prefix("export ") {
             if after.starts_with('*') || after.starts_with('{') {
-                if let Some(spec) = first_quoted(after) {
+                if let Some(spec) = trimmed.strip_prefix("export ").and_then(first_quoted) {
                     scan.exports.push((n, format!("re-export from '{spec}'")));
                     scan.imports.push(Import {
                         line: n,
                         kind: ImportKind::Static,
                         spec,
                     });
-                } else if let Some(names) =
-                    after.strip_prefix('{').and_then(|b| b.split('}').next())
+                } else if let Some(names) = trimmed
+                    .strip_prefix("export ")
+                    .and_then(|a| a.strip_prefix('{'))
+                    .and_then(|b| b.split('}').next())
                 {
                     let names = names.trim();
                     if !names.is_empty() {
@@ -351,9 +405,9 @@ pub fn scan_file(text: &str) -> FileScan {
                 scan.exports.push((n, shown));
             }
         }
-        if trimmed.contains("module.exports") {
+        if mtrimmed.contains("module.exports") {
             scan.exports.push((n, "module.exports".to_string()));
-        } else if let Some(at) = trimmed.find("exports.") {
+        } else if let Some(at) = mtrimmed.find("exports.") {
             let name: String = trimmed[at + "exports.".len()..]
                 .chars()
                 .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
@@ -364,6 +418,15 @@ pub fn scan_file(text: &str) -> FileScan {
         }
     }
     scan
+}
+
+/// A static `import` statement: `import` followed by whitespace, `{`,
+/// or a quote. `import(` (dynamic) and `import.meta` do not count.
+fn is_static_import(trimmed: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix("import") else {
+        return false;
+    };
+    rest.is_empty() || rest.starts_with([' ', '\t', '{', '\'', '"'])
 }
 
 /// Entry points from a parsed `package.json`: `main`, `module`,
@@ -475,16 +538,29 @@ fn walk_dir(dir: &Path) -> (Vec<(PathBuf, FileScan)>, usize, bool) {
             let Ok(ft) = entry.file_type() else {
                 continue;
             };
-            if ft.is_symlink() {
-                continue;
-            }
-            if ft.is_dir() {
+            // A symlinked directory is never descended into (a loop
+            // through a symlink is not the app); a symlinked file is
+            // followed, it is still the app's file. `file_type` does
+            // not follow links, so a symlink's target kind comes from
+            // `metadata`.
+            let (is_dir, is_file) = if ft.is_symlink() {
+                match std::fs::metadata(&path) {
+                    Ok(m) => (m.is_dir(), m.is_file()),
+                    Err(_) => continue,
+                }
+            } else {
+                (ft.is_dir(), ft.is_file())
+            };
+            if is_dir {
+                if ft.is_symlink() {
+                    continue;
+                }
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if SKIP_DIRS.contains(&name.as_str()) {
                     continue;
                 }
                 stack.push(path);
-            } else if ft.is_file() && is_js_file(&path) {
+            } else if is_file && is_js_file(&path) {
                 let Ok(meta) = std::fs::metadata(&path) else {
                     continue;
                 };
@@ -655,7 +731,7 @@ mod tests {
     #[test]
     fn stripper_keeps_slashes_inside_strings() {
         let src = "const url = 'http://example.com'; // a comment\nconst x = 1;\n";
-        let clean = strip_comments(src);
+        let clean = strip_and_mask(src).0;
         assert!(clean.contains("'http://example.com'"), "{clean}");
         assert!(!clean.contains("a comment"), "{clean}");
         assert!(clean.contains("const x = 1;"), "{clean}");
@@ -664,7 +740,7 @@ mod tests {
     #[test]
     fn stripper_removes_block_comments_but_keeps_lines() {
         let src = "const a = 1;\n/* multi\nline\ncomment */\nconst b = 2;\n";
-        let clean = strip_comments(src);
+        let clean = strip_and_mask(src).0;
         assert!(!clean.contains("multi"), "{clean}");
         assert_eq!(clean.lines().count(), 5);
         assert!(clean.lines().nth(4).unwrap_or("").contains("const b = 2;"));
@@ -673,7 +749,7 @@ mod tests {
     #[test]
     fn stripper_handles_template_interpolation() {
         let src = "const s = `a ${1 + 1} // not a comment`;\nconst t = 2;\n";
-        let clean = strip_comments(src);
+        let clean = strip_and_mask(src).0;
         assert!(clean.contains("// not a comment"), "{clean}");
         assert!(clean.contains("const t = 2;"), "{clean}");
     }
@@ -720,6 +796,39 @@ mod tests {
             "{scan:?}"
         );
         assert!(scan.imports.iter().any(|i| i.spec == "./mod"));
+    }
+
+    #[test]
+    fn scan_ignores_imports_and_exports_inside_string_literals() {
+        let src = "const x = \"import('malicious')\";\nconst y = \"require('also-fake')\";\nconst msg = \"module.exports = {}\";\nconst z = 'exports.fake';\n";
+        let scan = scan_file(src);
+        assert!(scan.imports.is_empty(), "{scan:?}");
+        assert!(scan.exports.is_empty(), "{scan:?}");
+        assert_eq!(scan.kind(), "plain script (no imports or exports)");
+    }
+
+    #[test]
+    fn scan_finds_static_import_with_extra_whitespace() {
+        let src = "import  'foo';\nimport\t'bar';\nimport{ x } from 'baz';\n";
+        let scan = scan_file(src);
+        assert_eq!(scan.imports.len(), 3, "{scan:?}");
+        assert_eq!(scan.imports[0].spec, "foo");
+        assert_eq!(scan.imports[1].spec, "bar");
+        assert_eq!(scan.imports[2].spec, "baz");
+    }
+
+    #[test]
+    fn analyze_dir_follows_a_symlinked_js_file() {
+        let dir = std::env::temp_dir().join("forge-js-test-symlink");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real.js");
+        std::fs::write(&real, "export const x = 1;\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, dir.join("linked.js")).unwrap();
+        let report = analyze_dir(&dir);
+        assert!(report.contains("files: 2"), "{report}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
