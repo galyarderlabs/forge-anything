@@ -10,6 +10,11 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// One fresh XDG config dir per session, so the security layer's
+/// queue/snapshots never touch the operator's real ~/.config.
+static XDG_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -60,6 +65,16 @@ fn run_session_cwd_env_args(
     // the developer's environment holds.
     cmd.env_remove("FORGE_IMAGE_API_KEY")
         .env_remove("FORGE_VIDEO_API_KEY");
+    // The security layer keeps its approval queue and undo snapshots
+    // under the config dir: point it at a fresh temp dir per session,
+    // so tests never write into the operator's real ~/.config.
+    // (Set before extra_env, so a test can still override it.)
+    let xdg = std::env::temp_dir().join(format!(
+        "forge-mcp-xdg-{}-{}",
+        std::process::id(),
+        XDG_COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    cmd.env("XDG_CONFIG_HOME", &xdg);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -138,7 +153,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 43 tools.
+    // tools/list: all 48 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -157,10 +172,20 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "shell",
         "session-interrupt",
         "task-status",
+        "start-job",
+        "get-job-output",
+        "list-jobs",
+        "stop-job",
         "webfetch",
         "websearch",
         "image-generate",
         "video-generate",
+        "browser-open",
+        "browser-click",
+        "browser-type",
+        "browser-read",
+        "browser-screenshot",
+        "browser-close",
         "skill",
         "subagent",
         "todo",
@@ -177,6 +202,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "lsp",
         "plan",
         "execute",
+        "security",
     ] {
         assert!(
             lines[1].contains(&format!("\"name\":\"{tool}\"")),
@@ -873,7 +899,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 43"),
+        response_for(&lines, 33).contains("tools: 48"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -2086,6 +2112,394 @@ fn mcp_browser_tools_work() {
         response_for(&lines, 13).contains("no browser is open"),
         "browser-close twice errors: {}",
         response_for(&lines, 13)
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn mcp_security_model_public_defaults() {
+    // The security layer over stdio with --public: public-mode
+    // defaults (reads allow, mutations ask, dangerous deny), the
+    // approval queue, undo snapshots, secret redaction, and the rate
+    // limit — all proved against the real binary in a temp project.
+    // Note: the harness runs the whole session before any assertion,
+    // so file states are checked through the `read` tool's responses
+    // at the right point in the session, not through the filesystem
+    // afterwards (the undo step deletes note.txt mid-session).
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-security-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("make temp dir");
+    let note = tmp.join("note.txt");
+    let secret = tmp.join("secret.txt");
+    let key = "sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+
+    let mut requests = vec![
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}".to_string(),
+        tool_call(3, "shell", "{\"command\":\"echo hi\"}"),
+        tool_call(4, "write", &format!("{{\"path\":\"{}\",\"content\":\"first\"}}", note.display())),
+        tool_call(5, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(6, "security", "{\"op\":\"list\"}"),
+        tool_call(7, "security", "{\"op\":\"approve\",\"id\":1}"),
+        tool_call(8, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(9, "write", &format!("{{\"path\":\"{}\",\"content\":\"second\"}}", note.display())),
+        tool_call(10, "security", "{\"op\":\"deny\",\"id\":2}"),
+        tool_call(11, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(12, "security", "{\"op\":\"snapshots\"}"),
+        tool_call(13, "security", "{\"op\":\"undo\",\"id\":1}"),
+        tool_call(14, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(15, "write", &format!("{{\"path\":\"{}\",\"content\":\"key {key} here\"}}", secret.display())),
+        tool_call(16, "security", "{\"op\":\"approve\",\"id\":3}"),
+        tool_call(17, "read", &format!("{{\"path\":\"{}\"}}", secret.display())),
+        tool_call(18, "security", "{\"op\":\"policy\"}"),
+        tool_call(19, "forge", "{}"),
+    ];
+    // 61 more forge calls (ids 20..=80), on top of the one at id 19:
+    // 60/minute is the default tier, so the 60th overall (id 78)
+    // still works and the 61st (id 79) trips the rate limit.
+    for id in 20..=80 {
+        requests.push(tool_call(id, "forge", "{}"));
+    }
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env_args(&req_refs, &tmp, &[], &["--public"]);
+
+    // tools/list carries the security tool.
+    assert!(
+        response_for(&lines, 2).contains("\"name\":\"security\""),
+        "tools/list has security: {}",
+        response_for(&lines, 2)
+    );
+    // A dangerous tool is denied on public, and runs nothing.
+    assert!(
+        response_for(&lines, 3).contains("\"isError\":true"),
+        "shell denied isError: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 3).contains("denied by policy"),
+        "shell denied message: {}",
+        response_for(&lines, 3)
+    );
+    // An ask-gated write queues instead of executing: the file does
+    // not exist yet when read right after the queue.
+    assert!(
+        response_for(&lines, 4).contains("\"isError\":true"),
+        "write queued isError: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 4).contains("approval #1"),
+        "write queued names the approval id: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 5).contains("\"isError\":true"),
+        "read of a merely-queued write errors: {}",
+        response_for(&lines, 5)
+    );
+    // The queue lists the pending approval.
+    assert!(
+        response_for(&lines, 6).contains("#1 write pending"),
+        "security list shows the pending approval: {}",
+        response_for(&lines, 6)
+    );
+    // Approving executes the queued call.
+    assert!(
+        response_for(&lines, 7).contains("\"isError\":false"),
+        "approve succeeds: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 7).contains("approved #1"),
+        "approve names the approval: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 8).contains("first"),
+        "read after approve shows the written content: {}",
+        response_for(&lines, 8)
+    );
+    // A denied approval never runs: the file still holds the first
+    // content afterwards.
+    assert!(
+        response_for(&lines, 10).contains("denied #2"),
+        "deny names the approval: {}",
+        response_for(&lines, 10)
+    );
+    assert!(
+        response_for(&lines, 11).contains("first"),
+        "read after deny still shows the first content: {}",
+        response_for(&lines, 11)
+    );
+    assert!(
+        !response_for(&lines, 11).contains("second"),
+        "the denied write never landed: {}",
+        response_for(&lines, 11)
+    );
+    // The approved write took a snapshot of the file (which did not
+    // exist before), so undo deletes it again.
+    assert!(
+        response_for(&lines, 12).contains("note.txt"),
+        "snapshots list the write snapshot: {}",
+        response_for(&lines, 12)
+    );
+    assert!(
+        response_for(&lines, 13).contains("restored"),
+        "undo restores: {}",
+        response_for(&lines, 13)
+    );
+    assert!(
+        response_for(&lines, 14).contains("\"isError\":true"),
+        "read after undo errors (the file is gone): {}",
+        response_for(&lines, 14)
+    );
+    // A secret in tool output is redacted on read.
+    assert!(
+        response_for(&lines, 17).contains("[REDACTED]"),
+        "read redacts the key: {}",
+        response_for(&lines, 17)
+    );
+    assert!(
+        !response_for(&lines, 17).contains(key),
+        "read must not leak the key: {}",
+        response_for(&lines, 17)
+    );
+    // The effective policy reports public mode.
+    assert!(
+        response_for(&lines, 18).contains("mode: public"),
+        "policy op reports public mode: {}",
+        response_for(&lines, 18)
+    );
+    // The tool count is 48.
+    assert!(
+        response_for(&lines, 19).contains("tools: 48"),
+        "forge tool count: {}",
+        response_for(&lines, 19)
+    );
+    // The 60th forge call still works; the 61st trips the limit.
+    assert!(
+        response_for(&lines, 78).contains("server: forge-anything"),
+        "60th forge call ok: {}",
+        response_for(&lines, 78)
+    );
+    assert!(
+        response_for(&lines, 79).contains("\"isError\":true"),
+        "61st forge call isError: {}",
+        response_for(&lines, 79)
+    );
+    assert!(
+        response_for(&lines, 79).contains("rate limit"),
+        "61st forge call trips the rate limit: {}",
+        response_for(&lines, 79)
+    );
+    // End state on disk: the undo deleted note.txt, and secret.txt
+    // holds the raw key — redaction is output-only, the file itself
+    // is untouched.
+    assert!(!note.exists(), "undo of a create deletes the file");
+    assert!(
+        fs::read_to_string(&secret)
+            .expect("read secret.txt")
+            .contains(key),
+        "the secret file on disk still holds the raw key"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn mcp_background_jobs_work() {
+    let pid = std::process::id();
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-jobs-{pid}"));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("make temp project dir");
+    let tmp_json = tmp.to_string_lossy().replace('\\', "\\\\");
+
+    // The requests run back to back, so the sync `shell` sleeps are
+    // the time barriers: they block the server thread while the job
+    // watcher thread (a separate thread) marks jobs done.
+    let requests = vec![
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        tool_call(2, "list-jobs", "{}"),
+        tool_call(3, "start-job", "{}"),
+        tool_call(4, "start-job", &format!("{{\"command\":\"echo x\",\"cwd\":\"{}\"}}", tmp.join("no-such-dir").to_string_lossy().replace('\\', "\\\\"))),
+        tool_call(5, "start-job", "{\"command\":\"echo alpha-one; sleep 1; echo alpha-two\",\"label\":\"slow job\"}"),
+        tool_call(6, "get-job-output", "{\"job_id\":1}"),
+        tool_call(7, "list-jobs", "{}"),
+        tool_call(8, "shell", "{\"command\":\"sleep 2\"}"),
+        tool_call(9, "get-job-output", "{\"job_id\":1}"),
+        tool_call(10, "start-job", "{\"command\":\"for i in 1 2 3 4 5; do echo tail-line-$i; done\",\"label\":\"tail job\"}"),
+        tool_call(11, "shell", "{\"command\":\"sleep 1\"}"),
+        tool_call(12, "get-job-output", "{\"job_id\":2,\"tail\":2}"),
+        tool_call(13, "start-job", "{\"command\":\"sleep 30\",\"label\":\"sleeper\"}"),
+        tool_call(14, "stop-job", "{\"job_id\":3}"),
+        tool_call(15, "get-job-output", "{\"job_id\":3}"),
+        tool_call(16, "stop-job", "{\"job_id\":3}"),
+        tool_call(17, "get-job-output", "{\"job_id\":999}"),
+        tool_call(18, "stop-job", "{\"job_id\":999}"),
+        tool_call(19, "start-job", &format!("{{\"command\":\"echo cwd-ok\",\"cwd\":\"{tmp_json}\"}}")),
+        tool_call(20, "shell", "{\"command\":\"sleep 1\"}"),
+        tool_call(21, "get-job-output", "{\"job_id\":4}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd(&req_refs, &tmp);
+
+    // Empty at first; argument validation errors.
+    assert!(
+        response_for(&lines, 2).contains("no jobs"),
+        "list-jobs empty: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 3).contains("\"isError\":true"),
+        "start-job without a command errors: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 3).contains("start-job needs a 'command'"),
+        "start-job missing-command message: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 4).contains("\"isError\":true"),
+        "start-job with a bad cwd errors: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 4).contains("is not a directory"),
+        "start-job bad-cwd message: {}",
+        response_for(&lines, 4)
+    );
+
+    // Start returns at once with a job id and a log path.
+    assert!(
+        response_for(&lines, 5).contains("job 1 started: slow job"),
+        "start-job returns the id and label: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 5).contains("forge-jobs/job-1-"),
+        "start-job names the log file: {}",
+        response_for(&lines, 5)
+    );
+
+    // While it runs: status running, listed as running.
+    assert!(
+        response_for(&lines, 6).contains("job 1 (running)"),
+        "output while running: {}",
+        response_for(&lines, 6)
+    );
+    assert!(
+        response_for(&lines, 7).contains("1 [running] slow job"),
+        "list-jobs shows it running: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 7).contains("forge-jobs/job-1-"),
+        "list-jobs names the log file: {}",
+        response_for(&lines, 7)
+    );
+
+    // After the sleep barrier: done with exit 0 and both lines.
+    assert!(
+        response_for(&lines, 9).contains("job 1 (done (exit 0))"),
+        "output after finish: {}",
+        response_for(&lines, 9)
+    );
+    assert!(
+        response_for(&lines, 9).contains("alpha-one"),
+        "finished output has the first line: {}",
+        response_for(&lines, 9)
+    );
+    assert!(
+        response_for(&lines, 9).contains("alpha-two"),
+        "finished output has the last line: {}",
+        response_for(&lines, 9)
+    );
+
+    // The log file itself is on disk and holds the output: pull its
+    // path out of the answer (the raw line carries `\n` escaped).
+    let raw = response_for(&lines, 9);
+    let marker = "log: ";
+    let start = raw.find(marker).expect("log path in the answer") + marker.len();
+    let end = raw[start..]
+        .find("\\n")
+        .expect("log line ends in the answer")
+        + start;
+    let log_path = raw[start..end].replace("\\\\", "\\");
+    let log_text = fs::read_to_string(&log_path).expect("read job log file");
+    assert!(
+        log_text.contains("alpha-two"),
+        "job log file on disk holds the output: {log_text}"
+    );
+
+    // Tail returns only the last lines.
+    assert!(
+        response_for(&lines, 12).contains("tail-line-5"),
+        "tail has the last line: {}",
+        response_for(&lines, 12)
+    );
+    assert!(
+        response_for(&lines, 12).contains("tail-line-4"),
+        "tail has the second-to-last line: {}",
+        response_for(&lines, 12)
+    );
+    assert!(
+        !response_for(&lines, 12).contains("tail-line-1"),
+        "tail drops the early lines: {}",
+        response_for(&lines, 12)
+    );
+
+    // Stop kills the sleeper, and its output stays readable.
+    assert!(
+        response_for(&lines, 13).contains("job 3 started: sleeper"),
+        "sleeper starts: {}",
+        response_for(&lines, 13)
+    );
+    assert!(
+        response_for(&lines, 14).contains("job 3 stopped"),
+        "stop-job stops it: {}",
+        response_for(&lines, 14)
+    );
+    assert!(
+        response_for(&lines, 15).contains("job 3 (done (signal))"),
+        "stopped job reads as done by signal: {}",
+        response_for(&lines, 15)
+    );
+    assert!(
+        response_for(&lines, 16).contains("job 3 already finished"),
+        "stopping a finished job says so: {}",
+        response_for(&lines, 16)
+    );
+
+    // Unknown ids error.
+    assert!(
+        response_for(&lines, 17).contains("\"isError\":true"),
+        "unknown job output errors: {}",
+        response_for(&lines, 17)
+    );
+    assert!(
+        response_for(&lines, 17).contains("no job 999"),
+        "unknown job output message: {}",
+        response_for(&lines, 17)
+    );
+    assert!(
+        response_for(&lines, 18).contains("no job 999"),
+        "unknown job stop message: {}",
+        response_for(&lines, 18)
+    );
+
+    // A valid cwd is accepted and the job runs there.
+    assert!(
+        response_for(&lines, 19).contains("job 4 started"),
+        "start-job with a cwd starts: {}",
+        response_for(&lines, 19)
+    );
+    assert!(
+        response_for(&lines, 21).contains("cwd-ok"),
+        "job with a cwd runs: {}",
+        response_for(&lines, 21)
     );
 
     let _ = fs::remove_dir_all(&tmp);

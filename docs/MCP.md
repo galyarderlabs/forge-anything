@@ -186,10 +186,10 @@ user scope and the copy built into the binary. Add
 `"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (43)
+## The tools (48)
 
 Four groups. The Forge tools read the repo itself; the OpenCode tools
-are the general coding-agent set; the last twelve are the Forge additions
+are the general coding-agent set; the last seventeen are the Forge additions
 on top of that set.
 
 ### Forge (7)
@@ -243,7 +243,7 @@ on top of that set.
 | `automation` | Run a script file through the local shell (same timeout as `shell`). Needs `script`. |
 | `machine` | This machine's facts (OS, architecture, working directory, CPU count, `forge-anything` version). |
 
-### Forge additions (12)
+### Forge additions (17)
 
 | Tool | What it does |
 | --- | --- |
@@ -251,6 +251,10 @@ on top of that set.
 | `plan` | Write a plan file from a goal (`docs/plans/<name>.md` under the project the server runs inside, or `path` when given; the working directory when the server runs outside any project). Needs `goal`. |
 | `execute` | Run several tool calls in one request, in order (a nested `execute` is rejected). Needs `calls`. |
 | `task-status` | The state of an async shell task (running, or done with its exit code, stdout, and stderr). The companion to `shell` and `session-interrupt`. Needs `task_id`. |
+| `start-job` | Start a long-running shell command in the background and return a job id at once (non-blocking). Runs `<shell> -c <command>` (default shell `sh`), in `cwd` when given, with stdout and stderr written to a log file under the temp dir. Needs `command`. |
+| `get-job-output` | The status and recent output of a background job (read-only): its log tail while it runs and after it finishes. Needs `job_id`. |
+| `list-jobs` | List the background jobs (recent and running): one line per job with its id, status, label, command, elapsed seconds, and log path. |
+| `stop-job` | Stop a running background job by id (kills the shell process; its log stays readable with `get-job-output`). Needs `job_id`. |
 | `memory-search` | Search the Forge memory corpus (project `MEMORY.md`, agent `MEMORY.md` files, department READMEs, then the user scope, then the built-in bundle) for a literal string. One matching line per result, as `path:line: text`. Needs `query`. |
 | `memory-retain` | Append one dated bullet (`- YYYY-MM-DD: content`) to the project `MEMORY.md`, or to an agent's `MEMORY.md` with `agent`. Appends only. Needs `content`. |
 | `browser-open` | Open an http(s) URL in the browser (a system Chrome/Chromium over CDP, headless by default). One browser, one page per server process; a new call reuses the page when the headless setting matches. Needs `url`. |
@@ -259,12 +263,16 @@ on top of that set.
 | `browser-read` | Read the open page's visible text (not raw HTML), with its title and URL. `selector` defaults to `body`. |
 | `browser-screenshot` | Screenshot the open page as a PNG (image content plus the saved file path in text). `full_page` captures beyond the viewport. |
 | `browser-close` | Close the browser (and its page). |
+| `security` | The operator control plane for the security layer: list, approve, or deny queued calls; list undo snapshots and undo one; show the effective policy. Needs `op`. See [Security](#security). |
 
 ## How the server behaves
 
-- **State lives in memory:** the todo list, the async shell tasks, and
-  the event log (capped at 500 entries) all live in the running server
-  and reset when it stops.
+- **State lives in memory:** the todo list, the async shell tasks, the
+  background jobs, and the event log (capped at 500 entries) all live
+  in the running server and reset when it stops. A background job's
+  log file stays on disk under the temp dir, but without the registry
+  its job id no longer resolves after a restart, and a job whose
+  server stopped keeps running orphaned.
 - **Web tools use your own network:** `webfetch` and `websearch` shell
   out to the local `curl` binary. `websearch` uses DuckDuckGo's HTML
   endpoint, which some networks block with a bot challenge; when that
@@ -282,6 +290,80 @@ on top of that set.
 - **Resources:** besides the tools, the server serves
   `forge://skills/<name>`, `forge://commands/<name>`, and
   `forge://agents/<slug>` through `mcp-resource`.
+
+## Security
+
+The server carries a built-in security layer: a per-tool
+allow/ask/deny policy, an approval queue, undo snapshots, per-tool
+rate limits, and secret redaction in tool output. No outside service,
+no new dependency — the policy, the queue, and the snapshots are local
+files under `~/.config/forge-anything` (or `$XDG_CONFIG_HOME/forge-anything`).
+
+**Local vs public.** Over stdio, or HTTP bound to loopback with no
+public URL, the server allows everything — the behaviour before this
+layer existed. Public mode is `--public`, or `--public-url` present,
+or HTTP bound to a non-loopback address — and `deploy` already passes
+`--public-url`, so a deployed server is public with no extra step. In
+public mode the defaults are: reads allow; file and state mutations
+(`write`, `edit`, `patch`, `artifact`, `plan`, `memory-retain`, `todo`,
+`scaffold`, `company_import`, `session-interrupt`) ask; dangerous
+tools (`shell`, `automation`, `execute`, `image-generate`,
+`video-generate`, `webfetch`) deny. `deny` is the hard boundary: it
+can never be approved past. `ask` is a soft gate for an
+operator-in-the-loop — in HTTP mode the bearer token is the only
+credential, so anyone holding it can approve; on a public deploy the
+dangerous tools should stay `deny` unless you deliberately relax them.
+
+**Policy file.** `~/.config/forge-anything/policy.json` when it
+exists; `--policy <file>` or `FORGE_MCP_POLICY` points at a different
+one. Shape: `{"default": "ask", "tools": {"shell": "deny"}}`. A
+missing file means the mode defaults. A present but malformed file
+fails startup (fail closed). An unknown tool name is warned and
+ignored, so rules can be pre-written for tools that do not exist yet.
+The policy is read once at startup; restart the server to apply a
+change. The effective verdict is per-tool override, then the file's
+`default`, then the mode default.
+
+**Approvals.** An `ask` call does not run: it is queued
+(`~/.config/forge-anything/approvals.json`, mode 0600) and the call
+returns an error naming the approval id. Use the `security` tool:
+`op list` shows pending approvals and the last 10 decided (arguments
+and results redacted); `op approve` with `id` replays the queued call
+and returns its result; `op deny` refuses it. Approving re-checks the
+policy — if the tool is now `deny`, the approval is refused. Pending
+approvals expire after 1 hour. A nested call inside an approved
+`execute` is still gated on its own, so an approved batch cannot
+smuggle a denied tool.
+
+**Undo.** Before `write`, `edit`, `patch`, `artifact`, `plan`,
+`memory-retain`, and `image-generate`/`video-generate` (when their
+output file already exists) write, the server snapshots the target
+file's current bytes — or an "absent" marker — under
+`~/.config/forge-anything/snapshots/` (directory 0700, files 0600;
+the last 50 snapshots are kept). `security` op `snapshots` lists
+them; op `undo` with `id` restores the bytes (or deletes the file,
+when it was absent) and returns a new snapshot id, so an undo can
+itself be undone. Shell commands cannot be undone — no snapshot can
+undo arbitrary side effects — and `scaffold`/`company_import` (bulk
+multi-file creates) are excluded.
+
+**Rate limits.** In memory, per tool, per minute, process-wide:
+60 calls by default; 10 for `shell`, `automation`, `execute`,
+`image-generate`, `video-generate`, `webfetch`; 30 for `websearch`.
+The `security` tool is exempt, so the operator can always reach
+approvals and undo. A denied call does not consume quota; a queued
+call counts once, at queue time. A tripped limit errors naming the
+tool and its limit. There is no per-client limit: the transports
+carry no client identity to key one on.
+
+**Redaction.** Every tool result, success or error, is redacted
+before it is returned: `Bearer` tokens, `sk-` / `sk-proj-` keys,
+GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`,
+`github_pat_`), AWS key ids (`AKIA...`), Slack tokens (`xox[baprs]-`),
+whole private-key blocks, and the server's own bearer token by exact
+value in HTTP mode. Redaction is lossy by design: reading your own
+`.env` through MCP comes back with the values hidden — read secrets
+outside MCP. Approval entries store arguments and results redacted.
 
 ## Image and video
 
@@ -348,7 +430,7 @@ printf '%s\n' \
 ```
 
 The reply to id 2 carries a `tools` array. Count the `"name"` entries
-in it: **43**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+in it: **48**. The end-to-end tests in `crates/forge/tests/mcp.rs`
 drive the same session (initialize, tools/list, a call for every tool,
 ping, an unknown method, a notification) and must pass with 0 failures:
 

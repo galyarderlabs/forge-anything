@@ -20,10 +20,11 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (43): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! Tools (48): the Forge tools (`list_skills`, `read_skill`, `read_command`,
 //! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
-//! with `session-interrupt` and `task-status`), web tools (`webfetch`, `websearch`,
+//! with `session-interrupt` and `task-status`), background jobs (`start-job`,
+//! `get-job-output`, `list-jobs`, `stop-job`), web tools (`webfetch`, `websearch`,
 //! `image-generate`, `video-generate` — the last two need an API key),
 //! browser tools (`browser-open`, `browser-click`, `browser-type`,
 //! `browser-read`, `browser-screenshot`, `browser-close` — these drive a
@@ -31,7 +32,9 @@
 //! binary at runtime),
 //! and the workflow tools (`skill`, `subagent`, `todo`, `question`,
 //! `session-search`, `forge`, `mcp-events`, `mcp-resource`, `artifact`,
-//! `automation`, `machine`, `lsp`, `plan`, `execute`).
+//! `automation`, `machine`, `lsp`, `plan`, `execute`), plus `security`,
+//! the operator control plane for the security layer (approvals, undo,
+//! policy).
 //!
 //! The server is local only by default: it never listens on a port. The
 //! web tools fetch through the local `curl` binary, and the image/video
@@ -101,6 +104,8 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut port: u16 = crate::http::DEFAULT_PORT;
     let mut token_arg: Option<String> = None;
     let mut public_url: Option<String> = None;
+    let mut policy_arg: Option<PathBuf> = None;
+    let mut public_flag = false;
     let mut media = MediaConfig::default();
     let mut i = 0;
     while i < args.len() {
@@ -111,6 +116,17 @@ pub fn run(args: &[String]) -> ExitCode {
                 return ExitCode::from(0);
             }
             "--http" => http = true,
+            "--public" => public_flag = true,
+            "--policy" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => policy_arg = Some(PathBuf::from(v)),
+                    None => {
+                        eprintln!("forge-anything mcp: --policy needs a value (see --help)");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
             "--source" => {
                 i += 1;
                 match args.get(i) {
@@ -187,6 +203,9 @@ pub fn run(args: &[String]) -> ExitCode {
             _ if arg.starts_with("--source=") => {
                 source_arg = Some(PathBuf::from(arg.trim_start_matches("--source=")));
             }
+            _ if arg.starts_with("--policy=") => {
+                policy_arg = Some(PathBuf::from(arg.trim_start_matches("--policy=")));
+            }
             _ if arg.starts_with("--port=") => {
                 match arg.trim_start_matches("--port=").parse::<u16>() {
                     Ok(p) => port = p,
@@ -237,45 +256,73 @@ pub fn run(args: &[String]) -> ExitCode {
     // item as an error instead.
     let layers = rs_source::resolve_layers(source_arg.as_deref());
 
-    let server = Server::new(layers, media);
+    // Public mode decides the policy defaults (reads allow, mutations
+    // ask, dangerous deny). It is `--public`, or a public URL being
+    // advertised (what `deploy` passes), or HTTP bound to a
+    // non-loopback address. Local mode (stdio, or loopback HTTP) allows
+    // everything, exactly the server's behaviour before this layer.
+    let public = public_flag || public_url.is_some() || (http && !is_loopback_host(&host));
+    let (policy, policy_warnings) =
+        match crate::security::Policy::load(policy_arg.as_deref(), public) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                eprintln!("forge-anything mcp: {e}");
+                return ExitCode::from(1);
+            }
+        };
+    for warning in &policy_warnings {
+        eprintln!("forge-anything mcp: {warning}");
+    }
+
+    // HTTP mode always needs a bearer token: the tools can read and
+    // write files and run shell commands, so an unauthenticated
+    // endpoint would hand the machine to anyone who reaches it.
+    // The token comes from --auth-token, FORGE_MCP_TOKEN, or the
+    // saved file; when there is none at all the CLI generates one
+    // and saves it, so the operator never makes a token by hand.
+    // The token is resolved before the server is built so the
+    // security layer can redact its exact value from tool output.
+    let mut token: Option<String> = None;
     if http {
-        // HTTP mode always needs a bearer token: the tools can read and
-        // write files and run shell commands, so an unauthenticated
-        // endpoint would hand the machine to anyone who reaches it.
-        // The token comes from --auth-token, FORGE_MCP_TOKEN, or the
-        // saved file; when there is none at all the CLI generates one
-        // and saves it, so the operator never makes a token by hand.
-        let token = match token_arg
-            .or_else(|| std::env::var("FORGE_MCP_TOKEN").ok())
-            .filter(|t| !t.trim().is_empty())
-        {
-            Some(t) => t,
-            None => match crate::token::mcp_token_path()
-                .and_then(|p| crate::token::load_or_generate_token(&p))
+        token = Some(
+            match token_arg
+                .or_else(|| std::env::var("FORGE_MCP_TOKEN").ok())
+                .filter(|t| !t.trim().is_empty())
             {
-                Ok((t, generated)) => {
-                    if generated {
-                        if let Ok(p) = crate::token::mcp_token_path() {
+                Some(t) => t,
+                None => match crate::token::mcp_token_path()
+                    .and_then(|p| crate::token::load_or_generate_token(&p))
+                {
+                    Ok((t, generated)) => {
+                        if generated {
+                            if let Ok(p) = crate::token::mcp_token_path() {
+                                eprintln!(
+                                    "forge-anything mcp: generated a bearer token, saved in {}:",
+                                    p.display()
+                                );
+                                eprintln!("{t}");
+                            }
+                        } else if let Ok(p) = crate::token::mcp_token_path() {
                             eprintln!(
-                                "forge-anything mcp: generated a bearer token, saved in {}:",
+                                "forge-anything mcp: using the saved bearer token in {}",
                                 p.display()
                             );
-                            eprintln!("{t}");
                         }
-                    } else if let Ok(p) = crate::token::mcp_token_path() {
-                        eprintln!(
-                            "forge-anything mcp: using the saved bearer token in {}",
-                            p.display()
-                        );
+                        t
                     }
-                    t
-                }
-                Err(e) => {
-                    eprintln!("forge-anything mcp: cannot get a bearer token: {e}");
-                    return ExitCode::from(1);
-                }
+                    Err(e) => {
+                        eprintln!("forge-anything mcp: cannot get a bearer token: {e}");
+                        return ExitCode::from(1);
+                    }
+                },
             },
-        };
+        );
+    }
+    let security =
+        crate::security::Security::new(policy, crate::token::config_dir().ok(), token.clone());
+    let server = Server::with_security(layers, media, security);
+    if http {
+        let token = token.expect("HTTP mode resolves a token above");
         return crate::http::serve_http(
             std::sync::Arc::new(server),
             &host,
@@ -288,11 +335,28 @@ pub fn run(args: &[String]) -> ExitCode {
     ExitCode::from(0)
 }
 
+/// A loopback listen address: HTTP bound here is local mode, not public.
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "::1" | "[::1]" | "localhost")
+}
+
 impl Server {
+    /// Test-only constructor: the production path (`run`) loads the
+    /// policy and builds through `with_security`.
+    #[cfg(test)]
     pub(crate) fn new(layers: rs_source::Layers, media: MediaConfig) -> Self {
+        Self::with_security(layers, media, crate::security::Security::default_local())
+    }
+
+    pub(crate) fn with_security(
+        layers: rs_source::Layers,
+        media: MediaConfig,
+        security: crate::security::Security,
+    ) -> Self {
         Server {
             layers,
             media,
+            security,
             state: Arc::new(Mutex::new(State::default())),
         }
     }
@@ -301,6 +365,7 @@ impl Server {
 pub(crate) struct Server {
     layers: rs_source::Layers,
     media: MediaConfig,
+    security: crate::security::Security,
     state: Arc<Mutex<State>>,
 }
 
@@ -396,8 +461,8 @@ impl MediaConfig {
     }
 }
 
-/// Mutable server state: the todo list, running shell tasks, the
-/// event log, and the browser session. Held behind one mutex; no thread
+/// Mutable server state: the todo list, running shell tasks, background
+/// jobs, the event log, and the browser session. Held behind one mutex; no thread
 /// ever holds it while waiting on a child process or on browser work —
 /// the browser tools clone the session out, drop the lock, then run.
 struct State {
@@ -405,6 +470,8 @@ struct State {
     next_todo: u64,
     tasks: HashMap<u64, TaskState>,
     next_task: u64,
+    jobs: HashMap<u64, JobState>,
+    next_job: u64,
     events: Vec<String>,
     started: Instant,
     browser: Option<BrowserSession>,
@@ -417,6 +484,8 @@ impl Default for State {
             next_todo: 1,
             tasks: HashMap::new(),
             next_task: 1,
+            jobs: HashMap::new(),
+            next_job: 1,
             events: Vec::new(),
             started: Instant::now(),
             browser: None,
@@ -464,6 +533,75 @@ enum TaskState {
         stdout: String,
         stderr: String,
     },
+}
+
+/// A background job: the same Running/Done shape as an async shell task,
+/// plus the label, the command, the log file the child's output goes to,
+/// and when it started. The log file (not the pipes) is what makes the
+/// output readable while the job runs.
+enum JobState {
+    Running {
+        child: Child,
+        log: PathBuf,
+        label: String,
+        command: String,
+        started: Instant,
+    },
+    Done {
+        code: Option<i32>,
+        log: PathBuf,
+        label: String,
+        command: String,
+        started: Instant,
+    },
+}
+
+impl JobState {
+    fn status(&self) -> String {
+        match self {
+            JobState::Running { .. } => "running".to_string(),
+            JobState::Done { code, .. } => match code {
+                Some(c) => format!("done (exit {c})"),
+                None => "done (signal)".to_string(),
+            },
+        }
+    }
+
+    fn log(&self) -> &Path {
+        match self {
+            JobState::Running { log, .. } | JobState::Done { log, .. } => log,
+        }
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            JobState::Running { label, .. } | JobState::Done { label, .. } => label,
+        }
+    }
+
+    fn command(&self) -> &str {
+        match self {
+            JobState::Running { command, .. } | JobState::Done { command, .. } => command,
+        }
+    }
+
+    fn elapsed_secs(&self) -> u64 {
+        match self {
+            JobState::Running { started, .. } | JobState::Done { started, .. } => {
+                started.elapsed().as_secs()
+            }
+        }
+    }
+}
+
+/// Maximum jobs kept in the registry. Past this, starting a job evicts
+/// the oldest finished one (its log file stays on disk); running jobs
+/// are never evicted.
+const MAX_JOBS: usize = 100;
+
+/// The directory background-job log files live in, under the temp dir.
+fn jobs_dir() -> PathBuf {
+    std::env::temp_dir().join("forge-jobs")
 }
 
 impl Server {
@@ -595,9 +733,60 @@ impl Server {
         }
     }
 
-    /// Dispatch one tool call by name. `execute` calls this too, one level
-    /// deep (a nested `execute` is rejected).
+    /// Dispatch one tool call by name, through the security layer.
+    /// `execute` calls this too, one level deep (a nested `execute` is
+    /// rejected), so nested calls are gated one by one. The `security`
+    /// tool is the control plane: it always runs, and it is exempt
+    /// from the rate limit, so the operator can always reach approvals
+    /// and undo. An unknown tool skips the gate and errors in the
+    /// dispatch, as before.
     fn call_tool(&self, name: &str, args: &Json) -> Result<String, String> {
+        if name == "security" {
+            return self.tool_security(args);
+        }
+        self.gate(name, args)?;
+        self.dispatch_tool(name, args)
+    }
+
+    /// The security gate, shared by `call_tool` and `call_tool_outcome`
+    /// (so `browser-screenshot`, which needs the image outcome, is gated
+    /// the same way as every other tool). Returns Ok to proceed with the
+    /// call. `deny` refuses at once; `ask` queues the call — counting
+    /// rate quota once, at queue time — and refuses with the approval
+    /// id; `allow` rate-checks and proceeds. The approve replay calls
+    /// `dispatch_tool` directly, so it is not gated (and not counted)
+    /// again: the call already counted when it was queued.
+    fn gate(&self, name: &str, args: &Json) -> Result<(), String> {
+        if !is_known_tool(name) {
+            return Ok(());
+        }
+        match self.security.policy.verdict(name) {
+            crate::security::Verdict::Deny => Err(format!(
+                "{name} is denied by policy ({})",
+                self.security.policy.verdict_source(name)
+            )),
+            crate::security::Verdict::Ask => {
+                // A queued call counts once, at queue time: without this
+                // check a flood of ask-gated mutations would bypass the
+                // per-tool rate limit entirely.
+                self.security.rate.check(name)?;
+                let id = self.security.approvals.queue(name, args)?;
+                Err(format!(
+                    "approval required: {name} is ask-gated by policy ({}); queued as approval #{id} — approve it with the security tool (op approve, id {id})",
+                    self.security.policy.verdict_source(name)
+                ))
+            }
+            crate::security::Verdict::Allow => self.security.rate.check(name),
+        }
+    }
+
+    /// The ungated dispatch: one match arm per tool. The approve
+    /// replay calls this directly (after re-checking the policy is not
+    /// `deny`), so an approved call runs exactly once, with snapshots
+    /// and redaction still applied — but a nested call inside an
+    /// approved `execute` still goes through `call_tool`, so an
+    /// approved batch cannot smuggle a denied tool.
+    fn dispatch_tool(&self, name: &str, args: &Json) -> Result<String, String> {
         match name {
             "list_skills" => self.list_skills(),
             "read_skill" => self.read_skill(arg_str(args, "name")),
@@ -616,6 +805,10 @@ impl Server {
             "shell" => self.tool_shell(args),
             "session-interrupt" => self.tool_session_interrupt(args),
             "task-status" => self.tool_task_status(args),
+            "start-job" => self.tool_start_job(args),
+            "get-job-output" => self.tool_get_job_output(args),
+            "list-jobs" => self.tool_list_jobs(args),
+            "stop-job" => self.tool_stop_job(args),
             "webfetch" => self.tool_webfetch(args),
             "websearch" => self.tool_websearch(args),
             "image-generate" => self.tool_image_generate(args),
@@ -656,6 +849,9 @@ impl Server {
     /// part of every tool.
     fn call_tool_outcome(&self, name: &str, args: &Json) -> Result<ToolOutcome, String> {
         if name == "browser-screenshot" {
+            // Gated like every other tool (deny / ask / allow + rate
+            // limit); only the outcome shape differs (image content).
+            self.gate(name, args)?;
             return self.tool_browser_screenshot(args);
         }
         self.call_tool(name, args).map(ToolOutcome::Text)
@@ -666,7 +862,9 @@ impl Server {
     /// JSON-RPC error, so the client can show the message.) An image
     /// outcome carries the PNG as `image` content first, then the text
     /// (the saved file path) as the fallback, the same shape as
-    /// `image-generate`'s saved-path text.
+    /// `image-generate`'s saved-path text. Both arms are redacted:
+    /// secrets must not leak into agent context, logs, or chat
+    /// transcripts through a tool result — success or error.
     fn tool_result(&self, outcome: Result<ToolOutcome, String>) -> Json {
         match outcome {
             Ok(ToolOutcome::Text(text)) => json::obj(vec![
@@ -674,7 +872,7 @@ impl Server {
                     "content",
                     Json::Arr(vec![json::obj(vec![
                         ("type", Json::Str("text".to_string())),
-                        ("text", Json::Str(text)),
+                        ("text", Json::Str(self.security.redact(&text))),
                     ])]),
                 ),
                 ("isError", Json::Bool(false)),
@@ -690,7 +888,7 @@ impl Server {
                         ]),
                         json::obj(vec![
                             ("type", Json::Str("text".to_string())),
-                            ("text", Json::Str(text)),
+                            ("text", Json::Str(self.security.redact(&text))),
                         ]),
                     ]),
                 ),
@@ -701,7 +899,7 @@ impl Server {
                     "content",
                     Json::Arr(vec![json::obj(vec![
                         ("type", Json::Str("text".to_string())),
-                        ("text", Json::Str(message)),
+                        ("text", Json::Str(self.security.redact(&message))),
                     ])]),
                 ),
                 ("isError", Json::Bool(true)),
@@ -913,6 +1111,16 @@ impl Server {
         Ok(lines[start..end].join("\n"))
     }
 
+    /// Snapshot a file's current bytes before a mutation, so `security`
+    /// op `undo` can restore them. A snapshot that cannot be taken
+    /// blocks the mutation: fail closed, so a file is never rewritten
+    /// without a way back. Without a state dir snapshots are disabled
+    /// and this is a no-op.
+    fn snapshot_before(&self, tool: &str, path: &Path) -> Result<(), String> {
+        let _ = self.security.snapshots.snapshot(tool, path)?;
+        Ok(())
+    }
+
     /// `write`: create or replace a file with the given text. Parent
     /// directories are created when missing.
     fn tool_write(&self, args: &Json) -> Result<String, String> {
@@ -924,6 +1132,7 @@ impl Server {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create '{}': {e}", parent.display()))?;
         }
+        self.snapshot_before("write", &full)?;
         fs::write(&full, &content)
             .map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
         Ok(format!(
@@ -957,6 +1166,7 @@ impl Server {
             ));
         }
         let out = text.replacen(&old, &new, 1);
+        self.snapshot_before("edit", &full)?;
         fs::write(&full, &out).map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
         Ok(format!("edited '{}'", full.display()))
     }
@@ -999,6 +1209,9 @@ impl Server {
                 Some(i) => pending[i].1 = out,
                 None => pending.push((full, out)),
             }
+        }
+        for (full, _out) in &pending {
+            self.snapshot_before("patch", full)?;
         }
         for (full, out) in &pending {
             fs::write(full, out).map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
@@ -1247,6 +1460,271 @@ impl Server {
         }
     }
 
+    // -- Background jobs ----------------------------------------------------
+    //
+    // Long shell commands with a log tail: `start-job` runs one in the
+    // background and returns a job id at once; the child's stdout and
+    // stderr go to a log file under the temp dir, so `get-job-output`
+    // reads live output while the job runs and the output stays
+    // readable after it finishes or is stopped. Unlike `shell` async
+    // tasks (whose output only appears when done, and which
+    // `session-interrupt` removes), jobs keep their log. Jobs live in
+    // memory only and do not survive a server restart.
+
+    /// `start-job`: start a long-running shell command in the
+    /// background, non-blocking. Runs `<shell> -c <command>` (default
+    /// shell `sh`, like `shell`), in `cwd` when given, with stdout and
+    /// stderr redirected to a log file. Returns the job id and the log
+    /// path at once.
+    fn tool_start_job(&self, args: &Json) -> Result<String, String> {
+        let command =
+            arg_str(args, "command").ok_or("start-job needs a 'command' argument (string)")?;
+        let shell = arg_str(args, "shell").unwrap_or_else(|| "sh".to_string());
+        let label = arg_str(args, "label").unwrap_or_else(|| command.clone());
+        let cwd = arg_str(args, "cwd");
+        if let Some(dir) = &cwd {
+            if !Path::new(dir).is_dir() {
+                return Err(format!("start-job cwd '{dir}' is not a directory"));
+            }
+        }
+        let dir = jobs_dir();
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("cannot create job log dir '{}': {e}", dir.display()))?;
+        // Take the next id and make room first, so a start past the
+        // cap evicts the oldest finished job instead of failing when
+        // one can go. All running means no room: that errors.
+        let id = {
+            let mut locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            if locked.jobs.len() >= MAX_JOBS {
+                let oldest_done = locked
+                    .jobs
+                    .iter()
+                    .filter(|(_, job)| matches!(job, JobState::Done { .. }))
+                    .map(|(id, _)| *id)
+                    .min();
+                match oldest_done {
+                    Some(old) => {
+                        locked.jobs.remove(&old);
+                    }
+                    None => {
+                        return Err(format!(
+                            "too many running jobs ({MAX_JOBS}); stop one with stop-job first"
+                        ));
+                    }
+                }
+            }
+            let id = locked.next_job;
+            locked.next_job += 1;
+            id
+        };
+        // The server pid is in the log name so two servers running at
+        // once never share (or truncate) each other's logs.
+        let log_path = dir.join(format!("job-{id}-{}.log", std::process::id()));
+        let log_file = fs::File::create(&log_path)
+            .map_err(|e| format!("cannot create job log '{}': {e}", log_path.display()))?;
+        let log_clone = log_file
+            .try_clone()
+            .map_err(|e| format!("cannot open job log '{}': {e}", log_path.display()))?;
+        let mut cmd = Command::new(&shell);
+        cmd.arg("-c")
+            .arg(&command)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log_file))
+            .stderr(Stdio::from(log_clone));
+        if let Some(dir) = &cwd {
+            cmd.current_dir(dir);
+        }
+        let child = cmd.spawn().map_err(|e| format!("cannot start job: {e}"))?;
+        {
+            let mut locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            locked.jobs.insert(
+                id,
+                JobState::Running {
+                    child,
+                    log: log_path.clone(),
+                    label: label.clone(),
+                    command: command.clone(),
+                    started: Instant::now(),
+                },
+            );
+        }
+        // Hand the wait to a background thread, like the async shell
+        // watcher: poll until the child exits, then record the exit
+        // code. The log file already holds the output, so nothing is
+        // drained here.
+        let state = Arc::clone(&self.state);
+        std::thread::spawn(move || {
+            let code = loop {
+                let step: Option<Option<i32>> = {
+                    let mut locked = match state.lock() {
+                        Ok(l) => l,
+                        Err(_) => return,
+                    };
+                    match locked.jobs.get_mut(&id) {
+                        Some(JobState::Running { child, .. }) => match child.try_wait() {
+                            Ok(Some(status)) => Some(status.code()),
+                            Ok(None) => None,
+                            Err(_) => Some(None),
+                        },
+                        _ => return,
+                    }
+                };
+                match step {
+                    Some(code) => break code,
+                    None => std::thread::sleep(std::time::Duration::from_millis(50)),
+                }
+            };
+            if let Ok(mut locked) = state.lock() {
+                if let Some(slot) = locked.jobs.get_mut(&id) {
+                    if let JobState::Running {
+                        log,
+                        label,
+                        command,
+                        started,
+                        ..
+                    } = &*slot
+                    {
+                        *slot = JobState::Done {
+                            code,
+                            log: log.clone(),
+                            label: label.clone(),
+                            command: command.clone(),
+                            started: *started,
+                        };
+                    }
+                }
+            }
+        });
+        Ok(format!(
+            "job {id} started: {label}\nlog: {}",
+            log_path.display()
+        ))
+    }
+
+    /// `get-job-output`: the status and recent output of a background
+    /// job (read-only). Reads the job's log file and returns the last
+    /// `tail` lines (default 50, max 500), while the job runs and after
+    /// it finishes.
+    fn tool_get_job_output(&self, args: &Json) -> Result<String, String> {
+        let id =
+            arg_i64(args, "job_id").ok_or("get-job-output needs a 'job_id' argument (integer)")?;
+        let tail = arg_i64(args, "tail").unwrap_or(50).clamp(0, 500) as usize;
+        let (status, label, command, log) = {
+            let locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            match locked.jobs.get(&(id as u64)) {
+                Some(job) => (
+                    job.status(),
+                    job.label().to_string(),
+                    job.command().to_string(),
+                    job.log().to_path_buf(),
+                ),
+                None => return Err(format!("no job {id}")),
+            }
+        };
+        let bytes = fs::read(&log)
+            .map_err(|e| format!("cannot read job {id} log '{}': {e}", log.display()))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<&str> = text.lines().collect();
+        let start = lines.len().saturating_sub(tail);
+        Ok(format!(
+            "job {id} ({status}): {label}\ncommand: {command}\nlog: {}\n--- last {tail} lines ---\n{}",
+            log.display(),
+            lines[start..].join("\n")
+        ))
+    }
+
+    /// `list-jobs`: the background jobs (recent and running), one line
+    /// per job: id, status, label, command, elapsed seconds, log path.
+    /// Read-only; `no jobs` when empty.
+    fn tool_list_jobs(&self, _args: &Json) -> Result<String, String> {
+        let locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        if locked.jobs.is_empty() {
+            return Ok("no jobs".to_string());
+        }
+        let mut ids: Vec<u64> = locked.jobs.keys().copied().collect();
+        ids.sort_unstable();
+        let lines: Vec<String> = ids
+            .iter()
+            .filter_map(|id| {
+                locked.jobs.get(id).map(|job| {
+                    let command = job.command();
+                    let shown = if command.chars().count() > 80 {
+                        format!("{}...", command.chars().take(77).collect::<String>())
+                    } else {
+                        command.to_string()
+                    };
+                    format!(
+                        "{id} [{}] {} — {} ({}s, log: {})",
+                        job.status(),
+                        job.label(),
+                        shown,
+                        job.elapsed_secs(),
+                        job.log().display()
+                    )
+                })
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+
+    /// `stop-job`: stop a running background job by id. Kills the shell
+    /// process (`Child::kill`, the same portable primitive
+    /// `session-interrupt` uses) and keeps the entry as finished, so
+    /// the log stays readable with `get-job-output`.
+    fn tool_stop_job(&self, args: &Json) -> Result<String, String> {
+        let id = arg_i64(args, "job_id").ok_or("stop-job needs a 'job_id' argument (integer)")?;
+        let key = id as u64;
+        let mut locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        match locked.jobs.get_mut(&key) {
+            Some(JobState::Running { child, .. }) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            Some(JobState::Done { code, .. }) => {
+                return Ok(format!(
+                    "job {id} already finished (exit {})",
+                    code.map(|c| c.to_string())
+                        .unwrap_or_else(|| "signal".to_string())
+                ));
+            }
+            None => return Err(format!("no job {id}")),
+        }
+        if let Some(slot) = locked.jobs.get_mut(&key) {
+            if let JobState::Running {
+                log,
+                label,
+                command,
+                started,
+                ..
+            } = &*slot
+            {
+                *slot = JobState::Done {
+                    code: None,
+                    log: log.clone(),
+                    label: label.clone(),
+                    command: command.clone(),
+                    started: *started,
+                };
+            }
+        }
+        Ok(format!("job {id} stopped"))
+    }
+
     // -- Web tools (through the local `curl` binary) ------------------------
 
     /// `webfetch`: fetch one URL as text. Only http(s) URLs. The body is
@@ -1328,6 +1806,7 @@ impl Server {
             .unwrap_or_else(|| temp_file("forge-image", "png"));
         if let Some(b64) = data.get("b64_json").and_then(Json::as_str) {
             let bytes = base64_decode(b64)?;
+            self.snapshot_before("image-generate", &output)?;
             fs::write(&output, &bytes)
                 .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
             return Ok(format!(
@@ -1343,6 +1822,7 @@ impl Server {
                     "image-generate: failed to download the image (curl exit {code})"
                 ));
             }
+            self.snapshot_before("image-generate", &output)?;
             fs::write(&output, body.as_bytes())
                 .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
             return Ok(format!(
@@ -1422,6 +1902,7 @@ impl Server {
         let output = arg_str(args, "output")
             .map(|o| absolutize(&o))
             .unwrap_or_else(|| temp_file("forge-video", "mp4"));
+        self.snapshot_before("video-generate", &output)?;
         fs::write(&output, &bytes)
             .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
         Ok(format!(
@@ -2135,6 +2616,7 @@ impl Server {
             None => self.project_dir().join("MEMORY.md"),
         };
         let bullet = format!("- {}: {content}\n", today_local());
+        self.snapshot_before("memory-retain", &target)?;
         if !target.exists() {
             // Only the project MEMORY.md is created, with a one-line
             // header naming it as the project memory; an agent's
@@ -2266,15 +2748,20 @@ impl Server {
 
     /// `artifact`: write a durable output file (a report, a note, a
     /// generated doc) and return its path. `path` is relative to the
-    /// working directory; `content` is the file text.
+    /// working directory; `content` is the file text. It goes through
+    /// `call_tool`, not straight to `tool_write`, so the policy gate
+    /// and the undo snapshot apply exactly as they do to `write`.
     fn tool_artifact(&self, args: &Json) -> Result<String, String> {
         let path = arg_str(args, "path").ok_or("artifact needs a 'path' argument (string)")?;
         let content =
             arg_str(args, "content").ok_or("artifact needs a 'content' argument (string)")?;
-        self.tool_write(&json::obj(vec![
-            ("path", Json::Str(path)),
-            ("content", Json::Str(content)),
-        ]))
+        self.call_tool(
+            "write",
+            &json::obj(vec![
+                ("path", Json::Str(path)),
+                ("content", Json::Str(content)),
+            ]),
+        )
     }
 
     /// `automation`: run a script file (a `.sh` in the source checkout
@@ -2296,7 +2783,9 @@ impl Server {
                 pairs.push(("timeout".to_string(), Json::Num(t as f64)));
             }
         }
-        self.tool_shell(&call)
+        // Through `call_tool`, not straight to `tool_shell`: automation
+        // must not smuggle a shell call past the policy gate.
+        self.call_tool("shell", &call)
     }
 
     /// `machine`: this machine's facts: OS, architecture, working
@@ -2464,6 +2953,7 @@ impl Server {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create '{}': {e}", parent.display()))?;
         }
+        self.snapshot_before("plan", &path)?;
         fs::write(&path, &out).map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
         Ok(format!("wrote plan to '{}'", path.display()))
     }
@@ -2490,6 +2980,126 @@ impl Server {
             }
         }
         Ok(results.join("\n---\n"))
+    }
+
+    /// `security`: the operator control plane for the security layer.
+    /// Ops: `list` (pending approvals, then the last 10 decided),
+    /// `approve` (needs `id`: replays the queued call),
+    /// `deny` (needs `id`), `snapshots` (lists undo snapshots),
+    /// `undo` (needs `id`: restores a file's snapshotted bytes),
+    /// `policy` (the effective policy). This tool always runs and is
+    /// rate-limit exempt: the operator must always reach approvals
+    /// and undo. Arguments and results in `list` are redacted, so a
+    /// secret queued in an argument cannot leak through the queue.
+    fn tool_security(&self, args: &Json) -> Result<String, String> {
+        let op = arg_str(args, "op").ok_or(
+            "security needs an 'op' argument (list, approve, deny, snapshots, undo, or policy)",
+        )?;
+        match op.as_str() {
+            "list" => {
+                let entries = self.security.approvals.list();
+                if entries.is_empty() {
+                    return Ok("no approvals yet".to_string());
+                }
+                let mut lines = Vec::new();
+                for e in &entries {
+                    let mut line = format!(
+                        "#{} {} {} {}",
+                        e.id,
+                        e.tool,
+                        e.status.as_str(),
+                        crate::security::ago(e.created_ms)
+                    );
+                    if self.security.approvals.is_expired(e) {
+                        line.push_str(" (expired)");
+                    }
+                    line.push_str(&format!(
+                        "\n  args: {}",
+                        self.security.redact(&e.arguments.to_string_compact())
+                    ));
+                    if let Some(result) = &e.result {
+                        line.push_str(&format!("\n  result: {}", self.security.redact(result)));
+                    }
+                    lines.push(line);
+                }
+                Ok(lines.join("\n"))
+            }
+            "approve" => {
+                let id = arg_i64(args, "id")
+                    .ok_or("security approve needs an 'id' argument (integer: the approval id)")?;
+                let entry = self
+                    .security
+                    .approvals
+                    .get(id as u64)
+                    .ok_or_else(|| format!("no approval #{id}"))?;
+                if entry.status != crate::security::ApprovalStatus::Pending {
+                    return Err(format!(
+                        "approval #{id} is already {}",
+                        entry.status.as_str()
+                    ));
+                }
+                if self.security.approvals.is_expired(&entry) {
+                    return Err(format!(
+                        "approval #{id} expired (pending approvals last 1 hour); the call was never run"
+                    ));
+                }
+                if self.security.policy.verdict(&entry.tool) == crate::security::Verdict::Deny {
+                    return Err(format!(
+                        "approval #{id} refused: {} is now denied by policy",
+                        entry.tool
+                    ));
+                }
+                // Claim first, so two approvers cannot both replay the
+                // same call; then replay and record the outcome.
+                self.security.approvals.claim(entry.id)?;
+                let outcome = self.dispatch_tool(&entry.tool, &entry.arguments);
+                let result = match &outcome {
+                    Ok(text) => text.clone(),
+                    Err(msg) => msg.clone(),
+                };
+                let _ = self.security.approvals.set_result(entry.id, result);
+                outcome.map(|text| format!("approved #{id}: {} executed\n{text}", entry.tool))
+            }
+            "deny" => {
+                let id = arg_i64(args, "id")
+                    .ok_or("security deny needs an 'id' argument (integer: the approval id)")?;
+                let entry = self.security.approvals.decide(
+                    id as u64,
+                    crate::security::ApprovalStatus::Denied,
+                    None,
+                )?;
+                Ok(format!("denied #{}: {}", entry.id, entry.tool))
+            }
+            "snapshots" => {
+                let entries = self.security.snapshots.list();
+                if entries.is_empty() {
+                    return Ok("no snapshots yet".to_string());
+                }
+                Ok(entries
+                    .iter()
+                    .map(|e| {
+                        format!(
+                            "#{} {} {} {}",
+                            e.id,
+                            e.tool,
+                            e.path,
+                            crate::security::ago(e.created_ms)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            "undo" => {
+                let id = arg_i64(args, "id")
+                    .ok_or("security undo needs an 'id' argument (integer: the snapshot id)")?;
+                let (path, new_id) = self.security.snapshots.undo(id as u64)?;
+                Ok(format!("restored '{path}' (undo snapshot #{new_id})"))
+            }
+            "policy" => Ok(self.security.policy.describe()),
+            _ => Err(format!(
+                "unknown security op '{op}' (list, approve, deny, snapshots, undo, policy)"
+            )),
+        }
     }
 }
 
@@ -2999,6 +3609,10 @@ const TOOL_NAMES: &[&str] = &[
     "shell",
     "session-interrupt",
     "task-status",
+    "start-job",
+    "get-job-output",
+    "list-jobs",
+    "stop-job",
     "webfetch",
     "websearch",
     "image-generate",
@@ -3025,9 +3639,16 @@ const TOOL_NAMES: &[&str] = &[
     "lsp",
     "plan",
     "execute",
+    "security",
 ];
 
-/// The `tools/list` payload: all 43 tools with their input schemas.
+/// Whether a name is a tool this server carries (`TOOL_NAMES`), for
+/// the policy file's unknown-name warnings.
+pub(crate) fn is_known_tool(name: &str) -> bool {
+    TOOL_NAMES.contains(&name)
+}
+
+/// The `tools/list` payload: all 48 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -3298,6 +3919,50 @@ fn tools_list() -> Json {
             "The state of an async shell task (running, or done with its exit code, stdout, and stderr).",
             vec![("task_id", int_prop("The task id from an async shell call."))],
             vec!["task_id"],
+        ),
+        tool(
+            "start-job",
+            "Start a long-running shell command in the background and return a job id at once (non-blocking). The command runs as <shell> -c <command> (default shell sh) with stdout and stderr written to a log file under the temp dir; read the log with get-job-output, list jobs with list-jobs, stop one with stop-job. Jobs live in memory only and do not survive a server restart. For a command that must finish before you continue, use shell instead.",
+            vec![
+                ("command", str_prop("The command to run.")),
+                (
+                    "shell",
+                    str_prop("The shell to run it through (default sh). Invoked with -c."),
+                ),
+                (
+                    "cwd",
+                    str_prop("The directory to run in (default: the server's working directory)."),
+                ),
+                (
+                    "label",
+                    str_prop("A display name for the job (default: the command)."),
+                ),
+            ],
+            vec!["command"],
+        ),
+        tool(
+            "get-job-output",
+            "The status and recent output of a background job (read-only): its log tail while it runs and after it finishes. Needs job_id.",
+            vec![
+                ("job_id", int_prop("The job id from a start-job call.")),
+                (
+                    "tail",
+                    int_prop("How many of the last log lines to return (default 50, max 500)."),
+                ),
+            ],
+            vec!["job_id"],
+        ),
+        tool(
+            "list-jobs",
+            "List the background jobs (recent and running): one line per job with its id, status, label, command, elapsed seconds, and log path. Read-only.",
+            vec![],
+            vec![],
+        ),
+        tool(
+            "stop-job",
+            "Stop a running background job by id (kills the shell process; its log stays readable with get-job-output). Needs job_id.",
+            vec![("job_id", int_prop("The job id from a start-job call."))],
+            vec!["job_id"],
         ),
         tool(
             "webfetch",
@@ -3594,6 +4259,21 @@ fn tools_list() -> Json {
             )],
             vec!["calls"],
         ),
+        tool(
+            "security",
+            "The operator control plane for the security layer. Ops: list (pending approvals, then the last 10 decided), approve (replay a queued call, needs id), deny (needs id), snapshots (list undo snapshots), undo (restore a file's snapshotted bytes, needs id), policy (the effective policy). Always allowed, never queued, exempt from the rate limit.",
+            vec![
+                (
+                    "op",
+                    str_prop("list, approve, deny, snapshots, undo, or policy."),
+                ),
+                (
+                    "id",
+                    int_prop("The approval id (approve, deny) or snapshot id (undo)."),
+                ),
+            ],
+            vec!["op"],
+        ),
     ])
 }
 
@@ -3875,6 +4555,12 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
                         when there is none, the CLI generates and saves one)\n\
        --public-url <u> Base URL the OAuth metadata advertises\n\
                         (default: derived from each request)\n\
+       --policy <f>   Policy file for the security layer (or\n\
+                        FORGE_MCP_POLICY; default\n\
+                        ~/.config/forge-anything/policy.json when it\n\
+                        exists, else the mode defaults)\n\
+       --public       Force public-mode policy defaults (reads allow,\n\
+                        mutations ask, dangerous deny), even over stdio\n\
        --image-api-key <k>\n\
                        API key for image-generate (or FORGE_IMAGE_API_KEY)\n\
        --image-api-base <u>\n\
@@ -3892,15 +4578,16 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 43 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 48 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
-     grep, file-diff, shell, session-interrupt, task-status, webfetch,\n\
+     grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
+     get-job-output, list-jobs, stop-job, webfetch,\n\
      websearch, image-generate, video-generate, browser-open, browser-click,\n\
      browser-type, browser-read, browser-screenshot, browser-close, skill,\n\
      subagent, todo, question, session-search, forge, mcp-events, mcp-resource,\n\
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
-     memory-retain. It reads the\n\
+     memory-retain, security. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
