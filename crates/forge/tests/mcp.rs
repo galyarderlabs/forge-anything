@@ -2277,7 +2277,7 @@ fn mcp_artcraft_tools_work() {
     // server-request reply end to end.
     let mock_dir = mock_artcraft_cli_dir();
     let mock_dir_str = mock_dir.to_string_lossy().into_owned();
-    let requests = vec![
+    let requests = [
         init.to_string(),
         tool_call(
             2,
@@ -2404,7 +2404,7 @@ fn mcp_artcraft_tools_work() {
     );
 
     // Public-mode deny: both bridge tools are Dangerous.
-    let requests = vec![
+    let requests = [
         init.to_string(),
         tool_call(2, "artcraft-open", "{\"app\":\"figcraft\"}"),
         tool_call(
@@ -2438,7 +2438,7 @@ fn mcp_artcraft_tools_work() {
     // Live drive against the real app: open it, then call a tool name
     // that does not exist — the upstream error proves the bridge talks
     // to the real server without assuming any tool name.
-    let requests = vec![
+    let requests = [
         init.to_string(),
         tool_call(2, "artcraft-open", "{\"app\":\"figcraft\"}"),
         tool_call(
