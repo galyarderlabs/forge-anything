@@ -99,6 +99,11 @@ fn classify(tool: &str) -> ToolClass {
         | "browser-close" => ToolClass::Read,
         "write" | "edit" | "patch" | "artifact" | "plan" | "memory-retain" | "todo"
         | "scaffold" | "company_import" | "session-interrupt" => ToolClass::Mutate,
+        // Explicit, not just the fall-through: `artcraft-open` spawns
+        // a GUI process on the operator's screen and `artcraft-call`
+        // forwards arbitrary upstream tools, including mutations, to
+        // a local app — both are denied on a public deploy.
+        "artcraft-open" | "artcraft-call" => ToolClass::Dangerous,
         _ => ToolClass::Dangerous,
     }
 }
@@ -1144,6 +1149,11 @@ mod tests {
         assert_eq!(p.verdict("webfetch"), Verdict::Deny);
         assert_eq!(p.verdict("browser-open"), Verdict::Deny);
         assert_eq!(p.verdict("image-generate"), Verdict::Deny);
+        // The ArtCraft bridge is explicitly Dangerous: opening a GUI
+        // on the operator's screen and forwarding arbitrary upstream
+        // tools are denied on a public deploy.
+        assert_eq!(p.verdict("artcraft-open"), Verdict::Deny);
+        assert_eq!(p.verdict("artcraft-call"), Verdict::Deny);
         assert_eq!(p.verdict("security"), Verdict::Allow);
         // A tool nobody classified fails closed on public.
         assert_eq!(p.verdict("some-future-tool"), Verdict::Deny);

@@ -65,6 +65,10 @@ fn run_session_cwd_env_args(
     // the developer's environment holds.
     cmd.env_remove("FORGE_IMAGE_API_KEY")
         .env_remove("FORGE_VIDEO_API_KEY");
+    // Same for the ArtCraft CLI dir: the not-installed assertions
+    // below must see no override, whatever the developer's shell holds.
+    // (A test that needs it passes it explicitly via extra_env.)
+    cmd.env_remove("FORGE_ARTCRAFT_CLI_DIR");
     // The security layer keeps its approval queue and undo snapshots
     // under the config dir: point it at a fresh temp dir per session,
     // so tests never write into the operator's real ~/.config.
@@ -153,7 +157,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 53 tools.
+    // tools/list: all 55 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -208,6 +212,8 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "plan",
         "execute",
         "security",
+        "artcraft-open",
+        "artcraft-call",
     ] {
         assert!(
             lines[1].contains(&format!("\"name\":\"{tool}\"")),
@@ -904,7 +910,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 53"),
+        response_for(&lines, 33).contains("tools: 55"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -2122,6 +2128,470 @@ fn mcp_browser_tools_work() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
+/// Whether an ArtCraft app's CLI is on this machine (the same names
+/// the server looks for). The bridge e2e gates the live drive on this:
+/// without the app it asserts the not-installed error path and skips
+/// the live drive.
+fn artcraft_present(slug: &str) -> bool {
+    let cli = format!("{slug}-cli");
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if dir.join(&cli).is_file() {
+                return true;
+            }
+        }
+    }
+    Path::new(&format!("/usr/bin/{cli}")).is_file()
+}
+
+/// A fake `wordcraft-cli`, `figcraft-cli`, and `wordcraft` in `dir` that stand in for
+/// a real install: the CLIs exec the mock ArtCraft MCP server, the GUI
+/// records its arguments in a marker file and exits. Returns the dir
+/// path for FORGE_ARTCRAFT_CLI_DIR.
+fn mock_artcraft_cli_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("forge-mcp-artcraft-mock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("make mock artcraft dir");
+    let mock = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("mock-artcraft-mcp.py");
+    let cli = dir.join("wordcraft-cli");
+    fs::write(
+        &cli,
+        format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock.display()),
+    )
+    .expect("write fake wordcraft-cli");
+    // FigCraft is the attach-capable fake: the same mock server stands
+    // in for its `mcp --attach` server, so the test can prove headless
+    // and attach calls for one app get different servers.
+    let fig_cli = dir.join("figcraft-cli");
+    fs::write(
+        &fig_cli,
+        format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock.display()),
+    )
+    .expect("write fake figcraft-cli");
+    let marker = dir.join("opened.txt");
+    let gui = dir.join("wordcraft");
+    fs::write(
+        &gui,
+        format!("#!/bin/sh\necho \"$@\" > {}\n", marker.display()),
+    )
+    .expect("write fake wordcraft");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for f in [&cli, &fig_cli, &gui] {
+            fs::set_permissions(f, fs::Permissions::from_mode(0o755))
+                .expect("chmod fake artcraft binary");
+        }
+    }
+    dir
+}
+
+#[test]
+fn mcp_artcraft_tools_work() {
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-artcraft-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("make temp dir");
+    let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}";
+
+    // Argument validation and the not-installed errors run the same
+    // with or without any app installed.
+    let requests = vec![
+        init.to_string(),
+        tool_call(2, "artcraft-open", "{}"),
+        tool_call(3, "artcraft-open", "{\"app\":\"not-an-app\"}"),
+        tool_call(4, "artcraft-call", "{}"),
+        tool_call(
+            5,
+            "artcraft-call",
+            "{\"app\":\"not-an-app\",\"tool\":\"echo\"}",
+        ),
+        tool_call(6, "artcraft-call", "{\"app\":\"wordcraft\"}"),
+        tool_call(
+            7,
+            "artcraft-call",
+            "{\"app\":\"wordcraft\",\"tool\":\"echo\",\"arguments\":\"nope\"}",
+        ),
+        tool_call(
+            8,
+            "artcraft-call",
+            "{\"app\":\"wordcraft\",\"tool\":\"echo\",\"attach\":true}",
+        ),
+        tool_call(9, "artcraft-open", "{\"app\":\"figcraft\"}"),
+        tool_call(
+            10,
+            "artcraft-call",
+            "{\"app\":\"wordcraft\",\"tool\":\"echo\"}",
+        ),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    // Scrub PATH for this session: the not-installed assertions below
+    // must see no app, but a machine with a real ArtCraft install
+    // (the live drive runs on one) would find it on the inherited PATH
+    // and the calls would succeed instead of erroring.
+    let lines = run_session_cwd_env(&req_refs, &tmp, &[("PATH", "/usr/bin:/bin")]);
+    assert!(
+        response_for(&lines, 2).contains("artcraft-open needs an 'app'"),
+        "artcraft-open without an app errors: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 3).contains("unknown ArtCraft app 'not-an-app'"),
+        "artcraft-open with an unknown slug errors: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 3).contains("wordcraft"),
+        "unknown-slug error lists a known slug: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 4).contains("artcraft-call needs an 'app'"),
+        "artcraft-call without an app errors: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 5).contains("unknown ArtCraft app"),
+        "artcraft-call with an unknown slug errors: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 6).contains("artcraft-call needs a 'tool'"),
+        "artcraft-call without a tool errors: {}",
+        response_for(&lines, 6)
+    );
+    assert!(
+        response_for(&lines, 7).contains("'arguments' must be an object"),
+        "artcraft-call with non-object arguments errors: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 8).contains("has no attach mode"),
+        "artcraft-call attach for a headless-only app errors: {}",
+        response_for(&lines, 8)
+    );
+    assert!(
+        response_for(&lines, 9).contains("figcraft is not installed"),
+        "artcraft-open without the app errors: {}",
+        response_for(&lines, 9)
+    );
+    assert!(
+        response_for(&lines, 9).contains("Install it from https://getartcraft.com/apps"),
+        "artcraft-open without the app says how to install it: {}",
+        response_for(&lines, 9)
+    );
+    assert!(
+        response_for(&lines, 9).contains("AppImage installs are not auto-detected"),
+        "artcraft-open without the app names the AppImage limit: {}",
+        response_for(&lines, 9)
+    );
+    assert!(
+        response_for(&lines, 10).contains("wordcraft is not installed"),
+        "artcraft-call without the app errors: {}",
+        response_for(&lines, 10)
+    );
+
+    // Mock-server forwarding: the fake wordcraft-cli execs the mock
+    // MCP server, so the bridge proves spawn, handshake, call,
+    // session reuse, upstream errors, image results, and the
+    // server-request reply end to end.
+    let mock_dir = mock_artcraft_cli_dir();
+    let mock_dir_str = mock_dir.to_string_lossy().into_owned();
+    let requests = [
+        init.to_string(),
+        tool_call(
+            2,
+            "artcraft-call",
+            "{\"app\":\"wordcraft\",\"tool\":\"echo\",\"arguments\":{\"hello\":\"world\"}}",
+        ),
+        tool_call(
+            3,
+            "artcraft-call",
+            "{\"app\":\"wordcraft\",\"tool\":\"echo\",\"arguments\":{\"n\":2}}",
+        ),
+        tool_call(
+            4,
+            "artcraft-call",
+            "{\"app\":\"wordcraft\",\"tool\":\"fail_me\"}",
+        ),
+        tool_call(
+            5,
+            "artcraft-call",
+            "{\"app\":\"wordcraft\",\"tool\":\"render_page\"}",
+        ),
+        tool_call(
+            6,
+            "artcraft-call",
+            "{\"app\":\"wordcraft\",\"tool\":\"request_test\"}",
+        ),
+        tool_call(
+            7,
+            "artcraft-call",
+            "{\"app\":\"wordcraft\",\"tool\":\"nope\"}",
+        ),
+        tool_call(
+            8,
+            "artcraft-open",
+            "{\"app\":\"wordcraft\",\"file\":\"doc.docx\",\"args\":[\"--control\",\"7979\"]}",
+        ),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &tmp,
+        &[
+            ("FORGE_ARTCRAFT_CLI_DIR", mock_dir_str.as_str()),
+            // The open needs a display on Linux; the fake GUI does
+            // not need a real one, only the variable present.
+            ("DISPLAY", ":0"),
+        ],
+    );
+    assert!(
+        response_for(&lines, 2).contains("mock echo:"),
+        "artcraft-call forwards to the mock server: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 2).contains("world"),
+        "artcraft-call forwards the arguments: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 3).contains("mock echo:"),
+        "a second artcraft-call reuses the session: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 4).contains("\"isError\":true"),
+        "an upstream isError surfaces as an error: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 4).contains("mock tool failed"),
+        "the upstream error message survives: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 5).contains("\"mimeType\":\"image/png\""),
+        "an upstream image comes back as image content: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 5).contains("iVBORw0KGgo"),
+        "the image data survives: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 5).contains("rendered page 1"),
+        "the image's text part survives: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 6).contains("server request answered"),
+        "a server-initiated request is answered, not hung on: {}",
+        response_for(&lines, 6)
+    );
+    assert!(
+        response_for(&lines, 7).contains("\"isError\":true"),
+        "an unknown upstream tool errors: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 7).contains("unknown tool: nope"),
+        "the unknown-tool message survives: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 8).contains("OK: wordcraft opened (pid "),
+        "artcraft-open spawns the GUI binary: {}",
+        response_for(&lines, 8)
+    );
+    // The fake GUI writes its marker asynchronously: the server
+    // returns OK as soon as the child is spawned, so poll for the
+    // marker instead of reading it once.
+    let marker_path = mock_dir.join("opened.txt");
+    let mut marker = String::new();
+    for _ in 0..100 {
+        if let Ok(text) = fs::read_to_string(&marker_path) {
+            marker = text;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        marker.contains("--control 7979") && marker.contains("doc.docx"),
+        "artcraft-open passes args and file to the GUI: {marker}"
+    );
+
+    // Cache collisions: one app, different launch shapes, must get
+    // different servers — headless with root A then root B, headless
+    // then attach for FigCraft, and the same shape again reuses the
+    // server. The mock records every spawn's argv in the spawn log,
+    // so the test reads the log instead of trusting the calls.
+    let root_a = tmp.join("root-a");
+    let root_b = tmp.join("root-b");
+    let root_c = tmp.join("root-c");
+    for root in [&root_a, &root_b, &root_c] {
+        fs::create_dir_all(root).expect("make collision root");
+    }
+    let spawn_log = tmp.join("spawn-log.jsonl");
+    fs::write(&spawn_log, "").expect("truncate spawn log");
+    let spawn_log_str = spawn_log.to_string_lossy().into_owned();
+    let requests = [
+        init.to_string(),
+        tool_call(
+            2,
+            "artcraft-call",
+            &format!(
+                "{{\"app\":\"wordcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
+                root_a.to_string_lossy()
+            ),
+        ),
+        tool_call(
+            3,
+            "artcraft-call",
+            &format!(
+                "{{\"app\":\"wordcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
+                root_b.to_string_lossy()
+            ),
+        ),
+        tool_call(
+            4,
+            "artcraft-call",
+            &format!(
+                "{{\"app\":\"figcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
+                root_c.to_string_lossy()
+            ),
+        ),
+        tool_call(
+            5,
+            "artcraft-call",
+            "{\"app\":\"figcraft\",\"tool\":\"echo\",\"attach\":true}",
+        ),
+        tool_call(
+            6,
+            "artcraft-call",
+            &format!(
+                "{{\"app\":\"figcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
+                root_c.to_string_lossy()
+            ),
+        ),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &tmp,
+        &[
+            ("FORGE_ARTCRAFT_CLI_DIR", mock_dir_str.as_str()),
+            ("DISPLAY", ":0"),
+            ("MOCK_ARTCRAFT_SPAWN_LOG", spawn_log_str.as_str()),
+        ],
+    );
+    for id in 2..=6 {
+        assert!(
+            response_for(&lines, id).contains("mock echo:"),
+            "cache-collision call {id} reaches a server: {}",
+            response_for(&lines, id)
+        );
+    }
+    let spawns: Vec<String> = fs::read_to_string(&spawn_log)
+        .expect("read spawn log")
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        spawns.len(),
+        4,
+        "four spawns for four distinct launch shapes (same shape reuses): {spawns:?}"
+    );
+    let (a, b, c) = (
+        root_a.to_string_lossy().into_owned(),
+        root_b.to_string_lossy().into_owned(),
+        root_c.to_string_lossy().into_owned(),
+    );
+    assert!(
+        spawns[0].contains(&a) && !spawns[0].contains(&b),
+        "root A spawns its own server: {}",
+        spawns[0]
+    );
+    assert!(
+        spawns[1].contains(&b) && !spawns[1].contains(&a),
+        "root B spawns a different server, not root A's: {}",
+        spawns[1]
+    );
+    assert!(
+        spawns[2].contains(&c) && !spawns[2].contains("--attach"),
+        "FigCraft headless spawns with root C: {}",
+        spawns[2]
+    );
+    assert!(
+        spawns[3].contains("--attach"),
+        "FigCraft attach spawns a different server, not the headless one: {}",
+        spawns[3]
+    );
+
+    // Public-mode deny: both bridge tools are Dangerous.
+    let requests = [
+        init.to_string(),
+        tool_call(2, "artcraft-open", "{\"app\":\"figcraft\"}"),
+        tool_call(
+            3,
+            "artcraft-call",
+            "{\"app\":\"wordcraft\",\"tool\":\"echo\"}",
+        ),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env_args(&req_refs, &tmp, &[], &["--public"]);
+    for id in [2, 3] {
+        assert!(
+            response_for(&lines, id).contains("denied by policy"),
+            "artcraft tool {id} is denied on public: {}",
+            response_for(&lines, id)
+        );
+    }
+
+    if !artcraft_present("figcraft")
+        || (std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none())
+    {
+        // The live drive needs a real FigCraft install and a screen.
+        eprintln!(
+            "skipping the live ArtCraft drive: no FigCraft installed, or no display on this machine"
+        );
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::remove_dir_all(&mock_dir);
+        return;
+    }
+
+    // Live drive against the real app: open it, then call a tool name
+    // that does not exist — the upstream error proves the bridge talks
+    // to the real server without assuming any tool name.
+    let requests = [
+        init.to_string(),
+        tool_call(2, "artcraft-open", "{\"app\":\"figcraft\"}"),
+        tool_call(
+            3,
+            "artcraft-call",
+            "{\"app\":\"figcraft\",\"tool\":\"this-tool-does-not-exist\"}",
+        ),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd(&req_refs, &tmp);
+    assert!(
+        response_for(&lines, 2).contains("OK: figcraft opened"),
+        "live artcraft-open opens FigCraft: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 3).contains("\"isError\":true"),
+        "live artcraft-call surfaces the upstream error: {}",
+        response_for(&lines, 3)
+    );
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&mock_dir);
+}
+
 #[test]
 fn mcp_security_model_public_defaults() {
     // The security layer over stdio with --public: public-mode
@@ -2277,9 +2747,9 @@ fn mcp_security_model_public_defaults() {
         "policy op reports public mode: {}",
         response_for(&lines, 18)
     );
-    // The tool count is 53.
+    // The tool count is 55.
     assert!(
-        response_for(&lines, 19).contains("tools: 53"),
+        response_for(&lines, 19).contains("tools: 55"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );
