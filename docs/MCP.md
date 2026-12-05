@@ -186,10 +186,10 @@ user scope and the copy built into the binary. Add
 `"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (44)
+## The tools (48)
 
 Four groups. The Forge tools read the repo itself; the OpenCode tools
-are the general coding-agent set; the last thirteen are the Forge additions
+are the general coding-agent set; the last seventeen are the Forge additions
 on top of that set.
 
 ### Forge (7)
@@ -243,7 +243,7 @@ on top of that set.
 | `automation` | Run a script file through the local shell (same timeout as `shell`). Needs `script`. |
 | `machine` | This machine's facts (OS, architecture, working directory, CPU count, `forge-anything` version). |
 
-### Forge additions (13)
+### Forge additions (17)
 
 | Tool | What it does |
 | --- | --- |
@@ -251,6 +251,10 @@ on top of that set.
 | `plan` | Write a plan file from a goal (`docs/plans/<name>.md` under the project the server runs inside, or `path` when given; the working directory when the server runs outside any project). Needs `goal`. |
 | `execute` | Run several tool calls in one request, in order (a nested `execute` is rejected). Needs `calls`. |
 | `task-status` | The state of an async shell task (running, or done with its exit code, stdout, and stderr). The companion to `shell` and `session-interrupt`. Needs `task_id`. |
+| `start-job` | Start a long-running shell command in the background and return a job id at once (non-blocking). Runs `<shell> -c <command>` (default shell `sh`), in `cwd` when given, with stdout and stderr written to a log file under the temp dir. Needs `command`. |
+| `get-job-output` | The status and recent output of a background job (read-only): its log tail while it runs and after it finishes. Needs `job_id`. |
+| `list-jobs` | List the background jobs (recent and running): one line per job with its id, status, label, command, elapsed seconds, and log path. |
+| `stop-job` | Stop a running background job by id (kills the shell process; its log stays readable with `get-job-output`). Needs `job_id`. |
 | `memory-search` | Search the Forge memory corpus (project `MEMORY.md`, agent `MEMORY.md` files, department READMEs, then the user scope, then the built-in bundle) for a literal string. One matching line per result, as `path:line: text`. Needs `query`. |
 | `memory-retain` | Append one dated bullet (`- YYYY-MM-DD: content`) to the project `MEMORY.md`, or to an agent's `MEMORY.md` with `agent`. Appends only. Needs `content`. |
 | `browser-open` | Open an http(s) URL in the browser (a system Chrome/Chromium over CDP, headless by default). One browser, one page per server process; a new call reuses the page when the headless setting matches. Needs `url`. |
@@ -263,9 +267,12 @@ on top of that set.
 
 ## How the server behaves
 
-- **State lives in memory:** the todo list, the async shell tasks, and
-  the event log (capped at 500 entries) all live in the running server
-  and reset when it stops.
+- **State lives in memory:** the todo list, the async shell tasks, the
+  background jobs, and the event log (capped at 500 entries) all live
+  in the running server and reset when it stops. A background job's
+  log file stays on disk under the temp dir, but without the registry
+  its job id no longer resolves after a restart, and a job whose
+  server stopped keeps running orphaned.
 - **Web tools use your own network:** `webfetch` and `websearch` shell
   out to the local `curl` binary. `websearch` uses DuckDuckGo's HTML
   endpoint, which some networks block with a bot challenge; when that
@@ -423,7 +430,7 @@ printf '%s\n' \
 ```
 
 The reply to id 2 carries a `tools` array. Count the `"name"` entries
-in it: **44**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+in it: **48**. The end-to-end tests in `crates/forge/tests/mcp.rs`
 drive the same session (initialize, tools/list, a call for every tool,
 ping, an unknown method, a notification) and must pass with 0 failures:
 

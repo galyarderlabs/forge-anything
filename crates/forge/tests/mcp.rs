@@ -153,7 +153,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 44 tools.
+    // tools/list: all 48 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -172,6 +172,10 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "shell",
         "session-interrupt",
         "task-status",
+        "start-job",
+        "get-job-output",
+        "list-jobs",
+        "stop-job",
         "webfetch",
         "websearch",
         "image-generate",
@@ -895,7 +899,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 44"),
+        response_for(&lines, 33).contains("tools: 48"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -2268,9 +2272,9 @@ fn mcp_security_model_public_defaults() {
         "policy op reports public mode: {}",
         response_for(&lines, 18)
     );
-    // The tool count is 44.
+    // The tool count is 48.
     assert!(
-        response_for(&lines, 19).contains("tools: 44"),
+        response_for(&lines, 19).contains("tools: 48"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );
@@ -2299,6 +2303,203 @@ fn mcp_security_model_public_defaults() {
             .expect("read secret.txt")
             .contains(key),
         "the secret file on disk still holds the raw key"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn mcp_background_jobs_work() {
+    let pid = std::process::id();
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-jobs-{pid}"));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("make temp project dir");
+    let tmp_json = tmp.to_string_lossy().replace('\\', "\\\\");
+
+    // The requests run back to back, so the sync `shell` sleeps are
+    // the time barriers: they block the server thread while the job
+    // watcher thread (a separate thread) marks jobs done.
+    let requests = vec![
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        tool_call(2, "list-jobs", "{}"),
+        tool_call(3, "start-job", "{}"),
+        tool_call(4, "start-job", &format!("{{\"command\":\"echo x\",\"cwd\":\"{}\"}}", tmp.join("no-such-dir").to_string_lossy().replace('\\', "\\\\"))),
+        tool_call(5, "start-job", "{\"command\":\"echo alpha-one; sleep 1; echo alpha-two\",\"label\":\"slow job\"}"),
+        tool_call(6, "get-job-output", "{\"job_id\":1}"),
+        tool_call(7, "list-jobs", "{}"),
+        tool_call(8, "shell", "{\"command\":\"sleep 2\"}"),
+        tool_call(9, "get-job-output", "{\"job_id\":1}"),
+        tool_call(10, "start-job", "{\"command\":\"for i in 1 2 3 4 5; do echo tail-line-$i; done\",\"label\":\"tail job\"}"),
+        tool_call(11, "shell", "{\"command\":\"sleep 1\"}"),
+        tool_call(12, "get-job-output", "{\"job_id\":2,\"tail\":2}"),
+        tool_call(13, "start-job", "{\"command\":\"sleep 30\",\"label\":\"sleeper\"}"),
+        tool_call(14, "stop-job", "{\"job_id\":3}"),
+        tool_call(15, "get-job-output", "{\"job_id\":3}"),
+        tool_call(16, "stop-job", "{\"job_id\":3}"),
+        tool_call(17, "get-job-output", "{\"job_id\":999}"),
+        tool_call(18, "stop-job", "{\"job_id\":999}"),
+        tool_call(19, "start-job", &format!("{{\"command\":\"echo cwd-ok\",\"cwd\":\"{tmp_json}\"}}")),
+        tool_call(20, "shell", "{\"command\":\"sleep 1\"}"),
+        tool_call(21, "get-job-output", "{\"job_id\":4}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd(&req_refs, &tmp);
+
+    // Empty at first; argument validation errors.
+    assert!(
+        response_for(&lines, 2).contains("no jobs"),
+        "list-jobs empty: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 3).contains("\"isError\":true"),
+        "start-job without a command errors: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 3).contains("start-job needs a 'command'"),
+        "start-job missing-command message: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 4).contains("\"isError\":true"),
+        "start-job with a bad cwd errors: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 4).contains("is not a directory"),
+        "start-job bad-cwd message: {}",
+        response_for(&lines, 4)
+    );
+
+    // Start returns at once with a job id and a log path.
+    assert!(
+        response_for(&lines, 5).contains("job 1 started: slow job"),
+        "start-job returns the id and label: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 5).contains("forge-jobs/job-1-"),
+        "start-job names the log file: {}",
+        response_for(&lines, 5)
+    );
+
+    // While it runs: status running, listed as running.
+    assert!(
+        response_for(&lines, 6).contains("job 1 (running)"),
+        "output while running: {}",
+        response_for(&lines, 6)
+    );
+    assert!(
+        response_for(&lines, 7).contains("1 [running] slow job"),
+        "list-jobs shows it running: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 7).contains("forge-jobs/job-1-"),
+        "list-jobs names the log file: {}",
+        response_for(&lines, 7)
+    );
+
+    // After the sleep barrier: done with exit 0 and both lines.
+    assert!(
+        response_for(&lines, 9).contains("job 1 (done (exit 0))"),
+        "output after finish: {}",
+        response_for(&lines, 9)
+    );
+    assert!(
+        response_for(&lines, 9).contains("alpha-one"),
+        "finished output has the first line: {}",
+        response_for(&lines, 9)
+    );
+    assert!(
+        response_for(&lines, 9).contains("alpha-two"),
+        "finished output has the last line: {}",
+        response_for(&lines, 9)
+    );
+
+    // The log file itself is on disk and holds the output: pull its
+    // path out of the answer (the raw line carries `\n` escaped).
+    let raw = response_for(&lines, 9);
+    let marker = "log: ";
+    let start = raw.find(marker).expect("log path in the answer") + marker.len();
+    let end = raw[start..]
+        .find("\\n")
+        .expect("log line ends in the answer")
+        + start;
+    let log_path = raw[start..end].replace("\\\\", "\\");
+    let log_text = fs::read_to_string(&log_path).expect("read job log file");
+    assert!(
+        log_text.contains("alpha-two"),
+        "job log file on disk holds the output: {log_text}"
+    );
+
+    // Tail returns only the last lines.
+    assert!(
+        response_for(&lines, 12).contains("tail-line-5"),
+        "tail has the last line: {}",
+        response_for(&lines, 12)
+    );
+    assert!(
+        response_for(&lines, 12).contains("tail-line-4"),
+        "tail has the second-to-last line: {}",
+        response_for(&lines, 12)
+    );
+    assert!(
+        !response_for(&lines, 12).contains("tail-line-1"),
+        "tail drops the early lines: {}",
+        response_for(&lines, 12)
+    );
+
+    // Stop kills the sleeper, and its output stays readable.
+    assert!(
+        response_for(&lines, 13).contains("job 3 started: sleeper"),
+        "sleeper starts: {}",
+        response_for(&lines, 13)
+    );
+    assert!(
+        response_for(&lines, 14).contains("job 3 stopped"),
+        "stop-job stops it: {}",
+        response_for(&lines, 14)
+    );
+    assert!(
+        response_for(&lines, 15).contains("job 3 (done (signal))"),
+        "stopped job reads as done by signal: {}",
+        response_for(&lines, 15)
+    );
+    assert!(
+        response_for(&lines, 16).contains("job 3 already finished"),
+        "stopping a finished job says so: {}",
+        response_for(&lines, 16)
+    );
+
+    // Unknown ids error.
+    assert!(
+        response_for(&lines, 17).contains("\"isError\":true"),
+        "unknown job output errors: {}",
+        response_for(&lines, 17)
+    );
+    assert!(
+        response_for(&lines, 17).contains("no job 999"),
+        "unknown job output message: {}",
+        response_for(&lines, 17)
+    );
+    assert!(
+        response_for(&lines, 18).contains("no job 999"),
+        "unknown job stop message: {}",
+        response_for(&lines, 18)
+    );
+
+    // A valid cwd is accepted and the job runs there.
+    assert!(
+        response_for(&lines, 19).contains("job 4 started"),
+        "start-job with a cwd starts: {}",
+        response_for(&lines, 19)
+    );
+    assert!(
+        response_for(&lines, 21).contains("cwd-ok"),
+        "job with a cwd runs: {}",
+        response_for(&lines, 21)
     );
 
     let _ = fs::remove_dir_all(&tmp);

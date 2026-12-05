@@ -20,10 +20,11 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (44): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! Tools (48): the Forge tools (`list_skills`, `read_skill`, `read_command`,
 //! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
-//! with `session-interrupt` and `task-status`), web tools (`webfetch`, `websearch`,
+//! with `session-interrupt` and `task-status`), background jobs (`start-job`,
+//! `get-job-output`, `list-jobs`, `stop-job`), web tools (`webfetch`, `websearch`,
 //! `image-generate`, `video-generate` — the last two need an API key),
 //! browser tools (`browser-open`, `browser-click`, `browser-type`,
 //! `browser-read`, `browser-screenshot`, `browser-close` — these drive a
@@ -76,7 +77,7 @@ use forge_scaffold::{scaffold as rs_scaffold, source as rs_source};
 use futures::StreamExt;
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -460,8 +461,8 @@ impl MediaConfig {
     }
 }
 
-/// Mutable server state: the todo list, running shell tasks, the
-/// event log, and the browser session. Held behind one mutex; no thread
+/// Mutable server state: the todo list, running shell tasks, background
+/// jobs, the event log, and the browser session. Held behind one mutex; no thread
 /// ever holds it while waiting on a child process or on browser work —
 /// the browser tools clone the session out, drop the lock, then run.
 struct State {
@@ -469,6 +470,8 @@ struct State {
     next_todo: u64,
     tasks: HashMap<u64, TaskState>,
     next_task: u64,
+    jobs: HashMap<u64, JobState>,
+    next_job: u64,
     events: Vec<String>,
     started: Instant,
     browser: Option<BrowserSession>,
@@ -481,6 +484,8 @@ impl Default for State {
             next_todo: 1,
             tasks: HashMap::new(),
             next_task: 1,
+            jobs: HashMap::new(),
+            next_job: 1,
             events: Vec::new(),
             started: Instant::now(),
             browser: None,
@@ -528,6 +533,119 @@ enum TaskState {
         stdout: String,
         stderr: String,
     },
+}
+
+/// A background job: the same Running/Done shape as an async shell task,
+/// plus the label, the command, the log file the child's output goes to,
+/// and when it started. The log file (not the pipes) is what makes the
+/// output readable while the job runs.
+enum JobState {
+    Running {
+        child: Child,
+        log: PathBuf,
+        label: String,
+        command: String,
+        started: Instant,
+    },
+    Done {
+        code: Option<i32>,
+        log: PathBuf,
+        label: String,
+        command: String,
+        started: Instant,
+        ended: Instant,
+    },
+}
+
+impl JobState {
+    fn status(&self) -> String {
+        match self {
+            JobState::Running { .. } => "running".to_string(),
+            JobState::Done { code, .. } => match code {
+                Some(c) => format!("done (exit {c})"),
+                None => "done (signal)".to_string(),
+            },
+        }
+    }
+
+    fn log(&self) -> &Path {
+        match self {
+            JobState::Running { log, .. } | JobState::Done { log, .. } => log,
+        }
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            JobState::Running { label, .. } | JobState::Done { label, .. } => label,
+        }
+    }
+
+    fn command(&self) -> &str {
+        match self {
+            JobState::Running { command, .. } | JobState::Done { command, .. } => command,
+        }
+    }
+
+    fn elapsed_secs(&self) -> u64 {
+        match self {
+            JobState::Running { started, .. } => started.elapsed().as_secs(),
+            // A finished job reports how long it ran, not how long ago
+            // it started: wall-clock time since start would keep growing
+            // after the job is done.
+            JobState::Done { started, ended, .. } => ended.duration_since(*started).as_secs(),
+        }
+    }
+}
+
+/// Truncate a string for one-line display (80 chars, with `...`).
+fn trunc80(s: &str) -> String {
+    if s.chars().count() > 80 {
+        format!("{}...", s.chars().take(77).collect::<String>())
+    } else {
+        s.to_string()
+    }
+}
+
+/// Read only the last `tail` lines of a file, scanning backwards in
+/// 8 KiB chunks instead of loading the whole file: a job log is
+/// unbounded in v1, so a long job's log could otherwise be megabytes.
+/// The cut lands just after a newline (or at the start of the file),
+/// so lines come back whole.
+fn read_last_lines(path: &Path, tail: usize) -> Result<String, String> {
+    if tail == 0 {
+        return Ok(String::new());
+    }
+    let err = |e: std::io::Error| format!("cannot read job log '{}': {e}", path.display());
+    let mut file = fs::File::open(path).map_err(err)?;
+    let len = file.metadata().map_err(err)?.len();
+    // Keep scanning while the buffer holds no more than `tail`
+    // newlines: one extra newline, so a trailing newline does not eat
+    // a line. The buffer is a contiguous suffix of the file.
+    let mut buf: Vec<u8> = Vec::new();
+    let mut pos = len;
+    while pos > 0 && buf.iter().filter(|b| **b == b'\n').count() <= tail {
+        let chunk = pos.min(8192);
+        pos -= chunk;
+        file.seek(std::io::SeekFrom::Start(pos)).map_err(err)?;
+        let mut part = vec![0u8; chunk as usize];
+        file.read_exact(&mut part).map_err(err)?;
+        part.extend_from_slice(&buf);
+        buf = part;
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(tail);
+    Ok(lines[start..].join("\n"))
+}
+
+/// Maximum jobs kept in the registry. Past this, starting a job evicts
+/// the oldest finished one (its log file stays on disk); running jobs
+/// are never evicted.
+const MAX_JOBS: usize = 100;
+
+/// The directory background-job log files live in, under the temp dir.
+fn jobs_dir() -> PathBuf {
+    std::env::temp_dir().join("forge-jobs")
 }
 
 impl Server {
@@ -731,6 +849,10 @@ impl Server {
             "shell" => self.tool_shell(args),
             "session-interrupt" => self.tool_session_interrupt(args),
             "task-status" => self.tool_task_status(args),
+            "start-job" => self.tool_start_job(args),
+            "get-job-output" => self.tool_get_job_output(args),
+            "list-jobs" => self.tool_list_jobs(args),
+            "stop-job" => self.tool_stop_job(args),
             "webfetch" => self.tool_webfetch(args),
             "websearch" => self.tool_websearch(args),
             "image-generate" => self.tool_image_generate(args),
@@ -1380,6 +1502,294 @@ impl Server {
             }) => Ok(format_shell_result(*code, stdout, stderr)),
             None => Err(format!("no shell task {id}")),
         }
+    }
+
+    // -- Background jobs ----------------------------------------------------
+    //
+    // Long shell commands with a log tail: `start-job` runs one in the
+    // background and returns a job id at once; the child's stdout and
+    // stderr go to a log file under the temp dir, so `get-job-output`
+    // reads live output while the job runs and the output stays
+    // readable after it finishes or is stopped. Unlike `shell` async
+    // tasks (whose output only appears when done, and which
+    // `session-interrupt` removes), jobs keep their log. Jobs live in
+    // memory only and do not survive a server restart.
+
+    /// `start-job`: start a long-running shell command in the
+    /// background, non-blocking. Runs `<shell> -c <command>` (default
+    /// shell `sh`, like `shell`), in `cwd` when given, with stdout and
+    /// stderr redirected to a log file. Returns the job id and the log
+    /// path at once.
+    fn tool_start_job(&self, args: &Json) -> Result<String, String> {
+        let command =
+            arg_str(args, "command").ok_or("start-job needs a 'command' argument (string)")?;
+        let shell = arg_str(args, "shell").unwrap_or_else(|| "sh".to_string());
+        let label = arg_str(args, "label").unwrap_or_else(|| command.clone());
+        let cwd = arg_str(args, "cwd");
+        if let Some(dir) = &cwd {
+            if !Path::new(dir).is_dir() {
+                return Err(format!("start-job cwd '{dir}' is not a directory"));
+            }
+        }
+        let dir = jobs_dir();
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("cannot create job log dir '{}': {e}", dir.display()))?;
+        // Take the next id and make room first, so a start past the
+        // cap evicts the oldest finished job instead of failing when
+        // one can go. All running means no room: that errors.
+        let id = {
+            let mut locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            if locked.jobs.len() >= MAX_JOBS {
+                let oldest_done = locked
+                    .jobs
+                    .iter()
+                    .filter(|(_, job)| matches!(job, JobState::Done { .. }))
+                    .map(|(id, _)| *id)
+                    .min();
+                match oldest_done {
+                    Some(old) => {
+                        locked.jobs.remove(&old);
+                    }
+                    None => {
+                        return Err(format!(
+                            "too many running jobs ({MAX_JOBS}); stop one with stop-job first"
+                        ));
+                    }
+                }
+            }
+            let id = locked.next_job;
+            locked.next_job += 1;
+            id
+        };
+        // The server pid is in the log name so two servers running at
+        // once never share (or truncate) each other's logs.
+        let log_path = dir.join(format!("job-{id}-{}.log", std::process::id()));
+        let log_file = fs::File::create(&log_path)
+            .map_err(|e| format!("cannot create job log '{}': {e}", log_path.display()))?;
+        let log_clone = log_file
+            .try_clone()
+            .map_err(|e| format!("cannot open job log '{}': {e}", log_path.display()))?;
+        let mut cmd = Command::new(&shell);
+        cmd.arg("-c")
+            .arg(&command)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log_file))
+            .stderr(Stdio::from(log_clone));
+        if let Some(dir) = &cwd {
+            cmd.current_dir(dir);
+        }
+        // A failed spawn leaves no registry entry, so remove the log
+        // file it already created instead of orphaning an empty file.
+        let child = cmd.spawn().map_err(|e| {
+            let _ = fs::remove_file(&log_path);
+            format!("cannot start job: {e}")
+        })?;
+        {
+            let mut locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            locked.jobs.insert(
+                id,
+                JobState::Running {
+                    child,
+                    log: log_path.clone(),
+                    label: label.clone(),
+                    command: command.clone(),
+                    started: Instant::now(),
+                },
+            );
+        }
+        // Hand the wait to a background thread, like the async shell
+        // watcher: poll until the child exits, then record the exit
+        // code. The log file already holds the output, so nothing is
+        // drained here.
+        let state = Arc::clone(&self.state);
+        std::thread::spawn(move || {
+            let code = loop {
+                let step: Option<Option<i32>> = {
+                    // A poisoned lock means another thread panicked
+                    // while holding it; recover it rather than leaving
+                    // this job stuck Running forever, and say so on
+                    // stderr (the server's diagnostics channel).
+                    let mut locked = match state.lock() {
+                        Ok(l) => l,
+                        Err(poisoned) => {
+                            eprintln!("background job {id}: server state is poisoned");
+                            poisoned.into_inner()
+                        }
+                    };
+                    match locked.jobs.get_mut(&id) {
+                        Some(JobState::Running { child, .. }) => match child.try_wait() {
+                            Ok(Some(status)) => Some(status.code()),
+                            Ok(None) => None,
+                            Err(e) => {
+                                eprintln!("background job {id}: try_wait failed: {e}");
+                                Some(None)
+                            }
+                        },
+                        _ => return,
+                    }
+                };
+                match step {
+                    Some(code) => break code,
+                    None => std::thread::sleep(std::time::Duration::from_millis(50)),
+                }
+            };
+            let mut locked = match state.lock() {
+                Ok(l) => l,
+                Err(poisoned) => {
+                    eprintln!("background job {id}: server state is poisoned");
+                    poisoned.into_inner()
+                }
+            };
+            if let Some(slot) = locked.jobs.get_mut(&id) {
+                if let JobState::Running {
+                    log,
+                    label,
+                    command,
+                    started,
+                    ..
+                } = &*slot
+                {
+                    *slot = JobState::Done {
+                        code,
+                        log: log.clone(),
+                        label: label.clone(),
+                        command: command.clone(),
+                        started: *started,
+                        ended: Instant::now(),
+                    };
+                }
+            }
+        });
+        Ok(format!(
+            "job {id} started: {label}\nlog: {}",
+            log_path.display()
+        ))
+    }
+
+    /// `get-job-output`: the status and recent output of a background
+    /// job (read-only). Reads the job's log file and returns the last
+    /// `tail` lines (default 50, max 500), while the job runs and after
+    /// it finishes.
+    fn tool_get_job_output(&self, args: &Json) -> Result<String, String> {
+        let id =
+            arg_i64(args, "job_id").ok_or("get-job-output needs a 'job_id' argument (integer)")?;
+        let tail = arg_i64(args, "tail").unwrap_or(50).clamp(0, 500) as usize;
+        let (status, label, command, log) = {
+            let locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            match locked.jobs.get(&(id as u64)) {
+                Some(job) => (
+                    job.status(),
+                    job.label().to_string(),
+                    job.command().to_string(),
+                    job.log().to_path_buf(),
+                ),
+                None => return Err(format!("no job {id}")),
+            }
+        };
+        let tail_text = read_last_lines(&log, tail)?;
+        Ok(format!(
+            "job {id} ({status}): {label}\ncommand: {command}\nlog: {}\n--- last {tail} lines ---\n{tail_text}",
+            log.display()
+        ))
+    }
+
+    /// `list-jobs`: the background jobs (recent and running), one line
+    /// per job: id, status, label, command, elapsed seconds, log path.
+    /// Read-only; `no jobs` when empty.
+    fn tool_list_jobs(&self, _args: &Json) -> Result<String, String> {
+        let locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        if locked.jobs.is_empty() {
+            return Ok("no jobs".to_string());
+        }
+        let mut ids: Vec<u64> = locked.jobs.keys().copied().collect();
+        ids.sort_unstable();
+        let lines: Vec<String> = ids
+            .iter()
+            .filter_map(|id| {
+                locked.jobs.get(id).map(|job| {
+                    format!(
+                        "{id} [{}] {} — {} ({}s, log: {})",
+                        job.status(),
+                        trunc80(job.label()),
+                        trunc80(job.command()),
+                        job.elapsed_secs(),
+                        job.log().display()
+                    )
+                })
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+
+    /// `stop-job`: stop a running background job by id. Kills the shell
+    /// process (`Child::kill`, the same portable primitive
+    /// `session-interrupt` uses) and keeps the entry as finished, so
+    /// the log stays readable with `get-job-output`.
+    fn tool_stop_job(&self, args: &Json) -> Result<String, String> {
+        let id = arg_i64(args, "job_id").ok_or("stop-job needs a 'job_id' argument (integer)")?;
+        let key = id as u64;
+        let mut locked = self
+            .state
+            .lock()
+            .map_err(|_| "server state is poisoned".to_string())?;
+        let code = match locked.jobs.get_mut(&key) {
+            Some(JobState::Running { child, .. }) => {
+                // Kill errors (the child already exited between the
+                // lookup and the kill) are not fatal: wait below still
+                // reports the real exit code. A failed wait is the
+                // only case where the code is genuinely unknown.
+                if let Err(e) = child.kill() {
+                    eprintln!("stop-job: kill of job {id} failed: {e}");
+                }
+                match child.wait() {
+                    Ok(status) => status.code(),
+                    Err(e) => {
+                        eprintln!("stop-job: wait for job {id} failed: {e}");
+                        None
+                    }
+                }
+            }
+            Some(JobState::Done { code, .. }) => {
+                return Ok(format!(
+                    "job {id} already finished (exit {})",
+                    code.map(|c| c.to_string())
+                        .unwrap_or_else(|| "signal".to_string())
+                ));
+            }
+            None => return Err(format!("no job {id}")),
+        };
+        if let Some(slot) = locked.jobs.get_mut(&key) {
+            if let JobState::Running {
+                log,
+                label,
+                command,
+                started,
+                ..
+            } = &*slot
+            {
+                *slot = JobState::Done {
+                    code,
+                    log: log.clone(),
+                    label: label.clone(),
+                    command: command.clone(),
+                    started: *started,
+                    ended: Instant::now(),
+                };
+            }
+        }
+        Ok(format!("job {id} stopped"))
     }
 
     // -- Web tools (through the local `curl` binary) ------------------------
@@ -3266,6 +3676,10 @@ const TOOL_NAMES: &[&str] = &[
     "shell",
     "session-interrupt",
     "task-status",
+    "start-job",
+    "get-job-output",
+    "list-jobs",
+    "stop-job",
     "webfetch",
     "websearch",
     "image-generate",
@@ -3301,7 +3715,7 @@ pub(crate) fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-/// The `tools/list` payload: all 44 tools with their input schemas.
+/// The `tools/list` payload: all 48 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -3572,6 +3986,50 @@ fn tools_list() -> Json {
             "The state of an async shell task (running, or done with its exit code, stdout, and stderr).",
             vec![("task_id", int_prop("The task id from an async shell call."))],
             vec!["task_id"],
+        ),
+        tool(
+            "start-job",
+            "Start a long-running shell command in the background and return a job id at once (non-blocking). The command runs as <shell> -c <command> (default shell sh) with stdout and stderr written to a log file under the temp dir; read the log with get-job-output, list jobs with list-jobs, stop one with stop-job. Jobs live in memory only and do not survive a server restart. For a command that must finish before you continue, use shell instead.",
+            vec![
+                ("command", str_prop("The command to run.")),
+                (
+                    "shell",
+                    str_prop("The shell to run it through (default sh). Invoked with -c."),
+                ),
+                (
+                    "cwd",
+                    str_prop("The directory to run in (default: the server's working directory)."),
+                ),
+                (
+                    "label",
+                    str_prop("A display name for the job (default: the command)."),
+                ),
+            ],
+            vec!["command"],
+        ),
+        tool(
+            "get-job-output",
+            "The status and recent output of a background job (read-only): its log tail while it runs and after it finishes. Needs job_id.",
+            vec![
+                ("job_id", int_prop("The job id from a start-job call.")),
+                (
+                    "tail",
+                    int_prop("How many of the last log lines to return (default 50, max 500)."),
+                ),
+            ],
+            vec!["job_id"],
+        ),
+        tool(
+            "list-jobs",
+            "List the background jobs (recent and running): one line per job with its id, status, label, command, elapsed seconds, and log path. Read-only.",
+            vec![],
+            vec![],
+        ),
+        tool(
+            "stop-job",
+            "Stop a running background job by id (kills the shell process; its log stays readable with get-job-output). Needs job_id.",
+            vec![("job_id", int_prop("The job id from a start-job call."))],
+            vec!["job_id"],
         ),
         tool(
             "webfetch",
@@ -4187,10 +4645,11 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 44 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 48 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
-     grep, file-diff, shell, session-interrupt, task-status, webfetch,\n\
+     grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
+     get-job-output, list-jobs, stop-job, webfetch,\n\
      websearch, image-generate, video-generate, browser-open, browser-click,\n\
      browser-type, browser-read, browser-screenshot, browser-close, skill,\n\
      subagent, todo, question, session-search, forge, mcp-events, mcp-resource,\n\

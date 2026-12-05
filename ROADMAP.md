@@ -27,11 +27,11 @@ What ships today:
   `company`, `mcp`, `deploy`, `smoke`, `version`, `help`. `forge-anything scaffold` drops a tidy repo
   into a folder. `forge-anything company import` copies an agent-company package into
   a project. `forge-anything mcp` runs the MCP server. `forge-anything deploy` puts the MCP server on the internet through the user's own Cloudflare account.
-- **The MCP** (`forge-anything mcp`). 44 tools: the Forge 7 (`list_skills`,
+- **The MCP** (`forge-anything mcp`). 48 tools: the Forge 7 (`list_skills`,
   `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`,
   `read_company`), the OpenCode set of 24
   (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`,
-  `task-status`, `memory-search`, `memory-retain`, `browser-open`,
+  `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory-retain`, `browser-open`,
   `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`,
   `browser-close`, and `security`. Stdio by default, local only; `mcp --http` serves the same tools over HTTP behind a bearer token (plus a minimal OAuth shim for browser-based clients), and `deploy` puts it on the internet through the user's own Cloudflare account. The stdio server opens no socket;
   web tools run through the local shell and curl on the operator's
@@ -90,8 +90,8 @@ What is not there yet:
 
 ## Later
 
-- **The MCP tool set is built.** The MCP today has 44 tools: the Forge
-  7, the OpenCode 24, plus `lsp`, `plan`, `execute`, `task-status`,
+- **The MCP tool set is built.** The MCP today has 48 tools: the Forge
+  7, the OpenCode 24, plus `lsp`, `plan`, `execute`, `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`,
   `memory-search`, `memory-retain`, `security`, and the six browser tools
   (`browser-open`, `browser-click`, `browser-type`, `browser-read`,
   `browser-screenshot`, `browser-close`).
