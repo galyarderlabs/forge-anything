@@ -80,6 +80,12 @@ toolchain needed:
 curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
 ```
 
+On Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex
+```
+
 No clone is needed to use it: the binary carries the skills and agents
 inside it, so `forge-anything scaffold` and `forge-anything mcp` work
 from any directory.

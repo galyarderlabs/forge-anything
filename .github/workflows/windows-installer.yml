@@ -1,0 +1,92 @@
+name: windows-installer
+
+# The Windows installer (install.ps1 at the repo root): parse-check it,
+# then run the full install end to end on a real Windows runner: build
+# the actual Windows binary, stage it as a fake release, serve it
+# locally, and install it with install.ps1. Runs on windows-latest,
+# the same runner the release workflow uses to build the Windows binary.
+#
+# There is no Windows machine in this repo's dev environment, so this
+# job is the only proof the installer works; a live install on a
+# Windows machine outside CI is still unproven.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse-check install.ps1
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          [System.Management.Automation.Language.Parser]::ParseFile('install.ps1', [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+          Write-Host 'install.ps1 parses clean'
+
+      - name: Install Rust 1.85 (MSRV) + Windows target
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.85"
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build the forge-anything CLI (release, Windows)
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+        working-directory: crates/forge
+
+      - name: Install from a staged fake release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'forge-release')
+          $archive = 'forge-anything-x86_64-pc-windows-msvc.zip'
+          Copy-Item 'crates/forge/target/x86_64-pc-windows-msvc/release/forge-anything.exe' (Join-Path $stage 'forge-anything.exe')
+          Compress-Archive -Path (Join-Path $stage 'forge-anything.exe') -DestinationPath (Join-Path $stage $archive)
+          $hash = (Get-FileHash -LiteralPath (Join-Path $stage $archive) -Algorithm SHA256).Hash
+          "$hash  $archive" | Set-Content -Path (Join-Path $stage 'SHA256SUMS')
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8932', '--bind', '127.0.0.1', '--directory', $stage -PassThru -NoNewWindow
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                Invoke-WebRequest -Uri 'http://127.0.0.1:8932/SHA256SUMS' -OutFile (Join-Path $env:RUNNER_TEMP 'probe.txt') -ErrorAction Stop | Out-Null
+                $ready = $true
+                break
+              } catch {
+                Start-Sleep -Seconds 1
+              }
+            }
+            if (-not $ready) {
+              Write-Error 'local release server did not answer'
+              exit 1
+            }
+            $prefix = Join-Path $env:RUNNER_TEMP 'forge-install-test'
+            $env:FORGE_RELEASE_BASE_URL = 'http://127.0.0.1:8932'
+            & "$env:GITHUB_WORKSPACE\install.ps1" -Prefix $prefix
+            $installed = Join-Path $prefix 'forge-anything.exe'
+            if (-not (Test-Path -LiteralPath $installed)) {
+              Write-Error "binary not installed at $installed"
+              exit 1
+            }
+            $pkgVersion = (Get-Content -Raw package.json | ConvertFrom-Json).version
+            $reported = & $installed --version
+            if ($reported -ne "Forge Anything v$pkgVersion") {
+              Write-Error "version mismatch: installed reports '$reported', package.json says v$pkgVersion"
+              exit 1
+            }
+            Write-Host "windows installer end to end: OK ($reported)"
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }

@@ -28,8 +28,23 @@ Or install a specific version:
 curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.11.0
 ```
 
+On Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex
+```
+
+Or install a specific version on Windows:
+
+```powershell
+$env:FORGE_VERSION = '4.11.0'; irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex
+```
+
 The script downloads the binary for your platform from the latest GitHub
-Release, verifies its SHA256 checksum, and installs it to `~/.local/bin`.
+Release, verifies its SHA256 checksum, and installs it to `~/.local/bin`
+(on Windows, `%LOCALAPPDATA%\forge-anything\bin`). Neither installer
+changes your PATH; each prints the command to add the install folder
+when it is not already on your PATH.
 The first binary release is v3.1.0 (29 Nov 2026), verified by a pinned
 install and the onboard smoke test from the release.
 
