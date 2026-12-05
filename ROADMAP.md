@@ -27,11 +27,11 @@ What ships today:
   `company`, `mcp`, `deploy`, `smoke`, `version`, `help`. `forge-anything scaffold` drops a tidy repo
   into a folder. `forge-anything company import` copies an agent-company package into
   a project. `forge-anything mcp` runs the MCP server. `forge-anything deploy` puts the MCP server on the internet through the user's own Cloudflare account.
-- **The MCP** (`forge-anything mcp`). 52 tools: the Forge 7 (`list_skills`,
+- **The MCP** (`forge-anything mcp`). 53 tools: the Forge 7 (`list_skills`,
   `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`,
   `read_company`), the OpenCode set of 24
   (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`,
-  `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory-retain`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `browser-open`,
+  `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory-retain`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`,
   `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`,
   `browser-close`, and `security`. Stdio by default, local only; `mcp --http` serves the same tools over HTTP behind a bearer token (plus a minimal OAuth shim for browser-based clients), and `deploy` puts it on the internet through the user's own Cloudflare account. The stdio server opens no socket;
   web tools run through the local shell and curl on the operator's
@@ -90,9 +90,9 @@ What is not there yet:
 
 ## Later
 
-- **The MCP tool set is built.** The MCP today has 52 tools: the Forge
+- **The MCP tool set is built.** The MCP today has 53 tools: the Forge
   7, the OpenCode 24, plus `lsp`, `plan`, `execute`, `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`,
-  `memory-search`, `memory-retain`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `security`, and the six browser tools
+  `memory-search`, `memory-retain`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `security`, and the six browser tools
   (`browser-open`, `browser-click`, `browser-type`, `browser-read`,
   `browser-screenshot`, `browser-close`).
   The MCP company import tool shipped in 4.5.0; the company list/read tools shipped in 4.6.0. The HTTP transport plus auth question was authorized and built 1 Dec 2026: HTTP transport plus deploy in 4.2.0, the OAuth shim in 4.3.0, fully automatic deploy in 4.4.0. The MCP is local-only by default; the operator opts into the network by deploying it.

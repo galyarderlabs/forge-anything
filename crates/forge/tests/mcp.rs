@@ -153,7 +153,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 52 tools.
+    // tools/list: all 53 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -197,6 +197,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "list-strings",
         "analyze-javascript-application",
         "issue",
+        "skills-search",
         "forge",
         "mcp-events",
         "mcp-resource",
@@ -903,7 +904,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 52"),
+        response_for(&lines, 33).contains("tools: 53"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -2276,9 +2277,9 @@ fn mcp_security_model_public_defaults() {
         "policy op reports public mode: {}",
         response_for(&lines, 18)
     );
-    // The tool count is 52.
+    // The tool count is 53.
     assert!(
-        response_for(&lines, 19).contains("tools: 52"),
+        response_for(&lines, 19).contains("tools: 53"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );
@@ -2940,6 +2941,223 @@ fn mcp_issue_tool_works() {
         response_for(&sub_lines, 3).contains("003 [open] Subdir issue"),
         "list from a subdirectory sees the repo-root issues: {}",
         response_for(&sub_lines, 3)
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn mcp_skills_search_works() {
+    let pid = std::process::id();
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-skills-search-{pid}"));
+    let home = std::env::temp_dir().join(format!("forge-mcp-skills-search-home-{pid}"));
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&tmp).expect("make temp project dir");
+
+    // Project layer: a project-only skill, and a repo-layer override
+    // of the bundled `release` skill.
+    let zebra_dir = tmp.join(".agents").join("skills").join("zebra-skill");
+    fs::create_dir_all(&zebra_dir).expect("make project skill dir");
+    fs::write(
+        zebra_dir.join("SKILL.md"),
+        "---\nname: zebra-skill\ndescription: A project-only skill for the search test.\n---\n\n# Zebra Skill\n\nThe zebra-skill body mentions quuxbodyword and nothing else.\n",
+    )
+    .expect("write project SKILL.md");
+    let release_dir = tmp.join(".agents").join("skills").join("release");
+    fs::create_dir_all(&release_dir).expect("make release override dir");
+    fs::write(
+        release_dir.join("SKILL.md"),
+        "---\nname: release\ndescription: Project override of release for the search test.\n---\n\n# Release Override\n\nRelease override body mentions quuxbodyword too.\n",
+    )
+    .expect("write release override SKILL.md");
+
+    // User layer: a user-only skill, and a user copy of `release`
+    // that must lose to the repo override.
+    let user_skill_dir = home.join(".agents").join("skills").join("user-only-skill");
+    fs::create_dir_all(&user_skill_dir).expect("make user skill dir");
+    fs::write(
+        user_skill_dir.join("SKILL.md"),
+        "---\nname: user-only-skill\ndescription: A user-layer skill for the search test.\n---\n\n# User Only Skill\n\nThe user-only body mentions quuxuserword.\n",
+    )
+    .expect("write user SKILL.md");
+    let user_release_dir = home.join(".agents").join("skills").join("release");
+    fs::create_dir_all(&user_release_dir).expect("make user release dir");
+    fs::write(
+        user_release_dir.join("SKILL.md"),
+        "---\nname: release\ndescription: User copy of release, must lose to the repo override.\n---\n\n# Release User Copy\n\nUser release body.\n",
+    )
+    .expect("write user release SKILL.md");
+
+    let requests = vec![
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        tool_call(2, "skills-search", "{\"query\":\"zebra-skill\"}"),
+        tool_call(3, "skills-search", "{\"query\":\"quuxbodyword\"}"),
+        tool_call(4, "skills-search", "{\"query\":\"Project override of release\"}"),
+        tool_call(5, "skills-search", "{\"query\":\"RELEASE\"}"),
+        tool_call(6, "skills-search", "{\"query\":\"RELEASE\",\"case_insensitive\":false}"),
+        tool_call(7, "skills-search", "{\"query\":\"quuxuserword\"}"),
+        tool_call(8, "skills-search", "{\"query\":\"release\",\"max_results\":1}"),
+        tool_call(9, "skills-search", "{\"query\":\"the\",\"max_results\":500}"),
+        tool_call(10, "skills-search", "{}"),
+        tool_call(11, "skills-search", "{\"query\":\"   \"}"),
+        tool_call(12, "skills-search", "{\"query\":\"nonsense-zzz-no-match\"}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &tmp,
+        &[("HOME", home.to_str().expect("home path is UTF-8"))],
+    );
+
+    // A name match returns the skill with matched_in "name", and the
+    // excerpt is the name itself.
+    assert!(
+        response_for(&lines, 2).contains("\\\"name\\\":\\\"zebra-skill\\\""),
+        "name match returns zebra-skill: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 2).contains("\\\"matched_in\\\":\\\"name\\\""),
+        "name match tier: {}",
+        response_for(&lines, 2)
+    );
+
+    // A body-only query returns both skills that mention the word in
+    // the body, with matched_in "body", name order inside the tier
+    // (release before zebra-skill).
+    for expected in ["release", "zebra-skill"] {
+        assert!(
+            response_for(&lines, 3).contains(&format!("\\\"name\\\":\\\"{expected}\\\"")),
+            "body match returns {expected}: {}",
+            response_for(&lines, 3)
+        );
+    }
+    assert!(
+        response_for(&lines, 3).contains("\\\"matched_in\\\":\\\"body\\\""),
+        "body match tier: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 3).find("\\\"name\\\":\\\"release\\\"")
+            < response_for(&lines, 3).find("\\\"name\\\":\\\"zebra-skill\\\""),
+        "body tier orders by name: {}",
+        response_for(&lines, 3)
+    );
+
+    // A description-only query returns matched_in "description", with
+    // the repo override's description — the user copy never appears.
+    assert!(
+        response_for(&lines, 4).contains("\\\"name\\\":\\\"release\\\""),
+        "description match returns release: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 4).contains("\\\"matched_in\\\":\\\"description\\\""),
+        "description match tier: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 4).contains("Project override of release"),
+        "repo override description wins: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        !response_for(&lines, 4).contains("User copy of release"),
+        "user copy loses to the repo override: {}",
+        response_for(&lines, 4)
+    );
+
+    // Case-insensitive by default: RELEASE finds release by name.
+    assert!(
+        response_for(&lines, 5).contains("\\\"name\\\":\\\"release\\\""),
+        "case-insensitive default finds release: {}",
+        response_for(&lines, 5)
+    );
+    assert!(
+        response_for(&lines, 5).contains("\\\"matched_in\\\":\\\"name\\\""),
+        "RELEASE is a name match when case-insensitive: {}",
+        response_for(&lines, 5)
+    );
+    // Exact case: RELEASE matches nothing (the name is lowercase).
+    assert!(
+        response_for(&lines, 6).contains("\"text\":\"[]\""),
+        "case-sensitive RELEASE is an empty result: {}",
+        response_for(&lines, 6)
+    );
+    assert!(
+        response_for(&lines, 6).contains("\"isError\":false"),
+        "empty result is not an error: {}",
+        response_for(&lines, 6)
+    );
+
+    // A user-layer-only skill is found, and the same skill in repo
+    // and user layers returns once (id 4 above: one release row).
+    assert!(
+        response_for(&lines, 7).contains("\\\"name\\\":\\\"user-only-skill\\\""),
+        "user-layer skill is found: {}",
+        response_for(&lines, 7)
+    );
+    assert_eq!(
+        response_for(&lines, 4).matches("\\\"name\\\":").count(),
+        1,
+        "one skill returns once: {}",
+        response_for(&lines, 4)
+    );
+
+    // max_results caps the rows: 1 returns the single best (name)
+    // match; 500 clamps at 100.
+    assert_eq!(
+        response_for(&lines, 8).matches("\\\"name\\\":").count(),
+        1,
+        "max_results 1 returns one row: {}",
+        response_for(&lines, 8)
+    );
+    assert!(
+        response_for(&lines, 8).contains("\\\"name\\\":\\\"release\\\""),
+        "max_results 1 keeps the name match: {}",
+        response_for(&lines, 8)
+    );
+    assert_eq!(
+        response_for(&lines, 9).matches("\\\"name\\\":").count(),
+        100,
+        "max_results clamps at 100: {}",
+        &response_for(&lines, 9)[..200]
+    );
+
+    // Argument validation errors.
+    assert!(
+        response_for(&lines, 10).contains("\"isError\":true"),
+        "skills-search without a query errors: {}",
+        response_for(&lines, 10)
+    );
+    assert!(
+        response_for(&lines, 10).contains("skills-search needs a 'query'"),
+        "missing query message: {}",
+        response_for(&lines, 10)
+    );
+    assert!(
+        response_for(&lines, 11).contains("\"isError\":true"),
+        "blank query errors: {}",
+        response_for(&lines, 11)
+    );
+    assert!(
+        response_for(&lines, 11).contains("non-empty 'query'"),
+        "blank query message: {}",
+        response_for(&lines, 11)
+    );
+
+    // No match is an empty array, not an error.
+    assert!(
+        response_for(&lines, 12).contains("\"text\":\"[]\""),
+        "no match is an empty result: {}",
+        response_for(&lines, 12)
+    );
+    assert!(
+        response_for(&lines, 12).contains("\"isError\":false"),
+        "no match is not an error: {}",
+        response_for(&lines, 12)
     );
 
     let _ = fs::remove_dir_all(&tmp);

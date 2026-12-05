@@ -186,10 +186,10 @@ user scope and the copy built into the binary. Add
 `"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (52)
+## The tools (53)
 
 Four groups. The Forge tools read the repo itself; the OpenCode tools
-are the general coding-agent set; the last twenty-one are the Forge additions
+are the general coding-agent set; the last twenty-two are the Forge additions
 on top of that set.
 
 ### Forge (7)
@@ -243,7 +243,7 @@ on top of that set.
 | `automation` | Run a script file through the local shell (same timeout as `shell`). Needs `script`. |
 | `machine` | This machine's facts (OS, architecture, working directory, CPU count, `forge-anything` version). |
 
-### Forge additions (21)
+### Forge additions (22)
 
 | Tool | What it does |
 | --- | --- |
@@ -268,6 +268,7 @@ on top of that set.
 | `list-strings` | List the printable ASCII strings in a binary, one per line as `offset: string` (offset in decimal and hex). Needs `path`. |
 | `analyze-javascript-application` | Structural analysis of a JavaScript app: a file gets its module kind, imports, and exports with line numbers; a directory gets a file inventory, entry points, and aggregate imports/exports. Needs `path`. |
 | `issue` | File-based issues in `.agents/issues/<id>.md` (git syncs them). Ops: `create` needs `title`; `list` filters by `status`; `get` / `update` / `status` / `comment` need `id`; `update` changes title and/or body; `status` is one of `open`, `in-progress`, `blocked`, `closed`; `comment` appends a dated bullet under `## Comments`. Needs `op`. |
+| `skills-search` | Search skills by a word or phrase (literal substring, not regex) over the skill name, description, and SKILL.md body. Name matches rank first, then description, then body. Returns a JSON array of `name`, `description`, `matched_in`, `excerpt`. Needs `query`. |
 
 ## How the server behaves
 
@@ -434,7 +435,7 @@ printf '%s\n' \
 ```
 
 The reply to id 2 carries a `tools` array. Count the `"name"` entries
-in it: **52**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+in it: **53**. The end-to-end tests in `crates/forge/tests/mcp.rs`
 drive the same session (initialize, tools/list, a call for every tool,
 ping, an unknown method, a notification) and must pass with 0 failures:
 
