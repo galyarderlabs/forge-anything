@@ -10,6 +10,11 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// One fresh XDG config dir per session, so the security layer's
+/// queue/snapshots never touch the operator's real ~/.config.
+static XDG_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -60,6 +65,16 @@ fn run_session_cwd_env_args(
     // the developer's environment holds.
     cmd.env_remove("FORGE_IMAGE_API_KEY")
         .env_remove("FORGE_VIDEO_API_KEY");
+    // The security layer keeps its approval queue and undo snapshots
+    // under the config dir: point it at a fresh temp dir per session,
+    // so tests never write into the operator's real ~/.config.
+    // (Set before extra_env, so a test can still override it.)
+    let xdg = std::env::temp_dir().join(format!(
+        "forge-mcp-xdg-{}-{}",
+        std::process::id(),
+        XDG_COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    cmd.env("XDG_CONFIG_HOME", &xdg);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -138,7 +153,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 43 tools.
+    // tools/list: all 44 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -161,6 +176,12 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "websearch",
         "image-generate",
         "video-generate",
+        "browser-open",
+        "browser-click",
+        "browser-type",
+        "browser-read",
+        "browser-screenshot",
+        "browser-close",
         "skill",
         "subagent",
         "todo",
@@ -177,6 +198,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "lsp",
         "plan",
         "execute",
+        "security",
     ] {
         assert!(
             lines[1].contains(&format!("\"name\":\"{tool}\"")),
@@ -873,7 +895,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 43"),
+        response_for(&lines, 33).contains("tools: 44"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -2086,6 +2108,197 @@ fn mcp_browser_tools_work() {
         response_for(&lines, 13).contains("no browser is open"),
         "browser-close twice errors: {}",
         response_for(&lines, 13)
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn mcp_security_model_public_defaults() {
+    // The security layer over stdio with --public: public-mode
+    // defaults (reads allow, mutations ask, dangerous deny), the
+    // approval queue, undo snapshots, secret redaction, and the rate
+    // limit — all proved against the real binary in a temp project.
+    // Note: the harness runs the whole session before any assertion,
+    // so file states are checked through the `read` tool's responses
+    // at the right point in the session, not through the filesystem
+    // afterwards (the undo step deletes note.txt mid-session).
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-security-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("make temp dir");
+    let note = tmp.join("note.txt");
+    let secret = tmp.join("secret.txt");
+    let key = "sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+
+    let mut requests = vec![
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}".to_string(),
+        tool_call(3, "shell", "{\"command\":\"echo hi\"}"),
+        tool_call(4, "write", &format!("{{\"path\":\"{}\",\"content\":\"first\"}}", note.display())),
+        tool_call(5, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(6, "security", "{\"op\":\"list\"}"),
+        tool_call(7, "security", "{\"op\":\"approve\",\"id\":1}"),
+        tool_call(8, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(9, "write", &format!("{{\"path\":\"{}\",\"content\":\"second\"}}", note.display())),
+        tool_call(10, "security", "{\"op\":\"deny\",\"id\":2}"),
+        tool_call(11, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(12, "security", "{\"op\":\"snapshots\"}"),
+        tool_call(13, "security", "{\"op\":\"undo\",\"id\":1}"),
+        tool_call(14, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(15, "write", &format!("{{\"path\":\"{}\",\"content\":\"key {key} here\"}}", secret.display())),
+        tool_call(16, "security", "{\"op\":\"approve\",\"id\":3}"),
+        tool_call(17, "read", &format!("{{\"path\":\"{}\"}}", secret.display())),
+        tool_call(18, "security", "{\"op\":\"policy\"}"),
+        tool_call(19, "forge", "{}"),
+    ];
+    // 61 more forge calls (ids 20..=80), on top of the one at id 19:
+    // 60/minute is the default tier, so the 60th overall (id 78)
+    // still works and the 61st (id 79) trips the rate limit.
+    for id in 20..=80 {
+        requests.push(tool_call(id, "forge", "{}"));
+    }
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env_args(&req_refs, &tmp, &[], &["--public"]);
+
+    // tools/list carries the security tool.
+    assert!(
+        response_for(&lines, 2).contains("\"name\":\"security\""),
+        "tools/list has security: {}",
+        response_for(&lines, 2)
+    );
+    // A dangerous tool is denied on public, and runs nothing.
+    assert!(
+        response_for(&lines, 3).contains("\"isError\":true"),
+        "shell denied isError: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 3).contains("denied by policy"),
+        "shell denied message: {}",
+        response_for(&lines, 3)
+    );
+    // An ask-gated write queues instead of executing: the file does
+    // not exist yet when read right after the queue.
+    assert!(
+        response_for(&lines, 4).contains("\"isError\":true"),
+        "write queued isError: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 4).contains("approval #1"),
+        "write queued names the approval id: {}",
+        response_for(&lines, 4)
+    );
+    assert!(
+        response_for(&lines, 5).contains("\"isError\":true"),
+        "read of a merely-queued write errors: {}",
+        response_for(&lines, 5)
+    );
+    // The queue lists the pending approval.
+    assert!(
+        response_for(&lines, 6).contains("#1 write pending"),
+        "security list shows the pending approval: {}",
+        response_for(&lines, 6)
+    );
+    // Approving executes the queued call.
+    assert!(
+        response_for(&lines, 7).contains("\"isError\":false"),
+        "approve succeeds: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 7).contains("approved #1"),
+        "approve names the approval: {}",
+        response_for(&lines, 7)
+    );
+    assert!(
+        response_for(&lines, 8).contains("first"),
+        "read after approve shows the written content: {}",
+        response_for(&lines, 8)
+    );
+    // A denied approval never runs: the file still holds the first
+    // content afterwards.
+    assert!(
+        response_for(&lines, 10).contains("denied #2"),
+        "deny names the approval: {}",
+        response_for(&lines, 10)
+    );
+    assert!(
+        response_for(&lines, 11).contains("first"),
+        "read after deny still shows the first content: {}",
+        response_for(&lines, 11)
+    );
+    assert!(
+        !response_for(&lines, 11).contains("second"),
+        "the denied write never landed: {}",
+        response_for(&lines, 11)
+    );
+    // The approved write took a snapshot of the file (which did not
+    // exist before), so undo deletes it again.
+    assert!(
+        response_for(&lines, 12).contains("note.txt"),
+        "snapshots list the write snapshot: {}",
+        response_for(&lines, 12)
+    );
+    assert!(
+        response_for(&lines, 13).contains("restored"),
+        "undo restores: {}",
+        response_for(&lines, 13)
+    );
+    assert!(
+        response_for(&lines, 14).contains("\"isError\":true"),
+        "read after undo errors (the file is gone): {}",
+        response_for(&lines, 14)
+    );
+    // A secret in tool output is redacted on read.
+    assert!(
+        response_for(&lines, 17).contains("[REDACTED]"),
+        "read redacts the key: {}",
+        response_for(&lines, 17)
+    );
+    assert!(
+        !response_for(&lines, 17).contains(key),
+        "read must not leak the key: {}",
+        response_for(&lines, 17)
+    );
+    // The effective policy reports public mode.
+    assert!(
+        response_for(&lines, 18).contains("mode: public"),
+        "policy op reports public mode: {}",
+        response_for(&lines, 18)
+    );
+    // The tool count is 44.
+    assert!(
+        response_for(&lines, 19).contains("tools: 44"),
+        "forge tool count: {}",
+        response_for(&lines, 19)
+    );
+    // The 60th forge call still works; the 61st trips the limit.
+    assert!(
+        response_for(&lines, 78).contains("server: forge-anything"),
+        "60th forge call ok: {}",
+        response_for(&lines, 78)
+    );
+    assert!(
+        response_for(&lines, 79).contains("\"isError\":true"),
+        "61st forge call isError: {}",
+        response_for(&lines, 79)
+    );
+    assert!(
+        response_for(&lines, 79).contains("rate limit"),
+        "61st forge call trips the rate limit: {}",
+        response_for(&lines, 79)
+    );
+    // End state on disk: the undo deleted note.txt, and secret.txt
+    // holds the raw key — redaction is output-only, the file itself
+    // is untouched.
+    assert!(!note.exists(), "undo of a create deletes the file");
+    assert!(
+        fs::read_to_string(&secret)
+            .expect("read secret.txt")
+            .contains(key),
+        "the secret file on disk still holds the raw key"
     );
 
     let _ = fs::remove_dir_all(&tmp);
