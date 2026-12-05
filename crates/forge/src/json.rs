@@ -1,7 +1,7 @@
 //! A minimal JSON value type with parser and serializer.
 //!
-//! The MCP server is std-only by design (no external crates), so JSON
-//! handling is hand-rolled here. It covers the full JSON grammar: objects,
+//! JSON handling is hand-rolled here (no serde): it covers the full JSON
+//! grammar: objects,
 //! arrays, strings (including `\u` escapes and surrogate pairs), numbers,
 //! booleans, and null. It is deliberately small — the MCP server only needs
 //! to read requests and write responses — but it is a complete parser, not

@@ -186,10 +186,10 @@ user scope and the copy built into the binary. Add
 `"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (48)
+## The tools (51)
 
 Four groups. The Forge tools read the repo itself; the OpenCode tools
-are the general coding-agent set; the last seventeen are the Forge additions
+are the general coding-agent set; the last twenty are the Forge additions
 on top of that set.
 
 ### Forge (7)
@@ -243,7 +243,7 @@ on top of that set.
 | `automation` | Run a script file through the local shell (same timeout as `shell`). Needs `script`. |
 | `machine` | This machine's facts (OS, architecture, working directory, CPU count, `forge-anything` version). |
 
-### Forge additions (17)
+### Forge additions (20)
 
 | Tool | What it does |
 | --- | --- |
@@ -263,7 +263,9 @@ on top of that set.
 | `browser-read` | Read the open page's visible text (not raw HTML), with its title and URL. `selector` defaults to `body`. |
 | `browser-screenshot` | Screenshot the open page as a PNG (image content plus the saved file path in text). `full_page` captures beyond the viewport. |
 | `browser-close` | Close the browser (and its page). |
-| `security` | The operator control plane for the security layer: list, approve, or deny queued calls; list undo snapshots and undo one; show the effective policy. Needs `op`. See [Security](#security). |
+| `security` | The operator control plane for the security layer: list, approve, or deny queued calls; list undo snapshots and undo one; show the effective policy. Needs `op`. See [Security](#security). || `binary-overview` | Identify a binary (format, architecture, headers) and report its sections, imports, and exports. ELF, PE, and Mach-O get full detail; fat Mach-O gets the same detail per slice; Unix archives list their members. Needs `path`. |
+| `list-strings` | List the printable ASCII strings in a binary, one per line as `offset: string` (offset in decimal and hex). Needs `path`. |
+| `analyze-javascript-application` | Structural analysis of a JavaScript app: a file gets its module kind, imports, and exports with line numbers; a directory gets a file inventory, entry points, and aggregate imports/exports. Needs `path`. |
 
 ## How the server behaves
 
@@ -430,7 +432,7 @@ printf '%s\n' \
 ```
 
 The reply to id 2 carries a `tools` array. Count the `"name"` entries
-in it: **48**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+in it: **51**. The end-to-end tests in `crates/forge/tests/mcp.rs`
 drive the same session (initialize, tools/list, a call for every tool,
 ping, an unknown method, a notification) and must pass with 0 failures:
 

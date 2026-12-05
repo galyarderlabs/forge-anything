@@ -153,7 +153,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 48 tools.
+    // tools/list: all 51 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -193,6 +193,9 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "session-search",
         "memory-search",
         "memory-retain",
+        "binary-overview",
+        "list-strings",
+        "analyze-javascript-application",
         "forge",
         "mcp-events",
         "mcp-resource",
@@ -899,7 +902,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 48"),
+        response_for(&lines, 33).contains("tools: 51"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -2272,9 +2275,9 @@ fn mcp_security_model_public_defaults() {
         "policy op reports public mode: {}",
         response_for(&lines, 18)
     );
-    // The tool count is 48.
+    // The tool count is 51.
     assert!(
-        response_for(&lines, 19).contains("tools: 48"),
+        response_for(&lines, 19).contains("tools: 51"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );
@@ -2500,6 +2503,175 @@ fn mcp_background_jobs_work() {
         response_for(&lines, 21).contains("cwd-ok"),
         "job with a cwd runs: {}",
         response_for(&lines, 21)
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// `binary-overview`, `list-strings`, and
+/// `analyze-javascript-application` against the real binary and a temp
+/// JS project. The binary under test is the built `forge-anything`
+/// binary itself, so the test is cross-platform (ELF on Linux, PE on
+/// Windows, Mach-O on macOS) instead of depending on `/bin/ls`.
+#[test]
+fn mcp_binary_inspect_tools_work() {
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-binary-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(tmp.join("src")).expect("make temp JS project");
+    fs::write(tmp.join("package.json"), r#"{"main": "src/index.js"}"#).expect("write package.json");
+    let index = tmp.join("src").join("index.js");
+    fs::write(
+        &index,
+        "import { helper } from './helper.js';\nimport fs from 'node:fs';\n\nexport const main = helper;\n",
+    )
+    .expect("write index.js");
+    fs::write(
+        tmp.join("src").join("helper.js"),
+        "export const helper = 1;\n",
+    )
+    .expect("write helper.js");
+    let text_file = tmp.join("notes.txt");
+    fs::write(&text_file, "hello, this is plain text\n").expect("write notes.txt");
+
+    let bin_json = forge_bin().replace('\\', "\\\\");
+    let index_json = index.to_string_lossy().replace('\\', "\\\\");
+    let dir_json = tmp.to_string_lossy().replace('\\', "\\\\");
+    let text_json = text_file.to_string_lossy().replace('\\', "\\\\");
+    let missing_json = tmp
+        .join("no-such-file")
+        .to_string_lossy()
+        .replace('\\', "\\\\");
+    let requests = vec![
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        tool_call(2, "binary-overview", &format!("{{\"path\":\"{bin_json}\"}}")),
+        tool_call(3, "list-strings", &format!("{{\"path\":\"{bin_json}\",\"min_length\":8,\"max_results\":50}}")),
+        tool_call(4, "binary-overview", &format!("{{\"path\":\"{text_json}\"}}")),
+        tool_call(5, "binary-overview", &format!("{{\"path\":\"{missing_json}\"}}")),
+        tool_call(6, "analyze-javascript-application", &format!("{{\"path\":\"{index_json}\"}}")),
+        tool_call(7, "analyze-javascript-application", &format!("{{\"path\":\"{dir_json}\"}}")),
+        tool_call(8, "analyze-javascript-application", &format!("{{\"path\":\"{text_json}\"}}")),
+        tool_call(9, "list-strings", "{}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd(&req_refs, &tmp);
+
+    // binary-overview on the real binary: a format, an architecture,
+    // and sections, whatever the platform's format is.
+    let overview = response_for(&lines, 2);
+    assert!(
+        overview.contains("\"isError\":false"),
+        "overview ok: {overview}"
+    );
+    assert!(
+        overview.contains("format: ELF")
+            || overview.contains("format: PE")
+            || overview.contains("format: Mach-O"),
+        "overview names the format: {overview}"
+    );
+    assert!(
+        overview.contains("architecture:"),
+        "overview architecture: {overview}"
+    );
+    assert!(
+        overview.contains("sections"),
+        "overview sections: {overview}"
+    );
+    assert!(overview.contains("imports"), "overview imports: {overview}");
+
+    // list-strings on the same binary: strings with offsets.
+    let strings = response_for(&lines, 3);
+    assert!(
+        strings.contains("\"isError\":false"),
+        "strings ok: {strings}"
+    );
+    assert!(
+        strings.contains("(0x"),
+        "strings carry hex offsets: {strings}"
+    );
+    assert!(
+        strings.contains("strings: "),
+        "strings count line: {strings}"
+    );
+
+    // A text file is not a binary, and a missing path is an error, not
+    // a crash.
+    let not_binary = response_for(&lines, 4);
+    assert!(
+        not_binary.contains("\"isError\":true"),
+        "text file errors: {not_binary}"
+    );
+    assert!(
+        not_binary.contains("not a recognized binary"),
+        "text file names the problem: {not_binary}"
+    );
+    assert!(
+        response_for(&lines, 5).contains("\"isError\":true"),
+        "missing binary path errors: {}",
+        response_for(&lines, 5)
+    );
+
+    // One JS file: kind, imports, and exports with line numbers.
+    let file_report = response_for(&lines, 6);
+    assert!(
+        file_report.contains("\"isError\":false"),
+        "JS file ok: {file_report}"
+    );
+    assert!(
+        file_report.contains("kind: ESM"),
+        "JS file kind: {file_report}"
+    );
+    assert!(
+        file_report.contains("./helper.js"),
+        "JS file import: {file_report}"
+    );
+    assert!(
+        file_report.contains("node:fs"),
+        "JS file external import: {file_report}"
+    );
+    assert!(
+        file_report.contains("export main"),
+        "JS file export: {file_report}"
+    );
+
+    // The whole project: entry point, aggregate imports and exports.
+    let dir_report = response_for(&lines, 7);
+    assert!(
+        dir_report.contains("\"isError\":false"),
+        "JS dir ok: {dir_report}"
+    );
+    assert!(
+        dir_report.contains("package.json main: src/index.js"),
+        "JS dir entry point: {dir_report}"
+    );
+    assert!(
+        dir_report.contains("files: 2"),
+        "JS dir inventory: {dir_report}"
+    );
+    assert!(
+        dir_report.contains("'node:fs' (external)"),
+        "JS dir external import: {dir_report}"
+    );
+    assert!(
+        dir_report.contains("exports: 2 total"),
+        "JS dir exports: {dir_report}"
+    );
+
+    // A text file is not JavaScript, and a missing path argument is an
+    // error.
+    let not_js = response_for(&lines, 8);
+    assert!(
+        not_js.contains("\"isError\":true"),
+        "text file as JS errors: {not_js}"
+    );
+    assert!(
+        not_js.contains("not a JavaScript file"),
+        "text file as JS names the problem: {not_js}"
+    );
+    assert!(
+        response_for(&lines, 9).contains("\"isError\":true"),
+        "list-strings without a path errors: {}",
+        response_for(&lines, 9)
     );
 
     let _ = fs::remove_dir_all(&tmp);

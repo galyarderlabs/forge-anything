@@ -20,7 +20,7 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (48): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! Tools (51): the Forge tools (`list_skills`, `read_skill`, `read_command`,
 //! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
 //! with `session-interrupt` and `task-status`), background jobs (`start-job`,
@@ -32,7 +32,9 @@
 //! binary at runtime),
 //! and the workflow tools (`skill`, `subagent`, `todo`, `question`,
 //! `session-search`, `forge`, `mcp-events`, `mcp-resource`, `artifact`,
-//! `automation`, `machine`, `lsp`, `plan`, `execute`), plus `security`,
+//! `automation`, `machine`, `lsp`, `plan`, `execute`, `memory-search`,
+//! `memory-retain`, `binary-overview`, `list-strings`,
+//! `analyze-javascript-application`), plus `security`,
 //! the operator control plane for the security layer (approvals, undo,
 //! policy).
 //!
@@ -874,6 +876,9 @@ impl Server {
             "session-search" => self.tool_session_search(args),
             "memory-search" => self.tool_memory_search(args),
             "memory-retain" => self.tool_memory_retain(args),
+            "binary-overview" => self.tool_binary_overview(args),
+            "list-strings" => self.tool_list_strings(args),
+            "analyze-javascript-application" => self.tool_analyze_javascript_application(args),
             "forge" => self.tool_forge(args),
             "mcp-events" => self.tool_mcp_events(args),
             "mcp-resource" => self.tool_mcp_resource(args),
@@ -2711,6 +2716,71 @@ impl Server {
         Ok(format!("OK: retained in {}", target.display()))
     }
 
+    /// A binary file's bytes, read whole. Binaries over 256 MiB are
+    /// refused: a whole-file read must not be unbounded.
+    fn read_binary_bytes(&self, path: &Path) -> Result<Vec<u8>, String> {
+        const MAX_BINARY_BYTES: u64 = 256 * 1024 * 1024;
+        let meta =
+            fs::metadata(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))?;
+        if meta.is_dir() {
+            return Err(format!(
+                "binary-overview needs a file, not a directory: '{}'",
+                path.display()
+            ));
+        }
+        if meta.len() > MAX_BINARY_BYTES {
+            return Err(format!(
+                "'{}' is over 256 MiB; binary inspection refuses files that large",
+                path.display()
+            ));
+        }
+        fs::read(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))
+    }
+
+    /// `binary-overview`: identify a binary (format, architecture,
+    /// headers) and report its sections, imports, and exports.
+    /// Read-only; the binary is never executed.
+    fn tool_binary_overview(&self, args: &Json) -> Result<String, String> {
+        let path =
+            arg_str(args, "path").ok_or("binary-overview needs a 'path' argument (string)")?;
+        let bytes = self.read_binary_bytes(&absolutize(&path))?;
+        crate::binary_inspect::overview(&bytes)
+    }
+
+    /// `list-strings`: printable ASCII strings in a binary, one per
+    /// line with the file offset. Read-only.
+    fn tool_list_strings(&self, args: &Json) -> Result<String, String> {
+        let path = arg_str(args, "path").ok_or("list-strings needs a 'path' argument (string)")?;
+        let min_length = arg_i64(args, "min_length").unwrap_or(4).clamp(2, 32) as usize;
+        let max_results = arg_i64(args, "max_results").unwrap_or(200).clamp(1, 1000) as usize;
+        let bytes = self.read_binary_bytes(&absolutize(&path))?;
+        let (found, truncated) =
+            crate::binary_inspect::list_strings(&bytes, min_length, max_results);
+        let mut out: Vec<String> = found
+            .iter()
+            .map(|(offset, s)| format!("{offset} (0x{offset:x}): {s}"))
+            .collect();
+        out.push(format!(
+            "strings: {} shown, min length {min_length}",
+            found.len()
+        ));
+        if truncated > 0 {
+            out.push(format!(
+                "... {truncated} more strings, raise max_results (max 1000)"
+            ));
+        }
+        Ok(out.join("\n"))
+    }
+
+    /// `analyze-javascript-application`: structural analysis of one JS
+    /// file or a whole JS app directory (entry points, imports,
+    /// exports, inventory). Read-only.
+    fn tool_analyze_javascript_application(&self, args: &Json) -> Result<String, String> {
+        let path = arg_str(args, "path")
+            .ok_or("analyze-javascript-application needs a 'path' argument (string)")?;
+        crate::js_inspect::analyze_path(&absolutize(&path))
+    }
+
     /// `forge`: this server's session info (name, version, working directory,
     /// source checkout, tool count, and uptime).
     fn tool_forge(&self, _args: &Json) -> Result<String, String> {
@@ -3697,6 +3767,9 @@ const TOOL_NAMES: &[&str] = &[
     "session-search",
     "memory-search",
     "memory-retain",
+    "binary-overview",
+    "list-strings",
+    "analyze-javascript-application",
     "forge",
     "mcp-events",
     "mcp-resource",
@@ -3715,7 +3788,7 @@ pub(crate) fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-/// The `tools/list` payload: all 48 tools with their input schemas.
+/// The `tools/list` payload: all 51 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -4242,6 +4315,39 @@ fn tools_list() -> Json {
             vec!["content"],
         ),
         tool(
+            "binary-overview",
+            "Identify a binary (format, architecture, headers) and report its sections, imports, and exports. ELF, PE, and Mach-O get full detail; fat Mach-O gets the same detail per slice; Unix archives list their members; anything else is an error naming its magic bytes. Read-only; the binary is never executed.",
+            vec![("path", str_prop("The binary file path."))],
+            vec!["path"],
+        ),
+        tool(
+            "list-strings",
+            "List the printable ASCII strings in a binary, one per line as offset: string (offset in decimal and hex). Read-only.",
+            vec![
+                ("path", str_prop("The binary file path.")),
+                (
+                    "min_length",
+                    int_prop("Minimum string length (default 4, min 2, max 32)."),
+                ),
+                (
+                    "max_results",
+                    int_prop("Maximum strings to return (default 200, max 1000)."),
+                ),
+            ],
+            vec!["path"],
+        ),
+        tool(
+            "analyze-javascript-application",
+            "Structural analysis of a JavaScript application: a file gets its module kind, imports, and exports with line numbers; a directory gets a file inventory, entry points (package.json main/module/bin/exports, index files, shebangs), and aggregate imports/exports. The directory walk skips node_modules, .git, and .hg. No full parse: dynamic imports with computed specifiers and TypeScript-only syntax are reported heuristically. Read-only.",
+            vec![(
+                "path",
+                str_prop(
+                    "The JavaScript file (.js, .mjs, .cjs, .jsx, .ts, .tsx) or app directory.",
+                ),
+            )],
+            vec!["path"],
+        ),
+        tool(
             "forge",
             "This server's session info (name, version, working directory, source, tool count, uptime).",
             vec![],
@@ -4645,7 +4751,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 48 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 51 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
@@ -4654,7 +4760,8 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      browser-type, browser-read, browser-screenshot, browser-close, skill,\n\
      subagent, todo, question, session-search, forge, mcp-events, mcp-resource,\n\
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
-     memory-retain, security. It reads the\n\
+     memory-retain, binary-overview, list-strings,\n\
+     analyze-javascript-application, security. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
