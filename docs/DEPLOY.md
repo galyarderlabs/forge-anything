@@ -53,24 +53,25 @@ The command:
    writes the cloudflared config to
    `~/.config/forge-anything/cloudflared-<name>.yml`, and the tokens
    to `~/.config/forge-anything/deploy-<name>.env` (mode 0600).
-   The env file also carries the image/video keys — from the
+   The env file also carries the image/video keys, from the
    `--image-api-key` / `--video-api-key` (and `--image-api-base`,
    `--image-model`, `--video-api-base`, `--video-model`) flags, or
    from the variables set in the shell you deploy from
    (`FORGE_IMAGE_API_KEY`, `FORGE_IMAGE_API_BASE`,
    `FORGE_IMAGE_MODEL`, `FORGE_VIDEO_API_KEY`,
    `FORGE_VIDEO_API_BASE`, `FORGE_VIDEO_MODEL`; a flag beats the
-   matching variable) — a systemd service does not inherit your
+   matching variable). A service does not inherit your
    shell, so without this the deployed server's `image-generate` /
    `video-generate` would report not configured. `deploy --dry-run`
    says which ones it found (names only, never values). To change
    them later, edit the env file and restart the MCP service
-   (`systemctl --user restart forge-anything-mcp`), or set them
+   (`forge-anything stop && forge-anything start`), or set them
    (flags or shell) and redeploy. The full image/video reference is
    in `docs/MCP.md`.
-6. Installs and starts two systemd user services (the MCP server
+6. Installs and starts two services for this OS (the MCP server
    and the tunnel), so the MCP keeps running after the terminal
-   closes and across reboots.
+   closes and across reboots. See "Manage the services" below for
+   which backend each OS uses.
 7. Verifies the public URL answers, retrying briefly for DNS.
 
 It prints the public URL and the bearer token once:
@@ -86,18 +87,60 @@ read and write files and run shell commands.
 
 ## Manage the services
 
-Deploy installs two systemd user services (default name shown):
+Deploy installs two services (default name shown), on the backend
+for the OS:
+
+| OS | Backend | What is installed |
+| --- | --- | --- |
+| Linux | systemd user services | Two units, `forge-anything-mcp` and `forge-anything-mcp-tunnel`, in `~/.config/systemd/user/` |
+| macOS | LaunchAgents | Two plists, `io.galyarderlabs.forge-anything-mcp` and `io.galyarderlabs.forge-anything-mcp-tunnel`, in `~/Library/LaunchAgents/` (0600; the token lives in the plist, so a redeploy rewrites it) |
+| Windows | Task Scheduler | Two tasks at logon, `Forge Anything MCP` and `Forge Anything MCP Tunnel`, running `.cmd` wrappers in the config dir that read the deploy env file |
+
+Manage them with the lifecycle commands (same names on every OS):
 
 ```bash
+forge-anything status
+forge-anything stop
+forge-anything start
+forge-anything status --name work
+```
+
+`status` prints each service in plain words (running, stopped,
+failed, not installed) plus the public URL, and exits 0 whenever it
+could answer. `start` and `stop` leave services that are already in
+that state alone. On macOS `stop` unloads the services, so they stay
+stopped until `start` loads them again. When no deploy by that name
+exists, or nothing was installed as a service (for example the
+deploy was made with `--no-service`), the commands say so instead
+of deploying anything.
+
+Or use the OS commands directly:
+
+```bash
+# Linux
 systemctl --user status forge-anything-mcp forge-anything-mcp-tunnel
 systemctl --user restart forge-anything-mcp
 systemctl --user stop forge-anything-mcp forge-anything-mcp-tunnel
 systemctl --user disable --now forge-anything-mcp forge-anything-mcp-tunnel
+# macOS
+launchctl print gui/$(id -u)/io.galyarderlabs.forge-anything-mcp
+launchctl kickstart -k gui/$(id -u)/io.galyarderlabs.forge-anything-mcp
+launchctl bootout gui/$(id -u)/io.galyarderlabs.forge-anything-mcp
+# Windows
+schtasks /query /tn "Forge Anything MCP" /fo list /v
+schtasks /run /tn "Forge Anything MCP"
+schtasks /end /tn "Forge Anything MCP"
+schtasks /delete /tn "Forge Anything MCP" /f
 ```
 
 To run in the foreground instead (both stop with Ctrl-C), pass
-`--no-service`. On a machine without systemd user services,
+`--no-service`. On a machine without a service backend,
 `deploy` falls back to the foreground on its own and says so.
+
+One honest limit: the macOS and Windows backends are covered by
+the fake-command tests only. No real macOS or Windows run has
+proved them yet (see `docs/CLI.md`); the systemd backend is the
+one with a live run behind it.
 
 ## Connect a client
 
