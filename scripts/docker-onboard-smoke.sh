@@ -12,7 +12,7 @@
 #   2. forge-anything --version reports the version under test
 #   3. forge-anything smoke passes (the 8 system integrity checks)
 #   4. forge-anything scaffold creates a project with the expected structure
-#      (37 skills, 24 agents, 30 commands)
+#      (43 files, project-only layout)
 #
 # Usage:
 #   docker-onboard-smoke.sh [--version <ver>] [--from-release <ver>]
@@ -64,7 +64,7 @@ Smoke-test the Forge Anything distribution end to end.
   --help               Show this help and exit.
 
 Checks: install succeeds, forge-anything --version matches, forge-anything smoke passes,
-forge-anything scaffold creates a project with 37 skills, 24 agents, 30 commands.
+forge-anything scaffold creates a project with the expected structure (43 files, project-only layout).
 HOST_PORT and DATA_DIR are accepted for compatibility but unused (this
 repo has no server). FORGEAI_VERSION=canary is treated as the local build.
 EOF
@@ -162,22 +162,28 @@ FORGE_SOURCE="\$SRC" "\$BIN" smoke | tail -3
 FORGE_SOURCE="\$SRC" "\$BIN" smoke | grep -q "SMOKE TEST PASSED"
 say "[4/4] forge-anything scaffold"
 "\$BIN" scaffold --source "\$SRC" --name smoke-test "\$PROJ" | tail -2
-test "\$(ls "\$PROJ/skills" | wc -l)" -eq 37
-test "\$(ls "\$PROJ/agents" | wc -l)" -eq 24
-test "\$(ls "\$PROJ/commands"/*.md | wc -l)" -eq 30
+# The scaffold is the project only (since 4.10.0): 43 files, the empty
+# .agents/ layout with three .gitkeep files, no curated skill/agent/
+# command copies, no skills.json.
+test "\$(find "\$PROJ" -type f | wc -l)" -eq 43
+test -f "\$PROJ/.agents/skills/.gitkeep"
+test -f "\$PROJ/.agents/agents/.gitkeep"
+test -f "\$PROJ/.agents/commands/.gitkeep"
+test ! -e "\$PROJ/skills"
+test ! -e "\$PROJ/agents"
+test ! -e "\$PROJ/commands"
+test ! -e "\$PROJ/skills.json"
 # The scaffold is the project, nothing harness-specific: no per-harness
 # command/agent copies, no harness MCP configs, no hooks, no rendered.json.
 test ! -e "\$PROJ/commands/rendered.json"
-for d in .agents .claude .cursor .opencode .codex .omp .pi .github; do
+for d in .claude .cursor .opencode .codex .omp .pi .github; do
     test ! -e "\$PROJ/\$d"
 done
 test ! -e "\$PROJ/.mcp.json"
 test ! -e "\$PROJ/mcp.json"
 test ! -e "\$PROJ/hooks"
 test -f "\$PROJ/README.md"
-test -f "\$PROJ/skills/using-forge-anything/SKILL.md"
-test -f "\$PROJ/agents/forge-ceo/SOUL.md"
-say "scaffold OK: 37 skills, 24 agents, 30 commands"
+say "scaffold OK: 43 files, project-only layout"
 EOF
     chmod +x "$TMP/check.sh"
 }
