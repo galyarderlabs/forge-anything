@@ -65,6 +65,10 @@ fn run_session_cwd_env_args(
     // the developer's environment holds.
     cmd.env_remove("FORGE_IMAGE_API_KEY")
         .env_remove("FORGE_VIDEO_API_KEY");
+    // Same for the ArtCraft CLI dir: the not-installed assertions
+    // below must see no override, whatever the developer's shell holds.
+    // (A test that needs it passes it explicitly via extra_env.)
+    cmd.env_remove("FORGE_ARTCRAFT_CLI_DIR");
     // The security layer keeps its approval queue and undo snapshots
     // under the config dir: point it at a fresh temp dir per session,
     // so tests never write into the operator's real ~/.config.
@@ -2223,7 +2227,11 @@ fn mcp_artcraft_tools_work() {
         ),
     ];
     let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
-    let lines = run_session_cwd(&req_refs, &tmp);
+    // Scrub PATH for this session: the not-installed assertions below
+    // must see no app, but a machine with a real ArtCraft install
+    // (the live drive runs on one) would find it on the inherited PATH
+    // and the calls would succeed instead of erroring.
+    let lines = run_session_cwd_env(&req_refs, &tmp, &[("PATH", "/usr/bin:/bin")]);
     assert!(
         response_for(&lines, 2).contains("artcraft-open needs an 'app'"),
         "artcraft-open without an app errors: {}",
