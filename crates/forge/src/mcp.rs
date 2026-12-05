@@ -481,7 +481,7 @@ struct State {
     events: Vec<String>,
     started: Instant,
     browser: Option<BrowserSession>,
-    artcraft: HashMap<String, Arc<Mutex<ArtcraftSession>>>,
+    artcraft: HashMap<(String, bool, String), Arc<Mutex<ArtcraftSession>>>,
 }
 
 impl Default for State {
@@ -2652,12 +2652,17 @@ impl Server {
             argv.extend(entry.headless_args.iter().map(|s| s.to_string()));
             argv.extend(artcraft_root_argv(entry, &root));
         }
+        // The session cache is keyed by (app, attach, root): a headless
+        // call and an attach call for the same app spawn different
+        // servers (different argv), so sharing one cached child across
+        // launch shapes would drive the wrong server.
+        let session_key = (app.clone(), attach, root.clone());
         let session = {
             let locked = self
                 .state
                 .lock()
                 .map_err(|_| "server state is poisoned".to_string())?;
-            match locked.artcraft.get(&app) {
+            match locked.artcraft.get(&session_key) {
                 Some(s) => Arc::clone(s),
                 None => {
                     // Spawn outside the state lock (it takes time),
@@ -2674,7 +2679,7 @@ impl Server {
                         .state
                         .lock()
                         .map_err(|_| "server state is poisoned".to_string())?;
-                    locked.artcraft.insert(app.clone(), Arc::clone(&arc));
+                    locked.artcraft.insert(session_key.clone(), Arc::clone(&arc));
                     arc
                 }
             }
@@ -2696,7 +2701,7 @@ impl Server {
                     .state
                     .lock()
                     .map_err(|_| "server state is poisoned".to_string())?;
-                locked.artcraft.remove(&app);
+                locked.artcraft.remove(&session_key);
                 return Err(format!("artcraft-call: {app}: {e}"));
             }
         };
