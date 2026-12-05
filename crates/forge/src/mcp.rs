@@ -5180,6 +5180,11 @@ fn read_dir_sorted(dir: &Path) -> Result<Vec<fs::DirEntry>, String> {
 /// The SKILL.md body: the text after the frontmatter `---` block, or
 /// the whole text when there is no frontmatter. The header is not
 /// body, so a description match is never also counted as a body match.
+/// A file whose opening `---` has no closing fence is treated as
+/// having no frontmatter at all — the whole text is body, the same
+/// rule `parse_frontmatter` applies (it returns no name/description
+/// for such a file). Deliberate: a malformed header must not hide the
+/// file's text from search.
 fn skill_body(content: &str) -> &str {
     let Some(rest) = content.strip_prefix("---\n") else {
         return content;
