@@ -77,7 +77,7 @@ use forge_scaffold::{scaffold as rs_scaffold, source as rs_source};
 use futures::StreamExt;
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -553,6 +553,7 @@ enum JobState {
         label: String,
         command: String,
         started: Instant,
+        ended: Instant,
     },
 }
 
@@ -587,11 +588,54 @@ impl JobState {
 
     fn elapsed_secs(&self) -> u64 {
         match self {
-            JobState::Running { started, .. } | JobState::Done { started, .. } => {
-                started.elapsed().as_secs()
-            }
+            JobState::Running { started, .. } => started.elapsed().as_secs(),
+            // A finished job reports how long it ran, not how long ago
+            // it started: wall-clock time since start would keep growing
+            // after the job is done.
+            JobState::Done { started, ended, .. } => ended.duration_since(*started).as_secs(),
         }
     }
+}
+
+/// Truncate a string for one-line display (80 chars, with `...`).
+fn trunc80(s: &str) -> String {
+    if s.chars().count() > 80 {
+        format!("{}...", s.chars().take(77).collect::<String>())
+    } else {
+        s.to_string()
+    }
+}
+
+/// Read only the last `tail` lines of a file, scanning backwards in
+/// 8 KiB chunks instead of loading the whole file: a job log is
+/// unbounded in v1, so a long job's log could otherwise be megabytes.
+/// The cut lands just after a newline (or at the start of the file),
+/// so lines come back whole.
+fn read_last_lines(path: &Path, tail: usize) -> Result<String, String> {
+    if tail == 0 {
+        return Ok(String::new());
+    }
+    let err = |e: std::io::Error| format!("cannot read job log '{}': {e}", path.display());
+    let mut file = fs::File::open(path).map_err(err)?;
+    let len = file.metadata().map_err(err)?.len();
+    // Keep scanning while the buffer holds no more than `tail`
+    // newlines: one extra newline, so a trailing newline does not eat
+    // a line. The buffer is a contiguous suffix of the file.
+    let mut buf: Vec<u8> = Vec::new();
+    let mut pos = len;
+    while pos > 0 && buf.iter().filter(|b| **b == b'\n').count() <= tail {
+        let chunk = pos.min(8192);
+        pos -= chunk;
+        file.seek(std::io::SeekFrom::Start(pos)).map_err(err)?;
+        let mut part = vec![0u8; chunk as usize];
+        file.read_exact(&mut part).map_err(err)?;
+        part.extend_from_slice(&buf);
+        buf = part;
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(tail);
+    Ok(lines[start..].join("\n"))
 }
 
 /// Maximum jobs kept in the registry. Past this, starting a job evicts
@@ -1537,7 +1581,12 @@ impl Server {
         if let Some(dir) = &cwd {
             cmd.current_dir(dir);
         }
-        let child = cmd.spawn().map_err(|e| format!("cannot start job: {e}"))?;
+        // A failed spawn leaves no registry entry, so remove the log
+        // file it already created instead of orphaning an empty file.
+        let child = cmd.spawn().map_err(|e| {
+            let _ = fs::remove_file(&log_path);
+            format!("cannot start job: {e}")
+        })?;
         {
             let mut locked = self
                 .state
@@ -1562,15 +1611,25 @@ impl Server {
         std::thread::spawn(move || {
             let code = loop {
                 let step: Option<Option<i32>> = {
+                    // A poisoned lock means another thread panicked
+                    // while holding it; recover it rather than leaving
+                    // this job stuck Running forever, and say so on
+                    // stderr (the server's diagnostics channel).
                     let mut locked = match state.lock() {
                         Ok(l) => l,
-                        Err(_) => return,
+                        Err(poisoned) => {
+                            eprintln!("background job {id}: server state is poisoned");
+                            poisoned.into_inner()
+                        }
                     };
                     match locked.jobs.get_mut(&id) {
                         Some(JobState::Running { child, .. }) => match child.try_wait() {
                             Ok(Some(status)) => Some(status.code()),
                             Ok(None) => None,
-                            Err(_) => Some(None),
+                            Err(e) => {
+                                eprintln!("background job {id}: try_wait failed: {e}");
+                                Some(None)
+                            }
                         },
                         _ => return,
                     }
@@ -1580,24 +1639,30 @@ impl Server {
                     None => std::thread::sleep(std::time::Duration::from_millis(50)),
                 }
             };
-            if let Ok(mut locked) = state.lock() {
-                if let Some(slot) = locked.jobs.get_mut(&id) {
-                    if let JobState::Running {
-                        log,
-                        label,
-                        command,
-                        started,
-                        ..
-                    } = &*slot
-                    {
-                        *slot = JobState::Done {
-                            code,
-                            log: log.clone(),
-                            label: label.clone(),
-                            command: command.clone(),
-                            started: *started,
-                        };
-                    }
+            let mut locked = match state.lock() {
+                Ok(l) => l,
+                Err(poisoned) => {
+                    eprintln!("background job {id}: server state is poisoned");
+                    poisoned.into_inner()
+                }
+            };
+            if let Some(slot) = locked.jobs.get_mut(&id) {
+                if let JobState::Running {
+                    log,
+                    label,
+                    command,
+                    started,
+                    ..
+                } = &*slot
+                {
+                    *slot = JobState::Done {
+                        code,
+                        log: log.clone(),
+                        label: label.clone(),
+                        command: command.clone(),
+                        started: *started,
+                        ended: Instant::now(),
+                    };
                 }
             }
         });
@@ -1630,15 +1695,10 @@ impl Server {
                 None => return Err(format!("no job {id}")),
             }
         };
-        let bytes = fs::read(&log)
-            .map_err(|e| format!("cannot read job {id} log '{}': {e}", log.display()))?;
-        let text = String::from_utf8_lossy(&bytes);
-        let lines: Vec<&str> = text.lines().collect();
-        let start = lines.len().saturating_sub(tail);
+        let tail_text = read_last_lines(&log, tail)?;
         Ok(format!(
-            "job {id} ({status}): {label}\ncommand: {command}\nlog: {}\n--- last {tail} lines ---\n{}",
-            log.display(),
-            lines[start..].join("\n")
+            "job {id} ({status}): {label}\ncommand: {command}\nlog: {}\n--- last {tail} lines ---\n{tail_text}",
+            log.display()
         ))
     }
 
@@ -1659,17 +1719,11 @@ impl Server {
             .iter()
             .filter_map(|id| {
                 locked.jobs.get(id).map(|job| {
-                    let command = job.command();
-                    let shown = if command.chars().count() > 80 {
-                        format!("{}...", command.chars().take(77).collect::<String>())
-                    } else {
-                        command.to_string()
-                    };
                     format!(
                         "{id} [{}] {} — {} ({}s, log: {})",
                         job.status(),
-                        job.label(),
-                        shown,
+                        trunc80(job.label()),
+                        trunc80(job.command()),
                         job.elapsed_secs(),
                         job.log().display()
                     )
@@ -1690,10 +1744,22 @@ impl Server {
             .state
             .lock()
             .map_err(|_| "server state is poisoned".to_string())?;
-        match locked.jobs.get_mut(&key) {
+        let code = match locked.jobs.get_mut(&key) {
             Some(JobState::Running { child, .. }) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                // Kill errors (the child already exited between the
+                // lookup and the kill) are not fatal: wait below still
+                // reports the real exit code. A failed wait is the
+                // only case where the code is genuinely unknown.
+                if let Err(e) = child.kill() {
+                    eprintln!("stop-job: kill of job {id} failed: {e}");
+                }
+                match child.wait() {
+                    Ok(status) => status.code(),
+                    Err(e) => {
+                        eprintln!("stop-job: wait for job {id} failed: {e}");
+                        None
+                    }
+                }
             }
             Some(JobState::Done { code, .. }) => {
                 return Ok(format!(
@@ -1703,7 +1769,7 @@ impl Server {
                 ));
             }
             None => return Err(format!("no job {id}")),
-        }
+        };
         if let Some(slot) = locked.jobs.get_mut(&key) {
             if let JobState::Running {
                 log,
@@ -1714,11 +1780,12 @@ impl Server {
             } = &*slot
             {
                 *slot = JobState::Done {
-                    code: None,
+                    code,
                     log: log.clone(),
                     label: label.clone(),
                     command: command.clone(),
                     started: *started,
+                    ended: Instant::now(),
                 };
             }
         }
