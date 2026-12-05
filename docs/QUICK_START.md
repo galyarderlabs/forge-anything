@@ -74,26 +74,69 @@ Install Forge Anything into your harness through its own plugin manager, not thr
 
 Run every piece on your own machine before trusting it. All of this runs
 locally; nothing here touches the internet or your Cloudflare account.
-Everything below lives under `~/forge-local-test` — one folder, three
-things inside: `my-project`, `my-project-b`, `lean-dev-shop`.
+One command runs the whole check:
 
 ```bash
-# 1. the installed version
-forge-anything --version
-# prints: Forge Anything v4.11.0
+forge-anything verify
+```
 
-# 2. scaffold a throwaway project
-mkdir -p ~/forge-local-test/my-project
-cd ~/forge-local-test/my-project
-forge-anything scaffold
-ls .agents/skills/.gitkeep .agents/agents/.gitkeep .agents/commands/.gitkeep
-# the project carries no skill copies: the MCP reads them from the
-# layers (this project first, then ~/.agents, then the copy built
-# into the binary), so the library is served from inside the project
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_skills","arguments":{}}}' | forge-anything mcp | grep -o 'using-forge-anything' | head -1
-# prints: using-forge-anything
+It prints one PASS or FAIL line per step, then an overall verdict:
 
-# 3. a minimal company package (this is the spec's example name, not a real company)
+```text
+verify: working in /tmp/forge-verify-12345 (removed when done)
+Forge Anything v4.11.0
+PASS version
+PASS scaffold
+PASS gitkeep
+PASS mcp-list-skills
+PASS company-package
+PASS company-import
+PASS company-read
+VERIFY PASSED: all 7 checks passed.
+```
+
+What it checks:
+
+1. `version`: the binary runs and reports its version.
+2. `scaffold`: a throwaway project scaffolds (43 files, the same
+   layout phase 2 creates).
+3. `gitkeep`: the three `.agents/*/.gitkeep` files exist in it. The
+   project carries no skill copies: the MCP reads them from the
+   layers (this project first, then `~/.agents`, then the copy built
+   into the binary), so the library is served from inside the project.
+4. `mcp-list-skills`: the MCP server answers `list_skills` over
+   stdio and the result names `using-forge-anything`.
+5. `company-package`: the minimal Lean Dev Shop example is written
+   (COMPANY.md plus one agent and one skill).
+6. `company-import`: the example imports into the throwaway project
+   (1 agent, 0 teams, 0 projects, 0 tasks, 1 skill).
+7. `company-read`: list and read show it back with its manifests.
+
+Everything runs in a fresh temp dir that is removed when done, pass
+or fail, so nothing is left behind in your real folders and the
+example company is never doubled. The check needs no bearer token:
+the MCP step runs over stdio.
+
+What a company package is, and what the COMPANY.md fields mean, is
+in [docs/company-import.md](company-import.md). `forge-anything smoke`
+is the structural counterpart: it checks the repo or project
+structure (departments, manifest versions, symlinks), not the live
+behavior.
+
+## Phase 4: Serve the MCP over HTTP and check it
+
+The MCP is served over HTTP, always behind a bearer token. Check it
+locally first, in two terminals. The server is started from the test
+folder, so its repo scope is that folder (the company tools resolve
+relative paths against the server's working directory), and the skills
+come from the layers: the folder's own `.agents/` first, then
+`~/.agents`, then the copy built into the binary.
+
+Set up the test folder first: `verify` cleans up its own temp dir,
+so phase 4 makes its own copy of the minimal example company (this
+is the spec's example name, not a real company).
+
+```bash
 mkdir -p ~/forge-local-test/lean-dev-shop/agents/ceo ~/forge-local-test/lean-dev-shop/skills/code-review
 cat > ~/forge-local-test/lean-dev-shop/COMPANY.md <<'EOF'
 ---
@@ -124,25 +167,7 @@ description: Thorough code review skill
 
 Review code changes.
 EOF
-
-# 4. import it with the CLI
-forge-anything company import --from ~/forge-local-test/lean-dev-shop ~/forge-local-test/my-project
-# prints: Imported Lean Dev Shop (lean-dev-shop) into /home/you/forge-local-test/my-project/company/lean-dev-shop: 1 agents, 0 teams, 0 projects, 0 tasks, 1 skills.
-
-# 5. read it back with the CLI
-forge-anything company list ~/forge-local-test/my-project
-forge-anything company read lean-dev-shop ~/forge-local-test/my-project
-# lists the company, then prints its COMPANY.md body and manifest lines.
 ```
-
-## Phase 4: Serve the MCP over HTTP and check it
-
-The MCP is served over HTTP, always behind a bearer token. Check it
-locally first, in two terminals. The server is started from the test
-folder, so its repo scope is that folder (the company tools resolve
-relative paths against the server's working directory), and the skills
-come from the layers: the folder's own `.agents/` first, then
-`~/.agents`, then the copy built into the binary.
 
 ```bash
 # terminal 1: start the server from the test folder, and keep this terminal open

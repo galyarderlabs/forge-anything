@@ -10,6 +10,7 @@
 //! mcp       Run the Forge Anything MCP server (stdio, or HTTP with --http)
 //! deploy    Put the MCP server on the internet via Cloudflare Tunnel
 //! smoke     Run system integrity checks
+//! verify    Run the QUICK_START phase 3 verification end to end
 //! version   Show current Forge Anything version
 //! help      Show this help message
 //! ```
@@ -23,7 +24,10 @@
 //! Tunnel for the user's own account, sets the hostname's DNS, and runs
 //! the MCP server plus the tunnel. `smoke`
 //! still runs the repo's `scripts/smoke.sh` with the arguments passed
-//! through, and the CLI exits with the script's exit code.
+//! through, and the CLI exits with the script's exit code. `verify`
+//! runs the QUICK_START phase 3 checks (version, scaffold, gitkeep,
+//! MCP list_skills over stdio, company import and read-back) in a fresh
+//! temp dir that is removed when done, and prints PASS or FAIL per step.
 //! Installation is via each harness's native plugin manifest, not through
 //! this CLI.
 //!
@@ -41,6 +45,7 @@ mod mcp;
 mod oauth;
 mod security;
 mod token;
+mod verify;
 mod version;
 
 use forge_scaffold::{scaffold as rs_scaffold, source as rs_source};
@@ -85,6 +90,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "mcp" => Ok(mcp::run(&rest)),
         "deploy" => Ok(deploy::run(&rest)),
         "smoke" => run_script_command(&command, &rest),
+        "verify" => verify::run(&rest),
         _ => {
             eprintln!("[ERR] Unknown command: {command}");
             print!("{}", help_text());
@@ -212,6 +218,7 @@ fn help_text() -> String {
          \x20 mcp       Run the Forge Anything MCP server\n\
          \x20 deploy    Put the MCP server on the internet\n\
          \x20 smoke     Run system integrity checks\n\
+         \x20 verify    Run the phase 3 verification end to end\n\
          \x20 version   Show current Forge Anything version\n\
          \x20 help      Show this help message\n\
          \n\
@@ -221,6 +228,7 @@ fn help_text() -> String {
          \x20 forge-anything mcp\n\
          \x20 forge-anything deploy --domain mcp.example.com\n\
          \x20 forge-anything smoke\n\
+         \x20 forge-anything verify\n\
          \x20   \n"
     )
 }

@@ -24,7 +24,7 @@ ships only the project structure. The full set is long-term curation work.
 What ships today:
 
 - **The `forge-anything` CLI** (`crates/forge`, Rust). Subcommands: `scaffold`,
-  `company`, `mcp`, `deploy`, `smoke`, `version`, `help`. `forge-anything scaffold` drops a tidy repo
+  `company`, `mcp`, `deploy`, `smoke`, `verify`, `version`, `help`. `forge-anything scaffold` drops a tidy repo
   into a folder. `forge-anything company import` copies an agent-company package into
   a project. `forge-anything mcp` runs the MCP server. `forge-anything deploy` puts the MCP server on the internet through the user's own Cloudflare account.
 - **The MCP** (`forge-anything mcp`). 55 tools: the Forge 7 (`list_skills`,

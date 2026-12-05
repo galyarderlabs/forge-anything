@@ -747,3 +747,65 @@ fn scaffold_without_a_checkout_uses_the_embedded_bundle() {
     assert!(text.contains("43 files total"), "scaffold summary: {text}");
     let _ = fs::remove_dir_all(&work);
 }
+
+#[test]
+fn verify_passes_and_cleans_up() {
+    // `forge-anything verify` runs the QUICK_START phase 3 checks end
+    // to end: exit 0, one PASS line per step, the overall verdict, and
+    // no temp dir left behind.
+    let output = run_forge(&["verify"]);
+    assert!(
+        output.status.success(),
+        "verify exits 0: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for step in [
+        "version",
+        "scaffold",
+        "gitkeep",
+        "mcp-list-skills",
+        "company-package",
+        "company-import",
+        "company-read",
+    ] {
+        assert!(
+            stdout.contains(&format!("PASS {step}")),
+            "stdout names PASS {step}:\n{stdout}"
+        );
+    }
+    assert!(
+        stdout.contains("VERIFY PASSED: all 7 checks passed."),
+        "stdout: {stdout}"
+    );
+    let tmp_line = stdout
+        .lines()
+        .find(|l| l.starts_with("verify: working in "))
+        .expect("verify prints its temp dir");
+    let tmp = tmp_line
+        .trim_start_matches("verify: working in ")
+        .trim_end_matches(" (removed when done)");
+    assert!(
+        !Path::new(tmp).exists(),
+        "temp dir {tmp} is removed after verify"
+    );
+}
+
+#[test]
+fn verify_help_names_the_steps_and_smoke() {
+    let output = run_forge(&["verify", "--help"]);
+    assert!(
+        output.status.success(),
+        "verify --help exits 0: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("mcp-list-skills"),
+        "help names the mcp step: {stdout}"
+    );
+    assert!(
+        stdout.contains("forge-anything smoke"),
+        "help names smoke as the structural counterpart: {stdout}"
+    );
+}
