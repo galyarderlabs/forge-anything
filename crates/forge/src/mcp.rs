@@ -670,8 +670,21 @@ impl Server {
         if name == "security" {
             return self.tool_security(args);
         }
+        self.gate(name, args)?;
+        self.dispatch_tool(name, args)
+    }
+
+    /// The security gate, shared by `call_tool` and `call_tool_outcome`
+    /// (so `browser-screenshot`, which needs the image outcome, is gated
+    /// the same way as every other tool). Returns Ok to proceed with the
+    /// call. `deny` refuses at once; `ask` queues the call — counting
+    /// rate quota once, at queue time — and refuses with the approval
+    /// id; `allow` rate-checks and proceeds. The approve replay calls
+    /// `dispatch_tool` directly, so it is not gated (and not counted)
+    /// again: the call already counted when it was queued.
+    fn gate(&self, name: &str, args: &Json) -> Result<(), String> {
         if !is_known_tool(name) {
-            return self.dispatch_tool(name, args);
+            return Ok(());
         }
         match self.security.policy.verdict(name) {
             crate::security::Verdict::Deny => Err(format!(
@@ -679,16 +692,17 @@ impl Server {
                 self.security.policy.verdict_source(name)
             )),
             crate::security::Verdict::Ask => {
+                // A queued call counts once, at queue time: without this
+                // check a flood of ask-gated mutations would bypass the
+                // per-tool rate limit entirely.
+                self.security.rate.check(name)?;
                 let id = self.security.approvals.queue(name, args)?;
                 Err(format!(
                     "approval required: {name} is ask-gated by policy ({}); queued as approval #{id} — approve it with the security tool (op approve, id {id})",
                     self.security.policy.verdict_source(name)
                 ))
             }
-            crate::security::Verdict::Allow => {
-                self.security.rate.check(name)?;
-                self.dispatch_tool(name, args)
-            }
+            crate::security::Verdict::Allow => self.security.rate.check(name),
         }
     }
 
@@ -757,6 +771,9 @@ impl Server {
     /// part of every tool.
     fn call_tool_outcome(&self, name: &str, args: &Json) -> Result<ToolOutcome, String> {
         if name == "browser-screenshot" {
+            // Gated like every other tool (deny / ask / allow + rate
+            // limit); only the outcome shape differs (image content).
+            self.gate(name, args)?;
             return self.tool_browser_screenshot(args);
         }
         self.call_tool(name, args).map(ToolOutcome::Text)
