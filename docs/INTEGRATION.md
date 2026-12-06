@@ -28,7 +28,7 @@ Nothing is silently missing.
 | Agents | `.agents/agents/*.md` via manifest | `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` + config injection | `.github/agents/` project files | `/agent` command via `delegate_task` |
 | Commands | `.agents/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | none verified (via MCP + skills) | `.opencode/commands/` | extension `joinSession` | `ctx.register_command` |
 | Hooks | `hooks/hooks.json` | extension lifecycle | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
-| MCP | `.mcp.json` | root `mcp.json` | inline in plugin | `mcp.json` via manifest | `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
+| MCP | `.mcp.json` | OMP: root `mcp.json`; Pi: extension registers it | inline in plugin | `mcp.json` via manifest | `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
 | CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same |
 
 The rule behind the table: where a harness has no native place for
@@ -113,7 +113,7 @@ omp plugin install forge-anything@forge-anything-marketplace
 ```
 
 Delivers the skills, the agents (`.omp/agents/` project files, discovered by Pi core and spawned with the `task` tool, plus `.pi/agents/` for third-party subagent extensions), and the
-Pi/OMP extension (`.pi/extensions/forge-anything.ts`), which injects the `using-forge-anything` bootstrap at session start, registers every Forge command as a native Pi slash command, and adds `/agent <slug> <goal>` to spawn any Forge agent as a subagent. OMP also auto-inherits skills installed for Claude Code and other harnesses.
+Pi/OMP extension (`.pi/extensions/forge-anything.ts`), which injects the `using-forge-anything` bootstrap at session start, registers every Forge command as a native Pi slash command, and adds `/agent <slug> <goal>` to spawn any Forge agent as a subagent. In Pi the extension also registers the Forge MCP server; in OMP the server comes from the marketplace's root `mcp.json`. OMP also auto-inherits skills installed for Claude Code and other harnesses.
 
 ### Codex
 
@@ -229,7 +229,7 @@ One server, declared everywhere in the same shape: the `forge-anything` CLI over
 The server carries 55 tools: the Forge 7 (`list_skills`, `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`, `read_company`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory-retain`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`, `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`, `browser-close`, `security`, `artcraft-open`, and `artcraft-call`. The stdio server opens no socket; the web tools run through the local shell and curl on the operator's own network. HTTP transport exists too: `forge-anything mcp --http` serves the same tools over HTTP behind a bearer token (with a minimal OAuth 2.1 shim for browser-based clients), and `forge-anything deploy` puts it on the internet through the user's own Cloudflare account; see docs/MCP.md and docs/DEPLOY.md.
 
 - **Claude Code:** `.mcp.json` at the plugin root (the manifest pointed at it before the file existed; that dangling reference is fixed now).
-- **OMP / Pi:** `mcp.json` at the repo root, Agent Plugins 1.0.0 schema.
+- **OMP:** `mcp.json` at the repo root, Agent Plugins 1.0.0 schema. **Pi:** the `.pi` extension registers the server with `pi.registerMcpServer()` (Pi ≥ 0.99.0); upstream Pi never reads a plugin's `mcp.json`, so `pi install` alone used to bring no MCP server.
 - **Cursor:** `mcp.json` through `.cursor-plugin/plugin.json`.
 - **Antigravity:** `.antigravity-plugin/mcp_config.json`.
 - **OpenCode:** the `mcp` block in `.opencode/opencode.json`.

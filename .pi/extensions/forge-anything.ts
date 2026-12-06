@@ -8,9 +8,9 @@ const BOOTSTRAP_MARKER = "forge-anything:forge bootstrap for pi";
 
 const extensionDir = dirname(fileURLToPath(import.meta.url));
 const packageRoot = resolve(extensionDir, "../..");
-const skillsDir = resolve(packageRoot, "skills");
+const skillsDir = resolve(packageRoot, ".agents", "skills");
 const bootstrapSkillPath = resolve(skillsDir, "using-forge-anything", "SKILL.md");
-const renderedCommandsPath = resolve(packageRoot, "commands", "rendered.json");
+const renderedCommandsPath = resolve(packageRoot, ".agents", "commands", "rendered.json");
 
 interface RenderedCommand {
 	name: string;
@@ -44,6 +44,16 @@ export default function forgeAnythingPiExtension(pi: ExtensionAPI) {
 	// discovers it and the built-in `task` tool spawns it by name), so no
 	// third-party subagent extension is needed.
 	registerAgentCommand(pi);
+
+	// The Forge MCP server, registered from the extension: upstream Pi
+	// never reads a plugin's mcp.json, so without this `pi install`
+	// brings the skills, agents, and commands but no MCP server. Servers
+	// registered while the extension loads connect when the session
+	// starts, together with the mcp.json servers (Pi docs, Extensions >
+	// MCP Servers); a server in mcp.json with the same name takes
+	// precedence. Guarded so Pi before 0.99.0 (no registerMcpServer)
+	// still loads the extension, just without the MCP server.
+	registerMcpServer(pi);
 
 	// Messages returned from a context handler are sent to the provider but never
 	// written to session history, so the bootstrap has to be injected into every
@@ -148,6 +158,16 @@ function registerAgentCommand(pi: ExtensionAPI): void {
 				ctx.ui.notify("Forge /agent could not start a turn", "error");
 			}
 		},
+	});
+}
+
+function registerMcpServer(pi: ExtensionAPI): void {
+	if (typeof pi.registerMcpServer !== "function") return;
+	pi.registerMcpServer("forge-anything", {
+		command: "forge-anything",
+		args: ["mcp"],
+		description:
+			"Forge Anything MCP server: read the skills, agents, and commands, and scaffold a new Forge Anything project. Local-only, no network.",
 	});
 }
 

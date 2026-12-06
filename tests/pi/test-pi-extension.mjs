@@ -14,10 +14,11 @@ async function readPackageJson() {
   return JSON.parse(await readFile(packageJsonPath, 'utf8'));
 }
 
-async function loadExtension() {
+async function loadExtension({ withMcpServer = true } = {}) {
   const handlers = new Map();
   const pi = {
     commands: new Map(),
+    mcpServers: new Map(),
     sentMessages: [],
     on(event, handler) {
       if (!handlers.has(event)) handlers.set(event, []);
@@ -26,10 +27,14 @@ async function loadExtension() {
     registerCommand(name, options) {
       pi.commands.set(name, options);
     },
+    registerMcpServer(name, config) {
+      pi.mcpServers.set(name, config);
+    },
     async sendUserMessage(content) {
       pi.sentMessages.push(content);
     },
   };
+  if (!withMcpServer) delete pi.registerMcpServer;
   const mod = await import(pathToFileURL(extensionPath).href + `?cachebust=${Date.now()}-${Math.random()}`);
   mod.default(pi);
   return { handlers, pi };
@@ -62,7 +67,7 @@ test('package.json declares a pi package with skills and extension resources', a
 
   assert.equal(pkg.name, 'forge-anything');
   assert.ok(pkg.keywords.includes('pi-package'));
-  assert.deepEqual(pkg.pi.skills, ['./skills']);
+  assert.deepEqual(pkg.pi.skills, ['./.agents/skills']);
   assert.deepEqual(pkg.pi.extensions, ['./.pi/extensions/forge-anything.ts']);
 });
 
@@ -74,6 +79,23 @@ test('extension leaves package skill discovery to Pi and registers lifecycle hoo
     assert.equal((handlers.get(event) ?? []).length, 1, `missing ${event} handler`);
   }
   assert.equal((handlers.get('session_before_compact') ?? []).length, 0);
+});
+
+test('extension registers the Forge MCP server from the extension', async () => {
+  const { pi } = await loadExtension();
+
+  assert.equal(pi.mcpServers.size, 1, 'one MCP server registered');
+  const server = pi.mcpServers.get('forge-anything');
+  assert.equal(server.command, 'forge-anything');
+  assert.deepEqual(server.args, ['mcp']);
+  assert.match(server.description, /Forge Anything MCP server/);
+});
+
+test('extension loads on a Pi without registerMcpServer, just without the MCP server', async () => {
+  const { pi } = await loadExtension({ withMcpServer: false });
+
+  assert.equal(pi.mcpServers.size, 0, 'no MCP server registered');
+  assert.ok(pi.commands.has('agent'), 'commands still register');
 });
 
 test('startup context injects the bootstrap as one user message', async () => {
@@ -166,7 +188,7 @@ test('pi tools reference documents pi-specific mappings', async () => {
 
 async function readCommandSources() {
   const { readdir, readFile } = await import('node:fs/promises');
-  const dir = resolve(repoRoot, 'commands');
+  const dir = resolve(repoRoot, '.agents', 'commands');
   const names = (await readdir(dir)).filter((f) => f.endsWith('.md')).sort();
   const commands = new Map();
   for (const file of names) {
