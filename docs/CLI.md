@@ -336,7 +336,7 @@ For the live behavior check, see `verify` below.
 ## verify
 
 Run the verification end to end: the QUICK_START phase 3 checks over
-stdio, or the phase 4 checks over HTTP with `--http`.
+stdio, or the phase 5 checks over HTTP with `--http`.
 
 ```bash
 forge-anything verify [--http] [--help]

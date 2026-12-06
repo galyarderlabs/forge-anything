@@ -1,10 +1,10 @@
 # Quick Start
 
-Get Forge Anything running in a project, then put the MCP on the
-internet and connect a chatbot to it — the whole process, step by
-step. Phases 1-4 run on your own machine and need nothing else.
-Phases 5-6 put the MCP on the internet; all you need is a domain
-on your Cloudflare account.
+Get Forge Anything running in a project and in your harness, then
+put the MCP on the internet and connect a chatbot to it, the whole
+process step by step. Phases 1-5 run on your own machine and need
+nothing else. Phases 6-7 put the MCP on the internet; all you need
+is a domain on your Cloudflare account.
 
 ## Prerequisites
 
@@ -80,8 +80,6 @@ forge-anything scaffold
 
 To scaffold from a different checkout than the one the binary carries (for example your own edited copy), clone the repo once and pass `--source ~/forge-anything`.
 
-Install Forge Anything into your harness through its own plugin manager, not through the CLI. See [docs/INTEGRATION.md](INTEGRATION.md) for the per-harness install commands.
-
 ## Phase 3: Verify it works locally
 
 Run every piece on your own machine before trusting it. All of this runs
@@ -135,7 +133,86 @@ is the structural counterpart: it checks the repo or project
 structure (departments, manifest versions, symlinks), not the live
 behavior.
 
-## Phase 4: Serve the MCP over HTTP and check it
+## Phase 4: Install the harness plugin
+
+The plugin is how your agent uses Forge Anything: it loads the
+skills, the agents, the commands, and the MCP server into the
+harness you already use. Install it through the harness's own
+plugin manager, not through the CLI. Pick yours; the full
+per-harness reference is in [docs/INTEGRATION.md](INTEGRATION.md).
+
+### Claude Code
+
+```bash
+/plugin marketplace add galyarderlabs/forge-anything
+/plugin install forge-anything@forge-anything-marketplace
+```
+
+### OMP / Pi
+
+Pi:
+
+```bash
+pi install git:github.com/galyarderlabs/forge-anything
+```
+
+OMP:
+
+```bash
+omp plugin marketplace add galyarderlabs/forge-anything
+omp plugin install forge-anything@forge-anything-marketplace
+```
+
+### Codex
+
+```bash
+codex plugin marketplace add galyarderlabs/forge-anything
+codex plugin add forge-anything@forge-anything
+```
+
+### Cursor
+
+In Cursor Agent chat:
+
+```text
+/add-plugin forge-anything
+```
+
+Or search for "forge-anything" in the plugin marketplace.
+
+### Antigravity
+
+```bash
+agy plugin install https://github.com/galyarderlabs/forge-anything
+```
+
+### OpenCode
+
+Add forge-anything to the `plugin` array in your `opencode.json`
+(global or project-level), then restart OpenCode:
+
+```json
+{
+  "plugin": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git"]
+}
+```
+
+### GitHub Copilot CLI
+
+```bash
+copilot plugin marketplace add galyarderlabs/forge-anything
+copilot plugin install forge-anything@forge-anything-marketplace
+```
+
+### Hermes
+
+```bash
+hermes plugins install galyarderlabs/forge-anything --enable
+```
+
+Restart any active Hermes sessions after installing.
+
+## Phase 5: Serve the MCP over HTTP and check it
 
 The MCP is served over HTTP, always behind a bearer token. One command
 checks it locally: it starts this binary's MCP server on 127.0.0.1
@@ -199,7 +276,7 @@ or as `FORGE_IMAGE_*` / `FORGE_VIDEO_*` variables; a flag beats a
 variable, a variable beats the saved config. The full list is in
 [docs/MCP.md](MCP.md), "Image and video".
 
-## Phase 5: Put it on the internet
+## Phase 6: Put it on the internet
 
 You need one thing: a domain on your Cloudflare account. Nothing
 to type in: no account id, no api token, no key made by hand. The
@@ -228,7 +305,7 @@ curl -s https://mcp.example.com/mcp -H "Authorization: Bearer <your-token>" -H "
 
 If you want image/video generation on the deployed server, pass the
 keys when you deploy (or save them once with `forge-anything config
-set`, as in phase 4):
+set`, as in phase 5):
 
 ```bash
 forge-anything deploy --domain mcp.example.com \
@@ -238,9 +315,9 @@ forge-anything deploy --domain mcp.example.com \
 How to stop the services and rotate the token is in
 [docs/DEPLOY.md](DEPLOY.md).
 
-## Phase 6: Connect a chatbot
+## Phase 7: Connect a chatbot
 
-Give the chatbot the public URL from phase 5. Browser chatbots
+Give the chatbot the public URL from phase 6. Browser chatbots
 cannot send a bearer token directly, so they open the Forge
 authorize page in your browser: paste the bearer token there.
 Only you, who holds the token, can approve a client.
@@ -248,9 +325,6 @@ Only you, who holds the token, can approve a client.
 - **Gemini app:** Settings, Connected Apps, Add a custom app, paste the URL.
 - **Claude:** Customize, Connectors, Add custom connector, paste the URL.
 - **ChatGPT:** Settings, Connectors, Developer mode on, Create, paste the URL, Authentication OAuth.
-- **Terminal bots** (Gemini CLI, Claude Code, Codex): they take the
-  URL with the token as a header — the exact commands are in
-  [docs/CHATBOT.md](CHATBOT.md).
 
 Then ask it, in a fresh chat:
 
@@ -277,7 +351,7 @@ Ensure `~/.local/bin` (or `~/.cargo/bin` if you built from source) is in your PA
 
 ### No agents detected
 
-Run `forge-anything scaffold` inside the project directory, then install your harness's native plugin (see [docs/INTEGRATION.md](INTEGRATION.md)).
+Run `forge-anything scaffold` inside the project directory, then install your harness's native plugin (see phase 4).
 
 ### MCP reports no source checkout
 

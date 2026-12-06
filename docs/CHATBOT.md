@@ -21,15 +21,10 @@ curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/i
 forge-anything --version
 ```
 
-It prints `Forge Anything v4.3.0` (or newer). Details are in
+It prints `Forge Anything v4.12.0` (or newer). Details are in
 [docs/MCP.md](MCP.md).
 
 ## Step 2: get the MCP an address the chatbot can reach
-
-There are two paths. Pick the one that matches your chatbot;
-they do different things.
-
-### Path A: web chatbots (Gemini, Claude, ChatGPT) — `deploy`
 
 These chatbots run in their company's cloud, so the server must be
 reachable from the internet over HTTPS. `deploy` does the whole
@@ -69,41 +64,10 @@ the tunnel as services that keep running after the terminal closes.
    Full details, including how to stop the services and rotate the
    bearer token, are in [docs/DEPLOY.md](DEPLOY.md).
 
-### Path B: chatbots on your own machine (Gemini CLI, Claude Code, Codex) — `mcp --http`
-
-`forge-anything mcp --http` on its own is NOT the full thing. It
-only serves the MCP on your own machine, at
-`http://127.0.0.1:8931/mcp`. No tunnel, no domain, no DNS, nothing
-leaves the machine, so a web chatbot cannot reach it. Use it only
-when the chatbot runs on the same machine.
-
-1. Start the server:
-
-   ```bash
-   forge-anything mcp --http
-   ```
-
-   With no token given, the CLI generates one, saves it to
-   `~/.config/forge-anything/mcp-token`, prints it once, and reuses
-   it on later runs. (`--port 8931` is the default; the server
-   prints `listening on http://127.0.0.1:8931/mcp (bearer token
-   required)`.)
-
-2. Give the chatbot the URL `http://127.0.0.1:8931/mcp` (step 3
-   shows the exact commands) and the token from step 1.
-
-3. Keep this terminal open. The server runs in the foreground;
-   Ctrl-C stops it.
-
-If you later want a web chatbot to use the same machine, switch to
-path A: `deploy` starts its own MCP server and generates its own
-token, so the local server and its token are not reused.
-
 ## Step 3: connect the chatbot
 
-Use the URL from step 2 as the MCP server URL: the deployed URL
-(`https://mcp.example.com/mcp`) for path A, or
-`http://127.0.0.1:8931/mcp` for path B. The steps below are what
+Use the deployed URL from step 2 (`https://mcp.example.com/mcp`)
+as the MCP server URL. The steps below are what
 each vendor's docs say; the menus change often, so when a step no
 longer matches what you see, trust the vendor's page.
 
@@ -154,26 +118,6 @@ an admin may need to allow them first.
    click **Create**.
 4. ChatGPT opens the authorize page: approve it (step 4).
 5. In a chat, type `@` and select the connector to use it.
-
-### Terminal chatbots (Gemini CLI, Claude Code, Codex)
-
-These run on your machine, so they can use the local server from
-step 2, or the deployed URL. They take the bearer token as a header:
-
-```bash
-# Gemini CLI
-gemini mcp add --transport http forge https://mcp.example.com/mcp \
-  --header "Authorization: Bearer <your-token>"
-
-# Claude Code (first use opens the OAuth sign-in in your browser;
-# --header skips it and uses the token directly)
-claude mcp add --transport http forge https://mcp.example.com/mcp \
-  --header "Authorization: Bearer <your-token>"
-
-# Codex
-codex mcp add forge --url https://mcp.example.com/mcp
-codex mcp login forge
-```
 
 ## Step 4: approve the connection
 
