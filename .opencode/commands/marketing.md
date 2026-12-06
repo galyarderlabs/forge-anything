@@ -1,5 +1,5 @@
 ---
-description: Growth, SEO, and Copywriting specialist. Use this to optimize for Revenue (Cuan).
+description: "Growth, SEO, and Copywriting specialist. Use this to optimize for Revenue (Cuan)."
 ---
 
 ## Forge Anything operating protocols

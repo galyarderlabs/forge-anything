@@ -1,5 +1,5 @@
 ---
-description: Documentation and codemap specialist. Generates codemaps, updates READMEs, and syncs documentation with the source code.
+description: "Documentation and codemap specialist. Generates codemaps, updates READMEs, and syncs documentation with the source code."
 ---
 
 ## Forge Anything operating protocols

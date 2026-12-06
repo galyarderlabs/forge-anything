@@ -220,9 +220,13 @@ def render_toml(command: dict) -> str:
 
 
 def render_opencode(command: dict) -> str:
+    # The description is double-quoted: an unquoted value containing ": "
+    # is not a valid YAML plain scalar, and Pi's strict parser rejects the
+    # whole file. parse_command already forbids double quotes in the
+    # description, so no escaping is needed.
     return (
         f"---\n"
-        f"description: {command['description']}\n"
+        f"description: \"{command['description']}\"\n"
         f"---\n"
         f"\n"
         f"{command['body']}\n"

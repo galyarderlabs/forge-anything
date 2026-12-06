@@ -1,5 +1,5 @@
 ---
-description: Dead code cleanup and consolidation specialist. Removes unused code, duplicates, and refactors for maintainability.
+description: "Dead code cleanup and consolidation specialist. Removes unused code, duplicates, and refactors for maintainability."
 ---
 
 ## Forge Anything operating protocols

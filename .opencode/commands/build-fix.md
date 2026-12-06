@@ -1,5 +1,5 @@
 ---
-description: Systematically investigate and fix build errors, TypeScript errors, or test failures with minimal diffs.
+description: "Systematically investigate and fix build errors, TypeScript errors, or test failures with minimal diffs."
 ---
 
 ## Forge Anything operating protocols

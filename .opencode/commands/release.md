@@ -1,5 +1,5 @@
 ---
-description: Orchestrate the launch process, bump versions, and generate changelogs.
+description: "Orchestrate the launch process, bump versions, and generate changelogs."
 ---
 
 ## Forge Anything operating protocols

@@ -1,5 +1,5 @@
 ---
-description: End-to-end testing specialist using Playwright. Generates and runs user journey tests.
+description: "End-to-end testing specialist using Playwright. Generates and runs user journey tests."
 ---
 
 ## Forge Anything operating protocols

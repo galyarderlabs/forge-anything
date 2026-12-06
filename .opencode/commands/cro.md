@@ -1,5 +1,5 @@
 ---
-description: Conversion Rate Optimization specialist. Optimizes onboarding, paywalls, and signup flows.
+description: "Conversion Rate Optimization specialist. Optimizes onboarding, paywalls, and signup flows."
 ---
 
 ## Forge Anything operating protocols

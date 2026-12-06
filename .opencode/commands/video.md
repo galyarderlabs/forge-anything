@@ -1,5 +1,5 @@
 ---
-description: Programmatic video generation specialist using React and Remotion.
+description: "Programmatic video generation specialist using React and Remotion."
 ---
 
 ## Forge Anything operating protocols

@@ -1,5 +1,5 @@
 ---
-description: Restate requirements, assess risks, and create a step-by-step implementation plan with Vertical Slices (Tracer Bullets).
+description: "Restate requirements, assess risks, and create a step-by-step implementation plan with Vertical Slices (Tracer Bullets)."
 ---
 
 ## Forge Anything operating protocols

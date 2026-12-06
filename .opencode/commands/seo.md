@@ -1,5 +1,5 @@
 ---
-description: Diagnose and audit SEO issues. Injects Schema.org markup and optimizes for Answer Engines (AEO).
+description: "Diagnose and audit SEO issues. Injects Schema.org markup and optimizes for Answer Engines (AEO)."
 ---
 
 ## Forge Anything operating protocols

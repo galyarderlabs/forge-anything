@@ -1,5 +1,5 @@
 ---
-description: Generate TOS/Privacy policies, audit GDPR compliance, and review licenses.
+description: "Generate TOS/Privacy policies, audit GDPR compliance, and review licenses."
 ---
 
 ## Forge Anything operating protocols

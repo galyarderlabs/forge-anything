@@ -1,5 +1,5 @@
 ---
-description: Produce a trading signal or token research memo with explicit risk parameters, then gate any entry and execute only what the operator approved.
+description: "Produce a trading signal or token research memo with explicit risk parameters, then gate any entry and execute only what the operator approved."
 ---
 
 ## Forge Anything operating protocols
