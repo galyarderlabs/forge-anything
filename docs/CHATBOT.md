@@ -21,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/i
 forge-anything --version
 ```
 
-It prints `Forge Anything v4.12.0` (or newer). Details are in
+It prints `Forge Anything v4.13.0` (or newer). Details are in
 [docs/MCP.md](MCP.md).
 
 ## Step 2: get the MCP an address the chatbot can reach

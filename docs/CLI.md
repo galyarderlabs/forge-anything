@@ -372,7 +372,7 @@ Show the installed version.
 
 ```bash
 forge-anything version
-# prints: Forge Anything v4.12.0
+# prints: Forge Anything v4.13.0
 ```
 
 ## help

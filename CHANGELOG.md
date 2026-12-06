@@ -2,6 +2,22 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.13.0] - 2026-12-06
+
+### Added
+
+- **Set the image and video keys once: `forge-anything config`.** `config set`, `get`, `list`, and `unset` store the six image/video settings (API key, base URL, model for each) in `~/.config/forge-anything/config.env`, so `mcp` and `deploy` read them without flags or environment variables. Stored keys are never shown in full — `get` and `list` show only the last four characters — and the file is mode 0600; if the mode cannot be set, the save fails instead of storing a readable secret. A flag still beats an environment variable, which still beats the stored value.
+
+### Changed
+
+- **The quick start now installs the harness plugin before the chatbot.** The plugin install is its own phase, with the install command for each harness (Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, Hermes), and connecting a chatbot is the last phase. The chatbot doc covers browser chatbots only (Gemini app, Claude, ChatGPT) over the deployed public URL; the terminal coding agents are harnesses and live in the integration doc. Gemini CLI is no longer named as a current tool — Antigravity is the harness.
+
+### Fixed
+
+- **The scaffold output is quieter.** It no longer prints the embedded-source line; only the scaffolded line remains.
+- **The quick start no longer shows a manual server-start block in phase 4.** The phase 4 check is fully covered by `verify --http`, and phase 6 uses the phase 5 public URL, not a local server.
+- **The key examples in the quick start now show the CLI flag form** (`--image-api-key` / `--video-api-key`, on `mcp` and on `deploy`), not manual exports.
+
 ## [4.12.0] - 2026-12-06
 
 ### Added
