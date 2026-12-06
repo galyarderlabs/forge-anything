@@ -182,17 +182,22 @@ What it checks:
 The plain `forge-anything verify` (no flag) runs the same checks over
 stdio instead; see phase 3.
 
-`image-generate` / `video-generate` need their keys in the shell
-before you start the server (see [docs/MCP.md](MCP.md), "Image and
-video"): `FORGE_IMAGE_API_KEY` / `FORGE_VIDEO_API_KEY`, with optional
-`_BASE` (default `https://api.openai.com/v1`) and `_MODEL` for each.
-Without the key the tool reports not configured — the rest of the
-server works fine. Pass them as flags when you start the server:
+`image-generate` / `video-generate` need their keys. Save them once
+with `forge-anything config set` — the server reads the saved config
+on every run, so no flag or variable has to be repeated:
 
 ```bash
-forge-anything mcp --http --port 8931 \
-  --image-api-key "<your-image-key>" --video-api-key "<your-video-key>"
+forge-anything config set image-api-key "<your-image-key>"
+forge-anything config set video-api-key "<your-video-key>"
 ```
+
+Without a key the tool reports not configured — the rest of the
+server works fine. The same six settings (`image-api-key`,
+`image-api-base`, `image-model`, `video-api-key`, `video-api-base`,
+`video-model`) also work as per-run flags on `forge-anything mcp`
+or as `FORGE_IMAGE_*` / `FORGE_VIDEO_*` variables; a flag beats a
+variable, a variable beats the saved config. The full list is in
+[docs/MCP.md](MCP.md), "Image and video".
 
 ## Phase 5: Put it on the internet
 
@@ -222,8 +227,8 @@ curl -s https://mcp.example.com/mcp -H "Authorization: Bearer <your-token>" -H "
 ```
 
 If you want image/video generation on the deployed server, pass the
-keys when you deploy (or set `FORGE_IMAGE_API_KEY` /
-`FORGE_VIDEO_API_KEY` in the shell first, as in phase 4):
+keys when you deploy (or save them once with `forge-anything config
+set`, as in phase 4):
 
 ```bash
 forge-anything deploy --domain mcp.example.com \

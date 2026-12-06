@@ -503,7 +503,7 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
     if !media.is_empty() {
         let names: Vec<&str> = media.iter().map(|(n, _)| n.as_str()).collect();
         println!(
-            "image/video keys (flags or this shell) were written to {} ({}); the deployed server can use image-generate/video-generate.",
+            "image/video keys (flags, this shell, or the saved config) were written to {} ({}); the deployed server can use image-generate/video-generate.",
             env_path.display(),
             names.join(", ")
         );
@@ -690,7 +690,7 @@ fn print_dry_run(args: &DeployArgs) {
     let media = media_env(args);
     if media.is_empty() {
         println!(
-            "[dry-run] no image/video keys (flags or this shell); the deployed server's image-generate/video-generate will report not configured until a key is set (pass --image-api-key / --video-api-key, or set FORGE_IMAGE_API_KEY / FORGE_VIDEO_API_KEY in the shell and redeploy, or edit {} and restart the service).",
+            "[dry-run] no image/video keys (flags, this shell, or the saved config); the deployed server's image-generate/video-generate will report not configured until a key is set (save it once with forge-anything config set image-api-key <key>, or pass --image-api-key / --video-api-key, or set FORGE_IMAGE_API_KEY / FORGE_VIDEO_API_KEY in the shell and redeploy, or edit {} and restart the service).",
             env_path(&args.name)
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|_| "the deploy env file".to_string())
@@ -1018,14 +1018,17 @@ fn write_env_file(
     Ok(())
 }
 
-/// The image/video configuration in this shell, as (name, value) pairs
-/// for the deploy env file. Only set, non-empty values pass through;
-/// an empty value would make the tool send an empty key and fail with
-/// 401, which is worse than the clear "not configured" error.
+/// The image/video configuration for the deploy, as (name, value)
+/// pairs for the deploy env file. Only set, non-empty values pass
+/// through; an empty value would make the tool send an empty key and
+/// fail with 401, which is worse than the clear "not configured"
+/// error.
 fn media_env(args: &DeployArgs) -> Vec<(String, String)> {
-    // A flag beats the matching environment variable; without either,
-    // the variable is not written and the deployed server reports the
-    // tool as not configured.
+    // A flag beats the matching environment variable; the variable
+    // beats the saved config (`forge-anything config set`); without
+    // any of them, the variable is not written and the deployed
+    // server reports the tool as not configured.
+    let config = crate::config::load();
     MEDIA_ENV_VARS
         .iter()
         .filter_map(|name| {
@@ -1037,15 +1040,7 @@ fn media_env(args: &DeployArgs) -> Vec<(String, String)> {
                 "FORGE_VIDEO_API_BASE" => &args.video_base,
                 _ => &args.video_model,
             };
-            flag.as_ref()
-                .filter(|v| !v.trim().is_empty())
-                .map(|v| (name.to_string(), v.clone()))
-                .or_else(|| {
-                    env::var(name)
-                        .ok()
-                        .filter(|v| !v.trim().is_empty())
-                        .map(|v| (name.to_string(), v))
-                })
+            crate::config::resolve(flag, name, &config).map(|v| (name.to_string(), v))
         })
         .collect()
 }
@@ -1418,13 +1413,15 @@ const DEPLOY_HELP: &str = "forge-anything deploy: put the MCP server on the inte
        --cloudflared <p> cloudflared binary (default cloudflared)\n\
       --image-api-key <k>\n\
                          API key for image-generate on the deployed server\n\
-                         (or FORGE_IMAGE_API_KEY in this shell)\n\
+                         (or FORGE_IMAGE_API_KEY in this shell, or the\n\
+                         saved config)\n\
       --image-api-base <u>\n\
                          Base URL for image-generate (or FORGE_IMAGE_API_BASE)\n\
       --image-model <m> Model for image-generate (or FORGE_IMAGE_MODEL)\n\
       --video-api-key <k>\n\
                          API key for video-generate on the deployed server\n\
-                         (or FORGE_VIDEO_API_KEY in this shell)\n\
+                         (or FORGE_VIDEO_API_KEY in this shell, or the\n\
+                         saved config)\n\
       --video-api-base <u>\n\
                          Base URL for video-generate (or FORGE_VIDEO_API_BASE)\n\
       --video-model <m> Model for video-generate (or FORGE_VIDEO_MODEL)\n\

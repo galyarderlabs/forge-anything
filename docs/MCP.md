@@ -434,10 +434,12 @@ outside MCP. Approval entries store arguments and results redacted.
 ## Image and video
 
 Both tools call an OpenAI-compatible endpoint, so any provider that
-speaks that shape works — OpenAI itself, or your own gateway. Set the
-key, base URL, and model with CLI flags on the server, or with
-environment variables. A flag beats the matching variable; without
-either, the tools fall back to the defaults below (and report not
+speaks that shape works — OpenAI itself, or your own gateway. Save
+the key, base URL, and model once with `forge-anything config set`
+and the server reads the saved config on every run; or pass CLI
+flags on the server; or set environment variables. A flag beats the
+matching variable, the variable beats the saved config; without any
+of them, the tools fall back to the defaults below (and report not
 configured when the key is missing entirely):
 
 | Flag | Variable | What it sets | Default |
@@ -475,8 +477,9 @@ a temp file; same for the video.
   does not inherit your shell, so `deploy` copies any of the six
   settings — from the `--image-api-key` / `--video-api-key` (and
   `--image-api-base`, `--image-model`, `--video-api-base`,
-  `--video-model`) flags, or from the variables set in the shell you
-  deploy from — into the deploy env file
+  `--video-model`) flags, from the variables set in the shell you
+  deploy from, or from the saved config (`forge-anything config
+  set`) — into the deploy env file
   (`~/.config/forge-anything/deploy-<name>.env`, mode 0600), and the
   service reads it. `deploy --dry-run` says which ones it found
   (names only, never values). To change them later, edit that env file
