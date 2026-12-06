@@ -130,10 +130,17 @@ pub(crate) fn save_to(
     }
     let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
     fs::write(&tmp, &text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    // The mode is part of the save, not a nicety: if it cannot be
+    // set to 0600, the secret must not be stored at all, so fail
+    // closed and remove the temp file instead of leaving a
+    // world-readable copy behind.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        if let Err(e) = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("cannot set permissions on {}: {e}", tmp.display()));
+        }
     }
     fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(())
