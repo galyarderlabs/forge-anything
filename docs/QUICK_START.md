@@ -187,7 +187,12 @@ before you start the server (see [docs/MCP.md](MCP.md), "Image and
 video"): `FORGE_IMAGE_API_KEY` / `FORGE_VIDEO_API_KEY`, with optional
 `_BASE` (default `https://api.openai.com/v1`) and `_MODEL` for each.
 Without the key the tool reports not configured — the rest of the
-server works fine.
+server works fine. Pass them as flags when you start the server:
+
+```bash
+forge-anything mcp --http --port 8931 \
+  --image-api-key "<your-image-key>" --video-api-key "<your-video-key>"
+```
 
 ## Phase 5: Put it on the internet
 
@@ -214,6 +219,15 @@ forge-anything deploy --domain mcp.example.com
 curl -s https://mcp.example.com/mcp -H "Authorization: Bearer <your-token>" -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -o '"name":"[^"]*"' | wc -l
 # prints: 55
+```
+
+If you want image/video generation on the deployed server, pass the
+keys when you deploy (or set `FORGE_IMAGE_API_KEY` /
+`FORGE_VIDEO_API_KEY` in the shell first, as in phase 4):
+
+```bash
+forge-anything deploy --domain mcp.example.com \
+  --image-api-key "<your-image-key>" --video-api-key "<your-video-key>"
 ```
 
 How to stop the services and rotate the token is in
