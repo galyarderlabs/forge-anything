@@ -32,7 +32,7 @@
       "./.pi/extensions/forge-anything.ts"
     ],
     "skills": [
-      "./skills"
+      "./.agents/skills"
     ]
   },
   "repository": {
