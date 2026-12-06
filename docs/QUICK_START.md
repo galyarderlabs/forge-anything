@@ -182,17 +182,6 @@ What it checks:
 The plain `forge-anything verify` (no flag) runs the same checks over
 stdio instead; see phase 3.
 
-To run the server by hand — phase 6 needs a running server to connect
-a chatbot to — start it from your project and keep the terminal open:
-
-```bash
-cd ~/projects/my-startup
-forge-anything mcp --http --port 8931
-# prints the bearer token once (saved in ~/.config/forge-anything/mcp-token),
-# then: listening on http://127.0.0.1:8931/mcp (bearer token required)
-# Ctrl-C stops the server.
-```
-
 `image-generate` / `video-generate` need their keys in the shell
 before you start the server (see [docs/MCP.md](MCP.md), "Image and
 video"): `FORGE_IMAGE_API_KEY` / `FORGE_VIDEO_API_KEY`, with optional
@@ -221,7 +210,7 @@ forge-anything deploy --domain mcp.example.com
 # files and run shell commands, so do not publish the URL.
 
 # check the public URL answers over HTTPS: 55 tools
-# (use the token deploy printed, not the local mcp-token from phase 4)
+# (use the token deploy printed)
 curl -s https://mcp.example.com/mcp -H "Authorization: Bearer <your-token>" -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -o '"name":"[^"]*"' | wc -l
 # prints: 55
