@@ -29,6 +29,11 @@ own native agent form from that one source:
   .omp/agents/<slug>.md         Pi / OMP core (native project agents: Pi
                                  discovers them itself and spawns them with
                                  the built-in `task` tool by name)
+  agents/<slug>.md              OMP plugin scope (OMP scans agents/<slug>.md
+                                 inside the plugin; same OMP-native content
+                                 as the .omp/agents/ renders, so a plugin
+                                 install ships the agents without a project
+                                 scaffold)
   .github/agents/<slug>.agent.md Copilot CLI (project agents)
   .agents/agents/<slug>/agent.md Antigravity (workspace agents, one
                                  directory per agent, the layout
@@ -89,6 +94,7 @@ OPENCODE_DIR = REPO_ROOT / ".opencode" / "agents"
 CODEX_DIR = REPO_ROOT / ".codex" / "agents"
 PI_DIR = REPO_ROOT / ".pi" / "agents"
 OMP_DIR = REPO_ROOT / ".omp" / "agents"
+OMP_PLUGIN_DIR = REPO_ROOT / "agents"
 COPILOT_DIR = REPO_ROOT / ".github" / "agents"
 ANTIGRAVITY_WS_DIR = REPO_ROOT / ".agents" / "agents"
 
@@ -281,6 +287,7 @@ def build_outputs(agents: list[dict]) -> dict[Path, str]:
         outputs[CODEX_DIR / f"{slug}.toml"] = render_codex(agent)
         outputs[PI_DIR / f"{slug}.md"] = render_pi(agent)
         outputs[OMP_DIR / f"{slug}.md"] = render_omp(agent)
+        outputs[OMP_PLUGIN_DIR / f"{slug}.md"] = render_omp(agent)
         outputs[COPILOT_DIR / f"{slug}.agent.md"] = render_copilot(agent)
         outputs[ANTIGRAVITY_WS_DIR / slug / "agent.md"] = render_antigravity_ws(agent)
     outputs[REPO_ROOT / ".mcp.json"] = render_mcp_claude()
@@ -353,6 +360,7 @@ def check_stale(wanted: set[Path]) -> list[str]:
         (CODEX_DIR, "*.toml"),
         (PI_DIR, "*.md"),
         (OMP_DIR, "*.md"),
+        (OMP_PLUGIN_DIR, "*.md"),
         (COPILOT_DIR, "*.agent.md"),
         (ANTIGRAVITY_WS_DIR, "*/agent.md"),
     ]:
@@ -423,8 +431,8 @@ def main() -> None:
     print(
         f"agents: rendered {len(agents)} agents to {len(outputs)} files "
         f"(.agents/agents/*.md, .cursor/agents, .opencode/agents, .codex/agents, "
-        f".pi/agents, .omp/agents, .github/agents, .agents/agents, plus "
-        f"MCP configs and the Cursor manifest)"
+        f".pi/agents, .omp/agents, agents/ (OMP plugin scope), .github/agents, "
+        f".agents/agents, plus MCP configs and the Cursor manifest)"
     )
 
 
