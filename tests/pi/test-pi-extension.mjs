@@ -69,6 +69,11 @@ test('package.json declares a pi package with skills and extension resources', a
   assert.ok(pkg.keywords.includes('pi-package'));
   assert.deepEqual(pkg.pi.skills, ['./.agents/skills']);
   assert.deepEqual(pkg.pi.extensions, ['./.pi/extensions/forge-anything.ts']);
+  // OMP resolves extension entry points from package.json `omp.extensions`
+  // (legacy `pi.extensions` also resolves, but the explicit declaration is
+  // what makes a marketplace install load the extension); the same file
+  // serves both hosts.
+  assert.deepEqual(pkg.omp.extensions, ['./.pi/extensions/forge-anything.ts']);
 });
 
 test('extension leaves package skill discovery to Pi and registers lifecycle hooks', async () => {
@@ -92,10 +97,23 @@ test('extension registers the Forge MCP server from the extension', async () => 
 });
 
 test('extension loads on a Pi without registerMcpServer, just without the MCP server', async () => {
-  const { pi } = await loadExtension({ withMcpServer: false });
+  const { handlers, pi } = await loadExtension({ withMcpServer: false });
 
   assert.equal(pi.mcpServers.size, 0, 'no MCP server registered');
   assert.ok(pi.commands.has('agent'), 'commands still register');
+
+  // The OMP shape: no registerMcpServer on the API (OMP loads MCP from the
+  // plugin's root mcp.json instead), but the session-start bootstrap must
+  // still inject through the context handler.
+  const sessionStart = firstHandler(handlers, 'session_start');
+  const context = firstHandler(handlers, 'context');
+  await sessionStart({ type: 'session_start', reason: 'startup' }, {});
+  const originalMessages = [
+    { role: 'user', content: [{ type: 'text', text: 'hello' }], timestamp: 1 },
+  ];
+  const result = await context({ type: 'context', messages: originalMessages }, {});
+  assert.equal(result.messages.length, 2);
+  assert.match(textOf(result.messages[0]), /You have Forge Anything/);
 });
 
 test('startup context injects the bootstrap as one user message', async () => {
@@ -193,7 +211,10 @@ async function readCommandSources() {
   const commands = new Map();
   for (const file of names) {
     const text = await readFile(resolve(dir, file), 'utf8');
-    const description = text.match(/^description: (.*)$/m)[1];
+    // Mirror scripts/sync-commands.py parse_command: the frontmatter value
+    // is double-quoted when it contains ": " (PR #234), and the generator
+    // strips the quotes before writing rendered.json.
+    const description = text.match(/^description: (.*)$/m)[1].replace(/^["']+|["']+$/g, '');
     commands.set(file.replace(/\.md$/, ''), description);
   }
   return commands;

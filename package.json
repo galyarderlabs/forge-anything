@@ -35,6 +35,11 @@
       "./.agents/skills"
     ]
   },
+  "omp": {
+    "extensions": [
+      "./.pi/extensions/forge-anything.ts"
+    ]
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/galyarderlabs/forge-anything.git"
