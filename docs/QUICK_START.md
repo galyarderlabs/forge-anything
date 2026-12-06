@@ -167,7 +167,7 @@ omp plugin install forge-anything@forge-anything-marketplace
 
 ```bash
 codex plugin marketplace add galyarderlabs/forge-anything
-codex plugin add forge-anything@forge-anything
+codex plugin add forge-anything@forge-anything-marketplace
 ```
 
 ### Cursor

@@ -119,7 +119,7 @@ Pi/OMP extension (`.pi/extensions/forge-anything.ts`), which injects the `using-
 
 ```bash
 codex plugin marketplace add galyarderlabs/forge-anything
-codex plugin add forge-anything@forge-anything
+codex plugin add forge-anything@forge-anything-marketplace
 ```
 
 Delivers the skills (Codex reads `.agents/skills/`), the agents
