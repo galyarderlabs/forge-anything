@@ -1,5 +1,5 @@
 ---
-description: Record a decision as a durable log entry in the department docs, with the options considered, the rationale, and the risks accepted.
+description: "Record a decision as a durable log entry in the department docs, with the options considered, the rationale, and the risks accepted."
 ---
 
 ## Forge Anything operating protocols

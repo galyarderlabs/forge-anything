@@ -1,5 +1,5 @@
 ---
-description: Perform an advanced offensive security audit and attack simulation on the current features.
+description: "Perform an advanced offensive security audit and attack simulation on the current features."
 ---
 
 ## Forge Anything operating protocols

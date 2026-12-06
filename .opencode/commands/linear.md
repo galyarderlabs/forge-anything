@@ -1,5 +1,5 @@
 ---
-description: Project Management specialist. Converts PRDs into actionable Linear Epics and Issues.
+description: "Project Management specialist. Converts PRDs into actionable Linear Epics and Issues."
 ---
 
 ## Forge Anything operating protocols

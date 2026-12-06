@@ -1,5 +1,5 @@
 ---
-description: Infrastructure and CI/CD specialist. Automates deployments to Vercel, Docker, or AWS.
+description: "Infrastructure and CI/CD specialist. Automates deployments to Vercel, Docker, or AWS."
 ---
 
 ## Forge Anything operating protocols

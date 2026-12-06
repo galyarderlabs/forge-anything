@@ -1,5 +1,5 @@
 ---
-description: Audit cloud costs, optimize API token usage, and evaluate pricing models.
+description: "Audit cloud costs, optimize API token usage, and evaluate pricing models."
 ---
 
 ## Forge Anything operating protocols
