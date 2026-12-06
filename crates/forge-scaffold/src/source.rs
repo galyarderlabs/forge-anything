@@ -341,13 +341,7 @@ fn ensure_embedded() -> Result<PathBuf, String> {
         return Err(e);
     }
     match fs::rename(&staging, &dir) {
-        Ok(()) => {
-            eprintln!(
-                "forge-anything: using the source built into the binary (no checkout needed; extracted to '{}')",
-                dir.display()
-            );
-            Ok(dir)
-        }
+        Ok(()) => Ok(dir),
         Err(_) => {
             let _ = fs::remove_dir_all(&staging);
             if is_source(&dir) {

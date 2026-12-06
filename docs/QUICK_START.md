@@ -78,9 +78,6 @@ cd ~/projects/my-startup
 forge-anything scaffold
 ```
 
-The `using the source built into the binary` line is normal: no
-clone needed, the binary carries the source with it.
-
 To scaffold from a different checkout than the one the binary carries (for example your own edited copy), clone the repo once and pass `--source ~/forge-anything`.
 
 Install Forge Anything into your harness through its own plugin manager, not through the CLI. See [docs/INTEGRATION.md](INTEGRATION.md) for the per-harness install commands.
