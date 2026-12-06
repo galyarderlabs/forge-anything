@@ -204,6 +204,43 @@ forge-anything deploy --domain mcp.example.com --dry-run
 forge-anything deploy --domain mcp.example.com
 ```
 
+## config
+
+Store CLI settings once, so flags and variables need not repeat.
+
+```bash
+forge-anything config <action> [options]
+```
+
+| Action | What it does |
+| --- | --- |
+| `set <key> <value>` | Store one setting |
+| `get <key>` | Show whether one setting is set (masked, never the full value) |
+| `list` | Show all six settings (masked or not set) |
+| `unset <key>` | Remove one setting |
+
+Settings (key, base URL, model, for each of image and video):
+`image-api-key`, `image-api-base`, `image-model`, `video-api-key`,
+`video-api-base`, `video-model`.
+
+Settings are stored in `~/.config/forge-anything/config.env`
+(mode 0600) and read by `forge-anything mcp` and
+`forge-anything deploy` when neither a flag nor an environment
+variable is given. Precedence: flag beats variable, variable beats
+saved config, saved config beats the built-in default. Values are
+never printed in full: `get` and `list` show a masked form. A
+stored setting applies on the next server start; a deployed service
+reads its own env file, so change it there (or redeploy) and restart
+the service.
+
+```bash
+forge-anything config set image-api-key <key>
+forge-anything config set image-base http://127.0.0.1:20128/v1
+forge-anything config get image-api-key
+forge-anything config list
+forge-anything config unset image-api-key
+```
+
 ## start
 
 Start the deployed MCP server and tunnel.

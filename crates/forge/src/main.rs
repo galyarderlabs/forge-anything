@@ -9,6 +9,7 @@
 //! company   Import an agent-company package into a project
 //! mcp       Run the Forge Anything MCP server (stdio, or HTTP with --http)
 //! deploy    Put the MCP server on the internet via Cloudflare Tunnel
+//! config    Store settings once (image/video keys)
 //! start     Start the deployed MCP server and tunnel
 //! stop      Stop the deployed MCP server and tunnel
 //! status    Show whether the deployed services are running
@@ -25,7 +26,9 @@
 //! scaffold, company_import) over JSON-RPC 2.0 on stdin/stdout, or over HTTP with
 //! `--http` (bearer token required). `deploy` creates a Cloudflare
 //! Tunnel for the user's own account, sets the hostname's DNS, and runs
-//! the MCP server plus the tunnel. `start`, `stop`, and `status`
+//! the MCP server plus the tunnel. `config` stores the image/video
+//! settings once, so `mcp` and `deploy` read them when neither a flag
+//! nor an environment variable is given. `start`, `stop`, and `status`
 //! manage the services `deploy` installed, on the service backend
 //! for the OS. `smoke`
 //! still runs the repo's `scripts/smoke.sh` with the arguments passed
@@ -44,6 +47,7 @@
 
 mod binary_inspect;
 mod company;
+mod config;
 mod delegate;
 mod deploy;
 mod http;
@@ -99,6 +103,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "company" => company::run(&rest),
         "mcp" => Ok(mcp::run(&rest)),
         "deploy" => Ok(deploy::run(&rest)),
+        "config" => config::run(&rest),
         "start" | "stop" | "status" => lifecycle::run(&command, &rest),
         "smoke" => run_script_command(&command, &rest),
         "verify" => verify::run(&rest),
@@ -228,6 +233,7 @@ fn help_text() -> String {
          \x20 company   Import an agent-company package into a project\n\
          \x20 mcp       Run the Forge Anything MCP server\n\
          \x20 deploy    Put the MCP server on the internet\n\
+         \x20 config    Store settings once (image/video keys)\n\
          \x20 start     Start the deployed MCP server and tunnel\n\
          \x20 stop      Stop the deployed MCP server and tunnel\n\
          \x20 status    Show whether the deployed services are running\n\
@@ -241,6 +247,7 @@ fn help_text() -> String {
          \x20 forge-anything company import --from ./my-company\n\
          \x20 forge-anything mcp\n\
          \x20 forge-anything deploy --domain mcp.example.com\n\
+         \x20 forge-anything config set image-api-key <key>\n\
          \x20 forge-anything start\n\
          \x20 forge-anything status\n\
          \x20 forge-anything smoke\n\

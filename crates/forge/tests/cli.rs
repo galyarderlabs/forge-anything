@@ -1363,3 +1363,169 @@ fn deploy_dry_run_shows_the_backend_plan() {
     );
     assert!(text.contains("foreground"), "{text}");
 }
+
+// --- config: set / get / list / unset ---
+
+#[test]
+fn config_set_get_list_unset_round_trip() {
+    // `config set` stores once, `get`/`list` show masked values (never
+    // the full key), `unset` removes, and the file is mode 0600.
+    let tmp = lifecycle_tmp("config-round-trip");
+    let fakes = PathBuf::from("/usr/bin");
+    let key = "sk-test-config-9876";
+    let out = run_forge_lifecycle(&tmp, &fakes, &[], &["config", "set", "image-api-key", key]);
+    assert!(
+        out.status.success(),
+        "config set exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("image-api-key: set"), "{stdout}");
+    assert!(
+        !stdout.contains(key),
+        "set must never echo the value: {stdout}"
+    );
+
+    let out = run_forge_lifecycle(&tmp, &fakes, &[], &["config", "get", "image-api-key"]);
+    assert!(out.status.success(), "config get exits 0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("image-api-key: ****9876"), "{stdout}");
+    assert!(
+        !stdout.contains(key),
+        "get must show the masked value only: {stdout}"
+    );
+
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[],
+        &["config", "set", "image-model", "dall-e-3"],
+    );
+    assert!(out.status.success(), "config set model exits 0");
+    let out = run_forge_lifecycle(&tmp, &fakes, &[], &["config", "list"]);
+    assert!(out.status.success(), "config list exits 0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for name in [
+        "image-api-key",
+        "image-api-base",
+        "image-model",
+        "video-api-key",
+        "video-api-base",
+        "video-model",
+    ] {
+        assert!(stdout.contains(name), "list names every setting: {stdout}");
+    }
+    assert!(stdout.contains("image-api-key: ****9876"), "{stdout}");
+    assert!(stdout.contains("image-model: ****-e-3"), "{stdout}");
+    assert!(stdout.contains("video-api-key: not set"), "{stdout}");
+    assert!(
+        !stdout.contains(key),
+        "list must never print a full value: {stdout}"
+    );
+
+    let path = tmp.join("xdg").join("forge-anything").join("config.env");
+    assert!(path.is_file(), "config file is written");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "config file must be 0600");
+    }
+
+    let out = run_forge_lifecycle(&tmp, &fakes, &[], &["config", "unset", "image-api-key"]);
+    assert!(out.status.success(), "config unset exits 0");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("image-api-key: removed"),
+        "unset reports removed"
+    );
+    let out = run_forge_lifecycle(&tmp, &fakes, &[], &["config", "get", "image-api-key"]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("image-api-key: not set"),
+        "unset key reads as not set"
+    );
+    let out = run_forge_lifecycle(&tmp, &fakes, &[], &["config", "unset", "image-api-key"]);
+    assert!(out.status.success(), "unsetting an unset key still exits 0");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("image-api-key: not set"),
+        "second unset reports not set"
+    );
+}
+
+#[test]
+fn config_rejects_unknown_keys_and_bad_usage() {
+    let tmp = lifecycle_tmp("config-rejects");
+    let fakes = PathBuf::from("/usr/bin");
+    for args in [
+        vec!["config", "set", "bogus-key", "x"],
+        vec!["config", "get", "bogus-key"],
+        vec!["config", "unset", "bogus-key"],
+        vec!["config", "set", "image-api-key"],
+        vec!["config", "get"],
+        vec!["config", "frobnicate"],
+        vec!["config", "list", "extra"],
+    ] {
+        let out = run_forge_lifecycle(&tmp, &fakes, &[], &args);
+        assert!(!out.status.success(), "config {args:?} must fail");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("config"),
+            "failure names the command: {stderr}"
+        );
+    }
+    let out = run_forge_lifecycle(&tmp, &fakes, &[], &["config", "set", "bogus-key", "x"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Valid settings"),
+        "unknown key names the valid keys: {stderr}"
+    );
+    assert!(stderr.contains("image-api-key"), "{stderr}");
+    assert!(stderr.contains("video-model"), "{stderr}");
+}
+
+#[test]
+fn config_help_names_the_actions() {
+    let out = run_forge(&["config", "--help"]);
+    assert!(out.status.success(), "config --help exits 0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for word in [
+        "set",
+        "get",
+        "list",
+        "unset",
+        "image-api-key",
+        "video-model",
+        "config.env",
+    ] {
+        assert!(stdout.contains(word), "help names {word}: {stdout}");
+    }
+}
+
+#[test]
+fn config_deploy_dry_run_reads_saved_keys() {
+    // A key saved once with `config set` reaches `deploy --dry-run`
+    // without any flag or variable: the dry-run reports the keys
+    // found (names only, never values).
+    let tmp = lifecycle_tmp("config-dry-run");
+    let fakes = PathBuf::from("/usr/bin");
+    let key = "sk-test-deploy-5432";
+    let out = run_forge_lifecycle(&tmp, &fakes, &[], &["config", "set", "image-api-key", key]);
+    assert!(out.status.success(), "config set exits 0");
+    let out = run_forge_lifecycle(&tmp, &fakes, &[], &["config", "set", "video-api-key", key]);
+    assert!(out.status.success(), "config set exits 0");
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[("FORGE_SERVICE_BACKEND", "none")],
+        &["deploy", "--dry-run", "--domain", "mcp.example.com"],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("image/video keys found (FORGE_IMAGE_API_KEY, FORGE_VIDEO_API_KEY)"),
+        "dry-run reports the saved keys found: {text}"
+    );
+    assert!(
+        !text.contains(key),
+        "dry-run must never print a value: {text}"
+    );
+}
