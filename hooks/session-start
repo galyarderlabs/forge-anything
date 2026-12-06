@@ -23,7 +23,7 @@ if [ -d "$legacy_skills_dir" ]; then
 fi
 
 # Read using-forge-anything content
-bootstrap_skill_path="${PLUGIN_ROOT}/skills/using-forge-anything/SKILL.md"
+bootstrap_skill_path="${PLUGIN_ROOT}/.agents/skills/using-forge-anything/SKILL.md"
 bootstrap_content=$(cat "$bootstrap_skill_path" 2>&1 || echo "Error reading bootstrap skill")
 
 # Escape string for JSON embedding
