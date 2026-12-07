@@ -71,7 +71,7 @@ at the same server (the `forge-anything` CLI, stdio, local only):
   .cursor-plugin/plugin.json     the Cursor plugin manifest (generated)
 
 --check also verifies the MCP entries already declared elsewhere
-(.codex-plugin/plugin.json, .antigravity-plugin/mcp_config.json,
+(.codex-plugin/plugin.json, mcp_config.json,
 .opencode/opencode.json) name the same server. Hermes has no agent
 registration API, so Hermes agents are not rendered as files: the
 Forge plugin's /agent command spawns them as native subagents through
@@ -110,7 +110,7 @@ MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
 # MCP declarations that live elsewhere and must name the same server.
 EXTERNAL_MCP = [
     REPO_ROOT / ".codex-plugin" / "plugin.json",
-    REPO_ROOT / ".antigravity-plugin" / "mcp_config.json",
+    REPO_ROOT / "mcp_config.json",
     REPO_ROOT / ".opencode" / "opencode.json",
 ]
 
