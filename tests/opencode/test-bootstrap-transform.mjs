@@ -53,7 +53,9 @@ function userMessage(text) {
 }
 
 function firstUserText(event) {
-  const firstUser = event.messages.find((m) => m.info.role === 'user');
+  const firstUser = event.messages.find(
+    (m) => m && m.info && m.info.role === 'user' && Array.isArray(m.parts)
+  );
   return firstUser.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
 }
 
@@ -70,6 +72,33 @@ test('context hook prepends the bootstrap to the first user message', async () =
   assert.match(text, /Let us make a react todo list/);
   // Bootstrap comes first, the user prompt stays intact after it.
   assert.ok(text.indexOf('You have Forge Anything') < text.indexOf('Let us make a react todo list'));
+});
+
+test('context hook skips messages without info instead of throwing', async () => {
+  const hook = await contextHook();
+  // OpenCode 2.4.5 sends messages that carry no `info` — the unguarded
+  // `m.info.role` threw `undefined is not an object` and broke the chat.
+  const event = {
+    messages: [
+      { parts: [{ type: 'text', text: 'no info here' }] },
+      {},
+      userMessage('Let us make a react todo list'),
+    ],
+  };
+
+  await hook(event);
+
+  const text = firstUserText(event);
+  assert.match(text, /You have Forge Anything/);
+  assert.match(text, /Let us make a react todo list/);
+});
+
+test('context hook tolerates an event without a messages array', async () => {
+  const hook = await contextHook();
+
+  await hook({});
+  await hook({ messages: undefined });
+  await hook(undefined);
 });
 
 test('context hook does not inject twice on a second call', async () => {

@@ -170,13 +170,19 @@ const getSkills = () => {
 
 // The V1 messages transform, unchanged: prepend the bootstrap to the
 // first user message, exactly once. The V2 `context` hook receives one
-// mutable event instead of separate input/output objects; event.messages
-// has the same { info: { role }, parts: [{ type, text }] } shape.
+// mutable event instead of separate input/output objects. Not every
+// message in event.messages carries `info` — OpenCode 2.4.5 sends
+// messages without it, and reading `m.info.role` on those threw and
+// broke the whole chat — so every access here is guarded, and the hook
+// itself never throws: a failed injection degrades to "no bootstrap",
+// never to a dead chat.
 const injectBootstrap = (bootstrap, messages) => {
-  if (!bootstrap || !messages.length) return;
-  const firstUser = messages.find((m) => m.info.role === 'user');
-  if (!firstUser || !firstUser.parts.length) return;
-  if (firstUser.parts.some((p) => p.type === 'text' && p.text.includes('EXTREMELY_IMPORTANT'))) return;
+  if (!bootstrap || !Array.isArray(messages) || !messages.length) return;
+  const firstUser = messages.find(
+    (m) => m && m.info && m.info.role === 'user' && Array.isArray(m.parts) && m.parts.length > 0
+  );
+  if (!firstUser) return;
+  if (firstUser.parts.some((p) => p && p.type === 'text' && typeof p.text === 'string' && p.text.includes('EXTREMELY_IMPORTANT'))) return;
   const ref = firstUser.parts[0];
   firstUser.parts.unshift({ ...ref, type: 'text', text: bootstrap });
 };
@@ -223,8 +229,15 @@ export default {
     });
 
     // Bootstrap on the session domain, before every agent model request.
+    // Never throws: a context-hook throw aborts the user's request, so a
+    // failed injection logs to the server log and degrades to no
+    // bootstrap instead of breaking the chat.
     await ctx.session.hook('context', (event) => {
-      injectBootstrap(bootstrap, event.messages);
+      try {
+        injectBootstrap(bootstrap, event && event.messages);
+      } catch (err) {
+        console.error('[forge-anything] context hook failed:', err);
+      }
     });
   },
 };
