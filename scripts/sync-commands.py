@@ -8,10 +8,20 @@ Usage:
 The source is .agents/commands/*.md, the Claude Code slash-command format. Every
 other harness gets its own native render from that one source:
 
-  .agents/commands/<name>.toml          Antigravity CLI (.toml, description + prompt)
   .agents/commands/rendered.json        Pi, Hermes, Copilot CLI (read at runtime)
   .opencode/commands/<name>.md  OpenCode (.md, description frontmatter)
   .cursor/commands/<name>.md    Cursor (.md, plain prompt)
+  skills/<name>/SKILL.md        Antigravity plugin (a skill per command,
+                                 slash-invoked as /<name>)
+
+Antigravity has no commands primitive: a plugin bundles skills, MCP
+servers, agents, rules, and hooks — no commands. Plugin skills are
+slash-invocable as /<skill-name> (official Plugins docs), and the
+migration guide converts legacy .toml commands to skills, so the
+command render for Antigravity is a skill. The old .toml render
+(`.agents/commands/<name>.toml`) is gone: it was the Gemini CLI
+format, and no supported harness loads it — Gemini CLI itself is not
+a supported harness, and agy never reads .toml from a plugin.
 
 Claude Code reads .agents/commands/*.md directly through .claude-plugin/plugin.json,
 so it needs no render. Codex has no slash-command system (custom prompts are
@@ -34,6 +44,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 COMMANDS_DIR = REPO_ROOT / ".agents" / "commands"
 OPENCODE_DIR = REPO_ROOT / ".opencode" / "commands"
 CURSOR_DIR = REPO_ROOT / ".cursor" / "commands"
+SKILLS_DIR = REPO_ROOT / "skills"
+# Antigravity plugin skills: the plugin root is the repo root, so the
+# command-skills render at skills/<name>/SKILL.md. The directory holds
+# ONLY these renders — the 181 Forge skills live in .agents/skills/ and
+# reach agy as workspace skills in projects that have them.
 
 # (pattern, replacement) pairs for the trailing **Note** line. \1 / \2 are the
 # agent or skill slugs. Checked in order; the first match wins.
@@ -197,8 +212,6 @@ def load_commands() -> list[dict]:
     commands = []
     for path in sorted(COMMANDS_DIR.glob("*.md")):
         name, description, body = parse_command(path)
-        if '"""' in body:
-            raise ValueError(f"commands/{name}.md: body contains triple quotes")
         rewritten = rewrite_note(name, body)
         if "forge-anything:" in rewritten:
             raise ValueError(f"commands/{name}.md: body still has forge-anything:")
@@ -209,13 +222,22 @@ def load_commands() -> list[dict]:
     return commands
 
 
-def render_toml(command: dict) -> str:
+def render_skill(command: dict) -> str:
+    # Antigravity has no commands primitive, so a command ships as a
+    # skill: frontmatter name (must match the folder, per the Build
+    # plugins docs) + description, body is the rendered prompt. No
+    # $ARGUMENTS line: the user's typed text arrives as the message,
+    # and the model reads it from the session — same as the old .toml
+    # render, which carried no placeholder either. The description is
+    # double-quoted, same as render_opencode: parse_command already
+    # forbids double quotes in the description, so no escaping needed.
     return (
-        f"description = \"{command['description']}\"\n"
+        f"---\n"
+        f"name: {command['name']}\n"
+        f"description: \"{command['description']}\"\n"
+        f"---\n"
         f"\n"
-        f"prompt = \"\"\"\n"
         f"{command['body']}\n"
-        f"\"\"\"\n"
     )
 
 
@@ -258,7 +280,9 @@ def render_json(commands: list[dict]) -> str:
 def build_outputs(commands: list[dict]) -> dict[Path, str]:
     outputs = {COMMANDS_DIR / "rendered.json": render_json(commands)}
     for command in commands:
-        outputs[COMMANDS_DIR / f"{command['name']}.toml"] = render_toml(command)
+        outputs[SKILLS_DIR / command["name"] / "SKILL.md"] = render_skill(
+            command
+        )
         outputs[OPENCODE_DIR / f"{command['name']}.md"] = render_opencode(command)
         outputs[CURSOR_DIR / f"{command['name']}.md"] = render_cursor(command)
     return outputs
@@ -266,11 +290,14 @@ def build_outputs(commands: list[dict]) -> dict[Path, str]:
 
 def stale_files(wanted: set[Path]) -> list[Path]:
     stale = []
-    for path in list(COMMANDS_DIR.glob("*.toml")) + list(
+    for path in list(SKILLS_DIR.glob("*/SKILL.md")) + list(
         OPENCODE_DIR.glob("*.md")
     ) + list(CURSOR_DIR.glob("*.md")):
         if path not in wanted:
             stale.append(path)
+    # The .toml render is gone (no supported harness loads it): a
+    # leftover .toml file is stale too, so the next render deletes it.
+    stale.extend(COMMANDS_DIR.glob("*.toml"))
     return sorted(stale)
 
 
@@ -304,7 +331,7 @@ def main() -> None:
     print(
         f"commands: rendered {len(commands)} commands to "
         f"{len(outputs)} files "
-        f"(.agents/commands/*.toml, .agents/commands/rendered.json, "
+        f"(skills/*/SKILL.md, .agents/commands/rendered.json, "
         f".opencode/commands/*.md, .cursor/commands/*.md)"
     )
 

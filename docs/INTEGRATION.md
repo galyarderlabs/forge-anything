@@ -26,7 +26,7 @@ Nothing is silently missing.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Skills | `.claude/skills/` | `.omp/skills/`, `.agents/skills/` | `.agents/skills/` | `.agents/skills/`, `.cursor/skills/` | `.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/` | native loader |
 | Agents | `.agents/agents/*.md` via manifest | `agents/` in the plugin + `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` (mode all) + `ctx.agent.transform` | `.github/agents/` project files | `/agent` command via `delegate_task` |
-| Commands | `.agents/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | none verified (via MCP + skills) | `.opencode/commands/` via `ctx.command.transform` | extension `joinSession` | `ctx.register_command` |
+| Commands | `.agents/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | `skills/<name>/SKILL.md` (typed as `/<name>`) | `.opencode/commands/` via `ctx.command.transform` | extension `joinSession` | `ctx.register_command` |
 | Hooks | `hooks/hooks.json` | extension lifecycle (session_start bootstrap + context) | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
 | MCP | `.mcp.json` | OMP: root `mcp.json`; Pi: extension registers it | inline in plugin | `mcp.json` via manifest | root `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
 | CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same |
@@ -141,7 +141,7 @@ Or search for "forge-anything" in the plugin marketplace. Delivers the skills, t
 agy plugin install https://github.com/galyarderlabs/forge-anything
 ```
 
-Delivers the skills, the agents (`.agents/agents/<slug>/agent.md`, workspace scope only, one directory per agent, the layout Antigravity's own docs give), the MCP server (root `mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start). Commands reach Antigravity through the MCP (`read_command`) and the skills: no verified Antigravity project command path exists (the Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD), and the scaffold ships no command renders at all.
+Delivers the commands as plugin skills (`skills/<name>/SKILL.md`, typed as `/<name>`), the agents (`.agents/agents/<slug>/agent.md`, workspace scope only, one directory per agent, the layout Antigravity's own docs give), the MCP server (root `mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start). Antigravity has no commands primitive: a plugin bundles skills, MCP servers, agents, rules, and hooks — no commands — so each command ships as a skill, and plugin skills are the slash commands (its legacy `.toml` commands convert to skills at import). The `.toml` renders are gone: no supported harness loads them. The 181 Forge skills reach Antigravity as workspace skills through `.agents/skills/` in projects that have them, and the scaffold ships no command renders at all.
 
 ### OpenCode
 
@@ -202,7 +202,7 @@ The repository is organized into 17 departments. Skills and agents live flat so 
 - **Pi / OMP:** `.pi/extensions/forge-anything.ts` reads `.agents/commands/rendered.json` and registers each command with `registerCommand`.
 - **OpenCode:** the plugin registers each command with `ctx.command.transform` from `.opencode/commands/*.md` (frontmatter description plus the body as the prompt template, `$ARGUMENTS` substituted).
 - **Cursor:** `.cursor/commands/*.md`, plain prompt files.
-- **Antigravity:** no verified project path. The Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD, so Forge commands reach it through the MCP (`read_command`) and the skills. The scaffold ships no command renders at all (the renders live in the repo for the plugin).
+- **Antigravity:** `skills/<name>/SKILL.md` — one plugin skill per command, typed as `/<name>`. Antigravity has no commands primitive; plugin skills are the slash commands (its legacy `.toml` commands convert to skills at import). The `.toml` renders are gone: no supported harness loads them. The scaffold ships no command renders at all (the renders live in the repo for the plugin).
 - **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs` reads `.agents/commands/rendered.json` and registers each command with the extension SDK.
 - **Hermes:** `.hermes-plugin/__init__.py` reads `.agents/commands/rendered.json` and registers each command with `ctx.register_command`.
 - **Codex:** no render. Codex has no slash-command system (custom prompts are deprecated and local-only), so commands reach Codex through the MCP (`read_command`) and the skills.
@@ -243,7 +243,8 @@ The scaffold ships nothing harness-specific: no per-harness renders, no harness 
 Silo/
 ├── .agents/agents/             # Specialized Agents (folders with SOUL.md + MEMORY.md + README.md, plus the flat <slug>.md renders for Claude Code and <slug>/agent.md for Antigravity)
 ├── .agents/skills/             # Strategic SOPs + Aesthetic Design (the standard location every harness reads)
-├── .agents/commands/           # Slash commands: *.md source, rendered.json, *.toml
+├── .agents/commands/           # Slash commands: *.md source, rendered.json
+├── skills/                     # Antigravity command skills (one SKILL.md per command, typed as /<name>)
 ├── .cursor/agents/     # Cursor project subagents
 ├── .opencode/agents/   # OpenCode agents (mode: all)
 ├── .codex/agents/      # Codex agents (*.toml)

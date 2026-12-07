@@ -63,6 +63,12 @@ done
 if [ "$MODE" = "all" ]; then
   while IFS= read -r f; do
     dir=$(dirname "$f")
+    # Command renders live in skills/ too: a root skill shadowing a
+    # .agents/commands/<name>.md source is a command render, not a Forge
+    # skill, so the Forge Mark check does not apply to it.
+    if [ -f "$REPO_ROOT/.agents/commands/$(basename "$dir").md" ]; then
+      continue
+    fi
     SKILL_DIRS+=("$dir")
   done < <(find "$REPO_ROOT/skills" -maxdepth 2 -name SKILL.md | sed "s|^$REPO_ROOT/||" | sort)
 elif [ "$MODE" = "changed" ] && [ ${#SKILL_DIRS[@]} -eq 0 ]; then
