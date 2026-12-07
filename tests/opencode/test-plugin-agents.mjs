@@ -11,15 +11,17 @@ const agentsDir = resolve(repoRoot, '.opencode/agents');
 const skillsDir = resolve(repoRoot, '.agents/skills');
 
 // Minimal stand-in for the OpenCode V2 plugin context: records what the
-// plugin registers through the agent/skill/mcp transforms and session hooks.
+// plugin registers through the agent/skill/command/mcp transforms and session hooks.
 function fakeCtx(seedAgents = {}) {
   const agents = { ...seedAgents };
   const skills = {};
+  const commands = {};
   const servers = {};
   const hooks = {};
   return {
     agents,
     skills,
+    commands,
     servers,
     hooks,
     agent: {
@@ -60,6 +62,18 @@ function fakeCtx(seedAgents = {}) {
     session: {
       async hook(name, callback) {
         hooks[name] = callback;
+      },
+    },
+    command: {
+      async transform(callback) {
+        // The command editor has only add (packages/core/src/command.ts:
+        // CommandEditor); there is no update/remove/list.
+        const editor = {
+          add: (definition) => {
+            commands[definition.name] = definition;
+          },
+        };
+        callback(editor);
       },
     },
     mcp: {

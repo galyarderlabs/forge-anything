@@ -61,6 +61,7 @@ tests=(
     "test-plugin-loading.sh"
     "test-bootstrap-transform.sh"
     "test-plugin-agents.sh"
+    "test-plugin-commands.sh"
 )
 
 # Integration tests (require OpenCode)
