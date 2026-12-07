@@ -6,11 +6,11 @@
 
 ## Installation
 
-Add forge-anything to the `plugin` array in your `opencode.json` (global or project-level):
+Add forge-anything to the `plugins` array in your `opencode.json` (global or project-level):
 
 ```json
 {
-  "plugin": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git"]
+  "plugins": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git"]
 }
 ```
 
@@ -35,7 +35,7 @@ To pin a specific version:
 
 ```json
 {
-  "plugin": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git#v5.0.3"]
+  "plugins": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git#v5.0.3"]
 }
 ```
 

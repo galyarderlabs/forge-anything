@@ -1,13 +1,36 @@
 /**
- * Forge Anything plugin for OpenCode.ai
+ * Forge Anything plugin for OpenCode.ai (V2).
+ *
+ * Default-exports `{ id, setup }` — the shape OpenCode 2.x loads. The
+ * loader (packages/core/src/plugin/module.ts) decodes the default export
+ * against `{ id: string, effect: fn } | { id: string, setup: fn }` and
+ * ignores named exports, so the V1 `export const ForgeAnythingPlugin`
+ * never ran. No `@opencode/plugin` dependency: the loader accepts the
+ * plain object, so there is no package version to pin against the
+ * user's OpenCode release.
+ *
+ * What it does, ported from the V1 implementation:
+ * - registers the 54 rendered agents (.opencode/agents/*.md) as native
+ *   OpenCode subagents via `ctx.agent.transform` (the V1 `config` hook);
+ * - registers every skill under `.agents/skills` via
+ *   `ctx.skill.transform` (V2 has no skills-paths API, so the V1 silo
+ *   path injection becomes one registration per skill);
+ * - injects the using-forge-anything bootstrap into the first user
+ *   message via `ctx.session.hook("context")` (the V1
+ *   `experimental.chat.messages.transform` hook). Only `context`: title,
+ *   generate, and compaction requests do not need the bootstrap.
  */
 
 import path from 'path';
 import fs from 'fs';
-import os from 'os';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// The plugin file lives at <package>/.opencode/plugins/, so the package
+// root is two levels up. Skills and agents resolve from the installed
+// package, not from the session directory.
+const repoRoot = path.resolve(__dirname, '../../');
 
 const extractAndStripFrontmatter = (content) => {
   const match = content.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
@@ -16,110 +39,175 @@ const extractAndStripFrontmatter = (content) => {
   const frontmatterStr = match[1];
   const body = match[2];
   const frontmatter = {};
+  const lines = frontmatterStr.split('\n');
 
-  for (const line of frontmatterStr.split('\n')) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const colonIdx = line.indexOf(':');
-    if (colonIdx > 0) {
-      const key = line.slice(0, colonIdx).trim();
-      const value = line.slice(colonIdx + 1).trim().replace(/^["']|["']$/g, '');
-      frontmatter[key] = value;
+    if (colonIdx <= 0) continue;
+    const key = line.slice(0, colonIdx).trim();
+    let value = line.slice(colonIdx + 1).trim();
+    // YAML block scalar (`>`, `>-`, `|`, ...): the value continues on
+    // the indented lines below. Folded (>) joins with spaces, literal
+    // (|) keeps newlines. 25 skills write `description: >`, so without
+    // this the description registers as the bare `>` marker — and the
+    // continuation lines would be misread as top-level keys.
+    const block = value.match(/^([>|])([+-]?)$/);
+    if (block) {
+      const folded = block[1] === '>';
+      const collected = [];
+      while (i + 1 < lines.length && (lines[i + 1] === '' || /^\s/.test(lines[i + 1]))) {
+        i++;
+        collected.push(lines[i].replace(/^\s+/, ''));
+      }
+      value = folded
+        ? collected.join('\n').replace(/(?<!\n)\n(?!\n)/g, ' ').replace(/\n{2,}/g, '\n\n').trim()
+        : collected.join('\n').trim();
+    } else {
+      value = value.replace(/^["']|["']$/g, '');
     }
+    frontmatter[key] = value;
   }
 
   return { frontmatter, content: body };
 };
 
-export const ForgeAnythingPlugin = async ({ client, directory }) => {
-  const repoRoot = path.resolve(__dirname, '../../');
-  
-  // High-Integrity Silo Discovery
-  const SILOS = [
-    'Executive', 'Engineering', 'Creative', 'Growth', 'Security', 
-    'Product', 'Infrastructure', 'Finance', 'Legal', 'Knowledge',
-    'Operations', 'Customer Success', 'People', 'Data', 'Trading',
-    'External Relations', 'Life'
-  ];
+const getBootstrapContent = () => {
+  // Bootstrap always comes from the using-forge-anything skill, at its
+  // post-4.10.0 path. (The V1 candidates — Executive/skills and
+  // skills/ at the repo root — have been dead since the move to
+  // .agents/skills/; with them the bootstrap returned null and no
+  // injection happened.)
+  const skillPath = path.join(repoRoot, '.agents', 'skills', 'using-forge-anything', 'SKILL.md');
+  if (!fs.existsSync(skillPath)) return null;
 
-  const getBootstrapContent = () => {
-    // Bootstrap always comes from the using-forge-anything skill. In a
-    // scaffolded project it lives under the Executive department; in this
-    // repo (and in the test install) skills sit at the repo root.
-    const candidates = [
-      path.join(repoRoot, 'Executive', 'skills', 'using-forge-anything', 'SKILL.md'),
-      path.join(repoRoot, 'skills', 'using-forge-anything', 'SKILL.md'),
-    ];
-    const skillPath = candidates.find((p) => fs.existsSync(p));
-    if (!skillPath) return null;
+  const fullContent = fs.readFileSync(skillPath, 'utf8');
+  const { content } = extractAndStripFrontmatter(fullContent);
 
-    const fullContent = fs.readFileSync(skillPath, 'utf8');
-    const { content } = extractAndStripFrontmatter(fullContent);
-
-    const toolMapping = `**Tool Mapping for OpenCode:**
+  const toolMapping = `**Tool Mapping for OpenCode:**
 When skills reference tools you don't have, substitute OpenCode equivalents:
 - \`TodoWrite\`  \`todowrite\`
 - \`Task\` tool with subagents  Use OpenCode's subagent system (@mention)
 - \`Skill\` tool  OpenCode's native \`skill\` tool
 - \`Read\`, \`Write\`, \`Edit\`, \`Bash\`  Your native tools`;
 
-    return `<EXTREMELY_IMPORTANT>
+  return `<EXTREMELY_IMPORTANT>
 You have Forge Anything.
 
 ${content}
 
 ${toolMapping}
 </EXTREMELY_IMPORTANT>`;
-  };
+};
 
-  const getAgents = () => {
-    // Agents ship as .opencode/agents/*.md, rendered from agents/*/SOUL.md
-    // by scripts/sync-agents.py. The plugin injects them as config.agents
-    // so OpenCode can delegate to them natively, the same way Claude Code
-    // reads .claude/agents/ through its plugin manifest.
-    const agentsDir = path.join(repoRoot, '.opencode', 'agents');
-    if (!fs.existsSync(agentsDir)) return {};
-    const agents = {};
-    for (const file of fs.readdirSync(agentsDir).sort()) {
-      if (!file.endsWith('.md')) continue;
-      const slug = file.slice(0, -3);
-      const { frontmatter, content } = extractAndStripFrontmatter(
-        fs.readFileSync(path.join(agentsDir, file), 'utf8')
-      );
-      if (!frontmatter.description || frontmatter.mode !== 'subagent') continue;
-      agents[slug] = {
-        description: frontmatter.description,
-        mode: 'subagent',
-        prompt: content.trim(),
-      };
+const getAgents = () => {
+  // Agents ship as .opencode/agents/*.md, rendered from agents/*/SOUL.md
+  // by scripts/sync-agents.py. The plugin injects them as native
+  // OpenCode subagents, the same way Claude Code reads
+  // .claude/agents/ through its plugin manifest.
+  const agentsDir = path.join(repoRoot, '.opencode', 'agents');
+  if (!fs.existsSync(agentsDir)) return {};
+  const agents = {};
+  for (const file of fs.readdirSync(agentsDir).sort()) {
+    if (!file.endsWith('.md')) continue;
+    const slug = file.slice(0, -3);
+    const { frontmatter, content } = extractAndStripFrontmatter(
+      fs.readFileSync(path.join(agentsDir, file), 'utf8')
+    );
+    if (!frontmatter.description || frontmatter.mode !== 'subagent') continue;
+    agents[slug] = {
+      description: frontmatter.description,
+      mode: 'subagent',
+      prompt: content.trim(),
+    };
+  }
+  return agents;
+};
+
+const getSkills = () => {
+  // Every skill under .agents/skills, registered one by one: V2 has no
+  // skills-paths API, so the V1 silo-directory injection
+  // (<silo>/skills for 17 pre-4.10.0 silos) becomes per-skill
+  // registration with its file path and body. The walk is recursive —
+  // the V1 path scan found nested skills too (8 under
+  // playwright-pro/skills/); a nested skill's id is its path relative
+  // to .agents/skills with `/` as `-` (playwright-pro-testrail), so it
+  // can never collide with a top-level skill's bare name.
+  const skillsDir = path.join(repoRoot, '.agents', 'skills');
+  if (!fs.existsSync(skillsDir)) return [];
+  const skills = [];
+  const walk = (dir, prefix) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        // A directory literally named `skills` is a layout container,
+        // not part of the skill's identity: playwright-pro/skills/
+        // testrail registers as playwright-pro-testrail.
+        const next = entry.name === 'skills' ? prefix : (prefix ? `${prefix}-${entry.name}` : entry.name);
+        walk(full, next);
+      } else if (entry.name === 'SKILL.md' && prefix) {
+        const { frontmatter, content } = extractAndStripFrontmatter(
+          fs.readFileSync(full, 'utf8')
+        );
+        if (!frontmatter.name || !frontmatter.description) continue;
+        skills.push({
+          id: prefix,
+          name: frontmatter.name,
+          description: frontmatter.description,
+          path: full,
+          content: content.trim(),
+        });
+      }
     }
-    return agents;
   };
+  walk(skillsDir, '');
+  return skills;
+};
 
-  return {
-    config: async (config) => {
-      config.skills = config.skills || {};
-      config.skills.paths = config.skills.paths || [];
-      
-      // Inject all Silo paths
-      SILOS.forEach(silo => {
-        const siloSkillsPath = path.join(repoRoot, silo, 'skills');
-        if (fs.existsSync(siloSkillsPath) && !config.skills.paths.includes(siloSkillsPath)) {
-          config.skills.paths.push(siloSkillsPath);
-        }
-      });
+// The V1 messages transform, unchanged: prepend the bootstrap to the
+// first user message, exactly once. The V2 `context` hook receives one
+// mutable event instead of separate input/output objects; event.messages
+// has the same { info: { role }, parts: [{ type, text }] } shape.
+const injectBootstrap = (bootstrap, messages) => {
+  if (!bootstrap || !messages.length) return;
+  const firstUser = messages.find((m) => m.info.role === 'user');
+  if (!firstUser || !firstUser.parts.length) return;
+  if (firstUser.parts.some((p) => p.type === 'text' && p.text.includes('EXTREMELY_IMPORTANT'))) return;
+  const ref = firstUser.parts[0];
+  firstUser.parts.unshift({ ...ref, type: 'text', text: bootstrap });
+};
 
-      // Inject the agents as native OpenCode subagents.
-      config.agents = config.agents || {};
-      Object.assign(config.agents, getAgents());
-    },
+export default {
+  id: 'forge-anything',
+  async setup(ctx) {
+    // Load external data before registering: transform callbacks must
+    // stay synchronous, cheap, and free of one-time side effects.
+    const bootstrap = getBootstrapContent();
+    const agents = getAgents();
+    const skills = getSkills();
 
-    'experimental.chat.messages.transform': async (_input, output) => {
-      const bootstrap = getBootstrapContent();
-      if (!bootstrap || !output.messages.length) return;
-      const firstUser = output.messages.find(m => m.info.role === 'user');
-      if (!firstUser || !firstUser.parts.length) return;
-      if (firstUser.parts.some(p => p.type === 'text' && p.text.includes('EXTREMELY_IMPORTANT'))) return;
-      const ref = firstUser.parts[0];
-      firstUser.parts.unshift({ ...ref, type: 'text', text: bootstrap });
-    }
-  };
+    // Agents on the agent domain. editor.update creates the agent when
+    // the id is new, so this both adds and overrides.
+    await ctx.agent.transform((editor) => {
+      for (const [slug, agent] of Object.entries(agents)) {
+        editor.update(slug, (draft) => {
+          draft.description = agent.description;
+          draft.mode = 'subagent';
+          draft.system = agent.prompt;
+        });
+      }
+    });
+
+    // Skills on the skill domain, one registration per skill.
+    await ctx.skill.transform((editor) => {
+      for (const skill of skills) {
+        editor.add(skill);
+      }
+    });
+
+    // Bootstrap on the session domain, before every agent model request.
+    await ctx.session.hook('context', (event) => {
+      injectBootstrap(bootstrap, event.messages);
+    });
+  },
 };

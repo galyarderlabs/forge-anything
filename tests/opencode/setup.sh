@@ -13,19 +13,23 @@ export HOME="$TEST_HOME"
 export XDG_CONFIG_HOME="$TEST_HOME/.config"
 export OPENCODE_CONFIG_DIR="$TEST_HOME/.config/opencode"
 
-# Standard install layout:
-#   $OPENCODE_CONFIG_DIR/              package root
-#   $OPENCODE_CONFIG_DIR/skills/       skills dir (../../skills from plugin)
+# Standard install layout (mirrors the npm package: package.json `files`
+# ships .opencode + .agents/skills):
+#   $OPENCODE_CONFIG_DIR/                         package root
+#   $OPENCODE_CONFIG_DIR/.agents/skills/          skills dir
+#   $OPENCODE_CONFIG_DIR/.opencode/agents/        rendered agents
 #   $OPENCODE_CONFIG_DIR/.opencode/plugins/forge-anything.js  plugin file
 #   $OPENCODE_CONFIG_DIR/plugins/forge-anything.js    symlink OpenCode reads
 
 FORGE_DIR="$OPENCODE_CONFIG_DIR/forge-anything"
-FORGE_SKILLS_DIR="$FORGE_DIR/skills"
+FORGE_SKILLS_DIR="$FORGE_DIR/.agents/skills"
 FORGE_PLUGIN_FILE="$FORGE_DIR/.opencode/plugins/forge-anything.js"
 
-# Install skills
-mkdir -p "$FORGE_DIR"
-cp -r "$REPO_ROOT/skills" "$FORGE_DIR/"
+# Install skills + rendered agents (what the plugin reads at runtime)
+mkdir -p "$FORGE_DIR/.agents"
+cp -r "$REPO_ROOT/.agents/skills" "$FORGE_DIR/.agents/"
+mkdir -p "$FORGE_DIR/.opencode"
+cp -r "$REPO_ROOT/.opencode/agents" "$FORGE_DIR/.opencode/"
 
 # Install plugin
 mkdir -p "$(dirname "$FORGE_PLUGIN_FILE")"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test: OpenCode agent injection
-# Verifies the plugin's config hook injects all 54 rendered agents as native
-# OpenCode subagents (config.agents), from .opencode/agents/*.md.
+# Verifies the plugin's setup registers all 54 rendered agents as native
+# OpenCode subagents (ctx.agent.transform), from .opencode/agents/*.md.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

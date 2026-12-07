@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test: OpenCode bootstrap transform
-# Verifies the plugin's experimental.chat.messages.transform hook injects the
+# Verifies the plugin's session context hook injects the
 # using-forge-anything bootstrap into the first user message, exactly once.
 set -euo pipefail
 

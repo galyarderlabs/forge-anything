@@ -145,15 +145,15 @@ Delivers the skills, the agents (`.agents/agents/<slug>/agent.md`, workspace sco
 
 ### OpenCode
 
-Add forge-anything to the `plugin` array in your `opencode.json` (global or project-level):
+Add forge-anything to the `plugins` array in your `opencode.json` (global or project-level):
 
 ```json
 {
-  "plugin": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git"]
+  "plugins": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git"]
 }
 ```
 
-Restart OpenCode. The plugin auto-installs and registers all skills, all agents (as native subagents through `config.agents`, rendered from `.opencode/agents/*.md`), and the MCP server, and the commands live in `.opencode/commands/*.md`. Full instructions: `.opencode/INSTALL.md`.
+Restart OpenCode. The plugin auto-installs and registers all skills, all agents (as native subagents through `ctx.agent.transform`, rendered from `.opencode/agents/*.md`), and the MCP server, and the commands live in `.opencode/commands/*.md`. Full instructions: `.opencode/INSTALL.md`.
 
 ### GitHub Copilot CLI
 
@@ -215,7 +215,7 @@ Agents start from one source, `.agents/agents/<slug>/SOUL.md`, and `scripts/sync
 
 - **Claude Code:** `.agents/agents/<slug>.md`, frontmatter name/description/skills, listed explicitly in the manifest under the `agents` key. The explicit list is load-bearing in both directions: it replaces Claude's recursive folder scan, which would otherwise register every agent folder's SOUL.md, README.md and MEMORY.md as phantom subagents (162 of them — `claude plugin validate` proved this on the 4.8.1 layout, which shipped the renders with no key), and because the list covers the folder's files, `/plugins` shows no ignored-folder warning. The folder holds the 54 agent subfolders beside the 54 flat renders. The scaffold copies none of them: a project starts with the empty `.agents/` layout and adds its own agents there.
 - **Pi / OMP:** `.omp/agents/<slug>.md` project files, discovered by Pi core itself and spawned with the built-in `task` tool by name. The extension adds a `/agent <slug> <goal>` command that does the spawn in one command. `.pi/agents/<slug>.md` holds the same definitions in the form third-party subagent extensions read. The plugin also ships `agents/<slug>.md` at its root: OMP scans that dir for plugin-scope agents, so a plugin install lists all 54 in `/agents` with no project scaffold (OMP does not scan `.agents/agents/` or `.omp/agents/` inside the plugin).
-- **OpenCode:** `.opencode/agents/<slug>.md`, frontmatter description plus `mode: subagent`. The plugin also injects them at runtime as `config.agents`, so they are native subagents without reading files.
+- **OpenCode:** `.opencode/agents/<slug>.md`, frontmatter description plus `mode: subagent`. The plugin also injects them at runtime as native subagents through `ctx.agent.transform`, so they are native subagents without reading files.
 - **Cursor:** `.cursor/agents/<slug>.md` project subagents, wired through `.cursor-plugin/plugin.json` (explicit paths replace folder discovery).
 - **Antigravity:** `.agents/agents/<slug>/agent.md` workspace agents, rendered in the repo for the plugin. The plugin manifest has no agents path field, and the only plugin-root agents dir collides with the agent folders, so there is no plugin-scope agent form.
 - **Copilot CLI:** `.github/agents/<slug>.agent.md` project agents. Plugin-scope agents through the extension SDK are unverified, so they are not shipped.
