@@ -101,6 +101,19 @@ cmd_check() {
     echo "Manifest sync..."
     step "plugin manifests in sync (sync-plugin-version.py --check)" \
         python3 scripts/sync-plugin-version.py --check
+    # The installed binary reports CARGO_PKG_VERSION from crates/forge
+    # (see crates/forge/src/version.rs), not package.json. v4.13.1 shipped
+    # with package.json bumped but crates/forge/Cargo.toml still at 4.13.0,
+    # so the release binary reported the wrong version; the fix-forward was
+    # v4.13.2. Only crates/forge carries the release version —
+    # crates/forge-scaffold is a separate crate at its own version.
+    cargo_ver="$(python3 -c "import tomllib; print(tomllib.load(open('crates/forge/Cargo.toml','rb'))['package']['version'])")"
+    if [[ "$cargo_ver" = "$ver" ]]; then
+        echo "  [PASS] crates/forge/Cargo.toml version ($cargo_ver) matches package.json ($ver)"
+    else
+        echo "  [FAIL] crates/forge/Cargo.toml version ($cargo_ver) does not match package.json ($ver)"
+        failures=$((failures + 1))
+    fi
 
     echo ""
     echo "Local gates (same as CI rust.yml + smoke.sh)..."
