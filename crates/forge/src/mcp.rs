@@ -20,7 +20,7 @@
 //! JSON-RPC `-32601` (method not found). Diagnostics go to stderr only —
 //! stdout is the protocol and must stay clean JSON.
 //!
-//! Tools (55): the Forge tools (`list_skills`, `read_skill`, `read_command`,
+//! Tools (56): the Forge tools (`list_skills`, `read_skill`, `read_command`,
 //! `scaffold`, `company_import`) plus the full coding-agent set: file tools (`read`, `write`,
 //! `edit`, `patch`, `glob`, `grep`, `file-diff`), `shell` (sync or async,
 //! with `session-interrupt` and `task-status`), background jobs (`start-job`,
@@ -36,9 +36,9 @@
 //! `memory-retain`, `binary-overview`, `list-strings`,
 //! `analyze-javascript-application`, `issue`, `skills-search`), plus `security`,
 //! the operator control plane for the security layer (approvals, undo,
-//! policy), and the ArtCraft bridge (`artcraft-open`, `artcraft-call` —
-//! these open an ArtCraft app on the screen and forward calls to its own
-//! MCP server, and need the app installed).
+//! policy), and the ArtCraft bridge (`artcraft-open`, `artcraft-call`,
+//! `artcraft-list` — list which of the 17 apps are installed; open and
+//! call need the app installed, and forward calls to its own MCP server).
 //!
 //! The server is local only by default: it never listens on a port. The
 //! web tools fetch through the local `curl` binary, and the image/video
@@ -881,6 +881,9 @@ impl Server {
             // path, which `call_tool_outcome` uses. So `execute`
             // nesting a call still works, as text.
             "artcraft-call" => self.tool_artcraft_call(args),
+            // `artcraft-list` returns text only, so it needs no
+            // `call_tool_outcome` arm: `call_tool` covers it.
+            "artcraft-list" => self.tool_artcraft_list(args),
             "skill" => self.tool_skill(args),
             "subagent" => self.tool_subagent(args),
             "todo" => self.tool_todo(args),
@@ -2580,6 +2583,42 @@ impl Server {
             let _ = child.wait();
         });
         Ok(format!("OK: {app} opened (pid {pid})"))
+    }
+
+    /// `artcraft-list`: list the 17 ArtCraft apps with installed or
+    /// not, one line each: slug, display name, installed, and the CLI
+    /// binary path when found. Probes the CLI binary — the one
+    /// `artcraft-call` needs — through the same lookup
+    /// `artcraft-open` and `artcraft-call` use, so the answer matches
+    /// exactly what a call would find. Spawns nothing: only
+    /// filesystem probes, so it is a read. AppImage installs are not
+    /// auto-detected, so they show as not installed.
+    fn tool_artcraft_list(&self, _args: &Json) -> Result<String, String> {
+        let mut lines: Vec<String> = Vec::with_capacity(ARTCRAFT_APPS.len() + 2);
+        let mut installed = 0;
+        for app in ARTCRAFT_APPS {
+            match find_artcraft_binary(app.cli, app.mac_app) {
+                Some(path) => {
+                    installed += 1;
+                    lines.push(format!(
+                        "{} ({}): installed — {}",
+                        app.slug,
+                        app.mac_app,
+                        path.display()
+                    ));
+                }
+                None => lines.push(format!("{} ({}): not installed", app.slug, app.mac_app)),
+            }
+        }
+        lines.push(format!(
+            "{installed} of {} ArtCraft apps installed.",
+            ARTCRAFT_APPS.len()
+        ));
+        lines.push(
+            "AppImage installs are not auto-detected, so an app installed only as an AppImage shows as not installed; install the app's regular CLI package instead."
+                .to_string(),
+        );
+        Ok(lines.join("\n"))
     }
 
     /// `artcraft-call`: forward one tool call to an app's MCP server and
@@ -4875,6 +4914,7 @@ const TOOL_NAMES: &[&str] = &[
     "security",
     "artcraft-open",
     "artcraft-call",
+    "artcraft-list",
 ];
 
 /// Whether a name is a tool this server carries (`TOOL_NAMES`), for
@@ -4883,7 +4923,7 @@ pub(crate) fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-/// The `tools/list` payload: all 55 tools with their input schemas.
+/// The `tools/list` payload: all 56 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -5671,6 +5711,12 @@ fn tools_list() -> Json {
             ],
             vec!["app", "tool"],
         ),
+        tool(
+            "artcraft-list",
+            "List the 17 ArtCraft apps (FigCraft, WordCraft, and the other Crafting Apps) with installed or not, one line each: which ones artcraft-call can reach. No arguments. Installed means the app's CLI binary was found (PATH, FORGE_ARTCRAFT_CLI_DIR, or the usual install locations); AppImage installs are not auto-detected. Spawns nothing.",
+            vec![],
+            vec![],
+        ),
     ])
 }
 
@@ -6135,7 +6181,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 55 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 56 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
@@ -6146,7 +6192,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
      memory-retain, binary-overview, list-strings,\n\
      analyze-javascript-application, issue, skills-search, security,\n\
-     artcraft-open, artcraft-call. It reads the\n\
+     artcraft-open, artcraft-call, artcraft-list. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
@@ -6229,7 +6275,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 55);
+        assert_eq!(TOOL_NAMES.len(), 56);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();

@@ -157,7 +157,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 55 tools.
+    // tools/list: all 56 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -214,6 +214,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "security",
         "artcraft-open",
         "artcraft-call",
+        "artcraft-list",
     ] {
         assert!(
             lines[1].contains(&format!("\"name\":\"{tool}\"")),
@@ -910,7 +911,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 55"),
+        response_for(&lines, 33).contains("tools: 56"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -2593,6 +2594,106 @@ fn mcp_artcraft_tools_work() {
 }
 
 #[test]
+fn mcp_artcraft_list_reports_installed_apps() {
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-artcraft-list-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("make temp dir");
+    let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}";
+
+    // Two fake CLI binaries in their own dir (no mock server needed:
+    // the list only probes for the files). A different dir name than
+    // mock_artcraft_cli_dir's, so this test cannot race the other
+    // artcraft test when both run in parallel.
+    let fake_dir = std::env::temp_dir().join(format!(
+        "forge-mcp-artcraft-list-mock-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&fake_dir);
+    fs::create_dir_all(&fake_dir).expect("make fake artcraft dir");
+    fs::write(fake_dir.join("wordcraft-cli"), "").expect("write fake wordcraft-cli");
+    fs::write(fake_dir.join("figcraft-cli"), "").expect("write fake figcraft-cli");
+    let fake_dir_str = fake_dir.to_string_lossy().into_owned();
+
+    // With the fake dir, the two faked apps show installed with their
+    // paths and the rest show not installed. PATH is scrubbed like in
+    // the open/call test, so no real install on the machine leaks in.
+    let requests = [init.to_string(), tool_call(2, "artcraft-list", "{}")];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &tmp,
+        &[
+            ("FORGE_ARTCRAFT_CLI_DIR", fake_dir_str.as_str()),
+            ("PATH", "/usr/bin:/bin"),
+        ],
+    );
+    let list = response_for(&lines, 2);
+    assert!(
+        list.contains("\"isError\":false"),
+        "artcraft-list succeeds: {list}"
+    );
+    assert!(
+        list.contains(&format!(
+            "wordcraft (WordCraft): installed — {}",
+            fake_dir.join("wordcraft-cli").display()
+        )),
+        "artcraft-list shows wordcraft installed with its path: {list}"
+    );
+    assert!(
+        list.contains(&format!(
+            "figcraft (FigCraft): installed — {}",
+            fake_dir.join("figcraft-cli").display()
+        )),
+        "artcraft-list shows figcraft installed with its path: {list}"
+    );
+    assert!(
+        list.contains("photocraft (PhotoCraft): not installed"),
+        "artcraft-list shows an absent app as not installed: {list}"
+    );
+    assert!(
+        list.contains("2 of 17 ArtCraft apps installed."),
+        "artcraft-list counts the installed apps: {list}"
+    );
+    assert!(
+        list.contains("AppImage installs are not auto-detected"),
+        "artcraft-list names the AppImage limit: {list}"
+    );
+
+    // With no fake dir and a scrubbed PATH, the list still answers
+    // (all seventeen lines plus the count) instead of erroring.
+    let lines = run_session_cwd_env(&req_refs, &tmp, &[("PATH", "/usr/bin:/bin")]);
+    let list = response_for(&lines, 2);
+    assert!(
+        list.contains("\"isError\":false"),
+        "artcraft-list succeeds with nothing installed: {list}"
+    );
+    assert!(
+        list.contains("of 17 ArtCraft apps installed."),
+        "artcraft-list counts with nothing installed: {list}"
+    );
+    assert!(
+        list.contains("photocraft (PhotoCraft): not installed"),
+        "artcraft-list shows an absent app as not installed: {list}"
+    );
+
+    // Public mode: the list is a read, so it is allowed — unlike
+    // artcraft-open and artcraft-call, which are denied.
+    let lines = run_session_cwd_env_args(&req_refs, &tmp, &[], &["--public"]);
+    let list = response_for(&lines, 2);
+    assert!(
+        !list.contains("denied by policy"),
+        "artcraft-list is allowed on public: {list}"
+    );
+    assert!(
+        list.contains("\"isError\":false"),
+        "artcraft-list succeeds on public: {list}"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&fake_dir);
+}
+
+#[test]
 fn mcp_security_model_public_defaults() {
     // The security layer over stdio with --public: public-mode
     // defaults (reads allow, mutations ask, dangerous deny), the
@@ -2747,9 +2848,9 @@ fn mcp_security_model_public_defaults() {
         "policy op reports public mode: {}",
         response_for(&lines, 18)
     );
-    // The tool count is 55.
+    // The tool count is 56.
     assert!(
-        response_for(&lines, 19).contains("tools: 55"),
+        response_for(&lines, 19).contains("tools: 56"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );

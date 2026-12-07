@@ -96,13 +96,17 @@ fn classify(tool: &str) -> ToolClass {
         | "read" | "glob" | "grep" | "file-diff" | "task-status" | "session-search"
         | "memory-search" | "forge" | "mcp-events" | "mcp-resource" | "machine" | "skill"
         | "subagent" | "lsp" | "question" | "websearch" | "browser-read" | "browser-screenshot"
-        | "browser-close" => ToolClass::Read,
+        | "browser-close" | "artcraft-list" => ToolClass::Read,
         "write" | "edit" | "patch" | "artifact" | "plan" | "memory-retain" | "todo"
         | "scaffold" | "company_import" | "session-interrupt" => ToolClass::Mutate,
         // Explicit, not just the fall-through: `artcraft-open` spawns
         // a GUI process on the operator's screen and `artcraft-call`
         // forwards arbitrary upstream tools, including mutations, to
         // a local app — both are denied on a public deploy.
+        // `artcraft-list` is NOT in that group: it only probes the
+        // filesystem for the app binaries and spawns nothing — no GUI,
+        // no upstream call — so it is a read, allowed on a public
+        // deploy like any other read.
         "artcraft-open" | "artcraft-call" => ToolClass::Dangerous,
         _ => ToolClass::Dangerous,
     }
@@ -1154,6 +1158,9 @@ mod tests {
         // tools are denied on a public deploy.
         assert_eq!(p.verdict("artcraft-open"), Verdict::Deny);
         assert_eq!(p.verdict("artcraft-call"), Verdict::Deny);
+        // `artcraft-list` only probes for binaries and spawns
+        // nothing, so it is a read: allowed on a public deploy.
+        assert_eq!(p.verdict("artcraft-list"), Verdict::Allow);
         assert_eq!(p.verdict("security"), Verdict::Allow);
         // A tool nobody classified fails closed on public.
         assert_eq!(p.verdict("some-future-tool"), Verdict::Deny);
