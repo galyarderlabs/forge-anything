@@ -28,7 +28,7 @@ Nothing is silently missing.
 | Agents | `.agents/agents/*.md` via manifest | `agents/` in the plugin + `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` + config injection | `.github/agents/` project files | `/agent` command via `delegate_task` |
 | Commands | `.agents/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | none verified (via MCP + skills) | `.opencode/commands/` | extension `joinSession` | `ctx.register_command` |
 | Hooks | `hooks/hooks.json` | extension lifecycle (session_start bootstrap + context) | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
-| MCP | `.mcp.json` | OMP: root `mcp.json`; Pi: extension registers it | inline in plugin | `mcp.json` via manifest | `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
+| MCP | `.mcp.json` | OMP: root `mcp.json`; Pi: extension registers it | inline in plugin | `mcp.json` via manifest | root `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
 | CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same |
 
 The rule behind the table: where a harness has no native place for
@@ -141,7 +141,7 @@ Or search for "forge-anything" in the plugin marketplace. Delivers the skills, t
 agy plugin install https://github.com/galyarderlabs/forge-anything
 ```
 
-Delivers the skills, the agents (`.agents/agents/<slug>/agent.md`, workspace scope only, one directory per agent, the layout Antigravity's own docs give), the MCP server (`.antigravity-plugin/mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start). Commands reach Antigravity through the MCP (`read_command`) and the skills: no verified Antigravity project command path exists (the Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD), and the scaffold ships no command renders at all.
+Delivers the skills, the agents (`.agents/agents/<slug>/agent.md`, workspace scope only, one directory per agent, the layout Antigravity's own docs give), the MCP server (root `mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start). Commands reach Antigravity through the MCP (`read_command`) and the skills: no verified Antigravity project command path exists (the Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD), and the scaffold ships no command renders at all.
 
 ### OpenCode
 
@@ -231,7 +231,7 @@ The server carries 55 tools: the Forge 7 (`list_skills`, `read_skill`, `read_com
 - **Claude Code:** `.mcp.json` at the plugin root (the manifest pointed at it before the file existed; that dangling reference is fixed now).
 - **OMP:** `mcp.json` at the repo root, Agent Plugins 1.0.0 schema. **Pi:** the `.pi` extension registers the server with `pi.registerMcpServer()` (Pi ≥ 0.99.0); upstream Pi never reads a plugin's `mcp.json`, so `pi install` alone used to bring no MCP server.
 - **Cursor:** `mcp.json` through `.cursor-plugin/plugin.json`.
-- **Antigravity:** `.antigravity-plugin/mcp_config.json`.
+- **Antigravity:** root `mcp_config.json`.
 - **OpenCode:** the `mcp` block in `.opencode/opencode.json`.
 - **Codex:** inline `mcpServers` in `.codex-plugin/plugin.json`.
 - **Copilot CLI:** root `mcp.json` under the Agent Plugins 1.0.0 schema.
