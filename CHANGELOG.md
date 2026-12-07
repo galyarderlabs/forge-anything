@@ -2,6 +2,24 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.13.1] - 2026-12-07
+
+### Added
+
+- **A new MCP tool, `artcraft-list`.** It lists the 17 ArtCraft apps with installed or not installed, the CLI binary path when present, a count line, and a note about AppImage binaries. It probes only; it spawns nothing. The MCP server now has 56 tools.
+
+### Fixed
+
+- **The OpenCode plugin loads in OpenCode 2.x.** It was still the v1 format (a named export returning hooks), which 2.x does not run, and `package.json` had no entrypoint, so the install dropped the plugin file entirely. The plugin is now a default export of `{ id, setup }` with `main` and `exports` pointing at it, the bootstrap reads the skill from its post-4.10.0 path (`.agents/skills/`), and skills register one by one instead of by dead silo directories. The plugin also registers the `forge-anything` MCP server itself now, so every project gets it — before, the only declaration was the repo's own `opencode.json`, which applies only inside the repo directory. And the session context hook no longer crashes the chat: OpenCode 2.4.5 sends messages without `info`, and the unguarded read threw and aborted the request; the hook now guards every shape access and never throws.
+- **The session-start hook reads the bootstrap from the right path.** It pointed at the pre-4.10.0 `skills/` directory, so every Claude, Codex, and Antigravity session got an "Error reading bootstrap skill" instead of the Forge introduction.
+- **Antigravity connects the MCP server.** Its declaration lived in `.antigravity-plugin/mcp_config.json`, which Antigravity never reads; it now lives at the plugin root `mcp_config.json`, where working plugins keep theirs.
+- **OMP lists the 54 Forge agents and loads the extension.** The marketplace catalog is native now, the agents ship as a rendered `agents/` directory the plugin scan finds, and `package.json` declares the Pi extension so OMP loads it (bootstrap plus `/agent`).
+- **Pi registers the MCP server from its extension** and the stale 4.10.0 paths in it are fixed.
+- **Codex installs from the right marketplace name.** The docs install command named the marketplace wrong; it is `forge-anything-marketplace` now.
+- **Pi loads skills whose descriptions use YAML block scalars.** 25 skills write `description: >`, and the frontmatter parser registered the bare `>` marker; it now folds the block, and a new check in smoke-test CI fails on invalid frontmatter.
+- **Installing over a running binary works.** `install.sh` copied onto the running binary and failed with "Text file busy"; it now stages the new binary inside the install prefix and renames it into place.
+- **The playwright-pro plugin manifest is gone.** Its standalone `.claude-plugin/plugin.json` and `.mcp.json` are deleted; TestRail and BrowserStack are opt-in through `integrations/` instead.
+
 ## [4.13.0] - 2026-12-06
 
 ### Added
