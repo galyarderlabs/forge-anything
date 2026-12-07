@@ -27,6 +27,9 @@ function fakeCtx() {
         hooks[name] = callback;
       },
     },
+    mcp: {
+      async transform() {},
+    },
   };
 }
 

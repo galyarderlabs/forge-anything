@@ -11,14 +11,16 @@ const agentsDir = resolve(repoRoot, '.opencode/agents');
 const skillsDir = resolve(repoRoot, '.agents/skills');
 
 // Minimal stand-in for the OpenCode V2 plugin context: records what the
-// plugin registers through the agent/skill transforms and session hooks.
+// plugin registers through the agent/skill/mcp transforms and session hooks.
 function fakeCtx(seedAgents = {}) {
   const agents = { ...seedAgents };
   const skills = {};
+  const servers = {};
   const hooks = {};
   return {
     agents,
     skills,
+    servers,
     hooks,
     agent: {
       async transform(callback) {
@@ -58,6 +60,24 @@ function fakeCtx(seedAgents = {}) {
     session: {
       async hook(name, callback) {
         hooks[name] = callback;
+      },
+    },
+    mcp: {
+      async transform(callback) {
+        const editor = {
+          list: () => Object.entries(servers),
+          get: (name) => servers[name],
+          set: (name, config) => {
+            servers[name] = config;
+          },
+          update: (name, update) => {
+            if (servers[name]) update(servers[name]);
+          },
+          remove: (name) => {
+            delete servers[name];
+          },
+        };
+        callback(editor);
       },
     },
   };
@@ -176,6 +196,18 @@ test('setup registers every skill under .agents/skills', async () => {
     // may legitimately show a frontmatter example (writing-skills does).
     assert.ok(!skill.content.startsWith('---'), `${slug} body must not carry its frontmatter block`);
   }
+});
+
+test('setup registers the forge-anything MCP server', async () => {
+  const plugin = await loadPlugin();
+  const ctx = fakeCtx();
+  await plugin.setup(ctx);
+
+  const server = ctx.servers['forge-anything'];
+  assert.ok(server, 'forge-anything MCP server must be registered');
+  assert.equal(server.type, 'local', 'MCP server must be a local stdio server');
+  assert.deepEqual(server.command, ['forge-anything', 'mcp'], 'MCP server must run forge-anything mcp');
+  assert.equal(server.enabled, true, 'MCP server must be enabled');
 });
 
 test('setup registers the bootstrap context hook', async () => {
