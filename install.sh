@@ -132,7 +132,7 @@ fi
 say "Installing forge-anything ($VERSION) for $TARGET into $PREFIX"
 
 TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT INT TERM
+trap 'rm -rf "$TMPDIR"; [ -n "${STAGE:-}" ] && rm -f "$STAGE"' EXIT INT TERM
 
 # --- Download archive + checksums -------------------------------------------
 say "Downloading $BASE_URL/$ARCHIVE"
@@ -167,17 +167,28 @@ fi
 [ -f "$TMPDIR/$BINARY" ] || die "archive did not contain $BINARY"
 
 mkdir -p "$PREFIX"
+# Install by rename, not by copy: `cp` opens the destination for writing,
+# which the kernel refuses with ETXTBSY ("Text file busy") while the old
+# binary is still running (e.g. the MCP server under a harness). A rename
+# only swaps the directory entry, so the running process keeps the old inode
+# and the install succeeds. The staging file must live inside $PREFIX:
+# TMPDIR is usually /tmp, a different filesystem, and `mv` across
+# filesystems falls back to a copy — hitting the same ETXTBSY.
+STAGE="$PREFIX/.forge-anything.new.$$"
 if [ -w "$PREFIX" ]; then
-    cp "$TMPDIR/$BINARY" "$PREFIX/$BINARY"
+    cp "$TMPDIR/$BINARY" "$STAGE"
+    chmod +x "$STAGE"
+    mv -f "$STAGE" "$PREFIX/$BINARY"
 else
     if command -v sudo >/dev/null 2>&1; then
         say "$PREFIX is not writable; retrying with sudo"
-        sudo cp "$TMPDIR/$BINARY" "$PREFIX/$BINARY"
+        sudo cp "$TMPDIR/$BINARY" "$STAGE"
+        sudo chmod +x "$STAGE"
+        sudo mv -f "$STAGE" "$PREFIX/$BINARY"
     else
         die "$PREFIX is not writable; re-run with sudo or pass --prefix <writable-dir>"
     fi
 fi
-chmod +x "$PREFIX/$BINARY"
 
 INSTALLED_VERSION="$("$PREFIX/$BINARY" --version 2>/dev/null || echo "unknown")"
 say "Installed $INSTALLED_VERSION to $PREFIX/$BINARY"
