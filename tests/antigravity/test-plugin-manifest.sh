@@ -75,14 +75,54 @@ if not any(entry.get("path") == ".antigravity-plugin/plugin.json"
            for entry in version_config.get("files", [])):
     fail(".version-bump.json does not register .antigravity-plugin/plugin.json")
 
-# --- Bootstrap: agy lists each skill's description, and using-forge-anything's
-# description is what gets the model to load it at the start of a session.
-skill_md = (root / "skills" / "using-forge-anything" / "SKILL.md").read_text(encoding="utf-8")
+# --- Bootstrap: the SessionStart hook reads using-forge-anything from
+# .agents/skills/, and its description is what the model sees when the
+# skill is listed. The description must keep saying the skill is the
+# first thing to load in a session.
+skill_md = (root / ".agents" / "skills" / "using-forge-anything" / "SKILL.md").read_text(encoding="utf-8")
 frontmatter = re.match(r"---\n(.*?)\n---\n", skill_md, re.DOTALL)
 description = frontmatter and re.search(r"^description:(.*)$", frontmatter.group(1), re.MULTILINE)
 if not description or "Use when starting any conversation" not in description.group(1):
     fail("using-forge-anything description no longer says 'Use when starting any "
          "conversation'; Antigravity relies on it to bootstrap")
+
+# --- Antigravity commands are skills: sync-commands.py renders each of
+# the 30 commands as skills/<name>/SKILL.md, slash-invoked as /<name>.
+# agy has no commands primitive (official Plugins docs list five
+# components; commands are not one), and legacy .toml commands convert
+# to skills. The directory holds ONLY those renders.
+commands_dir = root / ".agents" / "commands"
+command_names = sorted(p.stem for p in commands_dir.glob("*.md"))
+skills_dir = root / "skills"
+skill_names = sorted(
+    p.name for p in skills_dir.iterdir() if p.is_dir()
+) if skills_dir.is_dir() else []
+if skill_names != command_names:
+    fail(f"skills/ holds {skill_names}, expected exactly the "
+         f"{len(command_names)} commands {command_names}")
+for name in command_names:
+    skill = (skills_dir / name / "SKILL.md").read_text(encoding="utf-8")
+    skill_fm = re.match(r"^---\n(.*?)\n---\n", skill, re.DOTALL)
+    if not skill_fm:
+        fail(f"skills/{name}/SKILL.md: missing frontmatter")
+    fm_name = re.search(r"^name:\s*(.+)$", skill_fm.group(1), re.MULTILINE)
+    fm_desc = re.search(r"^description:\s*\"(.*)\"$", skill_fm.group(1), re.MULTILINE)
+    if not fm_name or fm_name.group(1).strip() != name:
+        fail(f"skills/{name}/SKILL.md: frontmatter name must match the folder")
+    source_fm = re.match(
+        r"^---\n(.*?)\n---\n",
+        (commands_dir / f"{name}.md").read_text(encoding="utf-8"),
+        re.DOTALL,
+    )
+    source_desc = re.search(
+        r"^description:\s*(.+)$", source_fm.group(1), re.MULTILINE
+    ).group(1).strip().strip("\"'")
+    if not fm_desc or fm_desc.group(1) != source_desc:
+        fail(f"skills/{name}/SKILL.md: description must match the command source")
+# No .toml renders remain: no supported harness loads them.
+if list(commands_dir.glob("*.toml")):
+    fail(".agents/commands/ still has .toml renders; "
+         "sync-commands.py no longer generates them")
 
 # --- Plugin-level hooks: root hooks.json is the Antigravity SessionStart
 # hook. Antigravity loads a plugin's hooks.json from the plugin root (the
@@ -116,8 +156,8 @@ if command -v agy >/dev/null 2>&1; then
     || { echo "$output" >&2; echo "FAIL: agy plugin validate failed" >&2; exit 1; }
   grep -q '\[ok\]' <<<"$output" \
     || { echo "$output" >&2; echo "FAIL: agy plugin validate did not report [ok]" >&2; exit 1; }
-  grep -qE 'skills +: [0-9]+ processed' <<<"$output" \
-    || { echo "$output" >&2; echo "FAIL: agy found no skills" >&2; exit 1; }
+  grep -qE 'skills 30 ·|skills +: 30 processed' <<<"$output" \
+    || { echo "$output" >&2; echo "FAIL: agy found no skills (expected 30)" >&2; exit 1; }
 else
   echo "SKIP: agy not on PATH; not running agy plugin validate"
 fi

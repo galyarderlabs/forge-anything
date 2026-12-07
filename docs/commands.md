@@ -12,7 +12,7 @@ The source is `.agents/commands/*.md` (the Claude Code format). `scripts/sync-co
 - **Pi / OMP:** the extension registers each command with `registerCommand`.
 - **OpenCode:** the plugin registers each command with `ctx.command.transform` from `.opencode/commands/*.md`.
 - **Cursor:** `.cursor/commands/*.md`.
-- **Antigravity:** no verified project path (the Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD). Commands reach it through the MCP (`read_command`) and the skills.
+- **Antigravity:** `skills/<name>/SKILL.md` — one plugin skill per command, typed as `/<name>`. Antigravity has no commands primitive; plugin skills are the slash commands (its legacy `.toml` commands convert to skills at import). The `.toml` renders are gone: no supported harness loads them.
 - **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs`.
 - **Hermes:** the plugin registers each command with `ctx.register_command`.
 - **Codex:** no slash commands exist there (custom prompts are deprecated and local-only). Commands reach Codex through the MCP (`read_command`) and the skills.
