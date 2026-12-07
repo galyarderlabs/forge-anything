@@ -21,8 +21,16 @@ own native agent form from that one source:
                                  /plugins shows no ignored-folder
                                  warning)
   .cursor/agents/<slug>.md      Cursor (project subagents)
-  .opencode/agents/<slug>.md    OpenCode (mode: subagent; the plugin also
-                                 injects them as config.agents at runtime)
+  .opencode/agents/<slug>.md    OpenCode (mode: all; a subagent never
+                                 appears in the Agents list or the Tab
+                                 cycle — OpenCode only lets the session
+                                 pick agents whose mode is not subagent
+                                 (packages/core/src/agent.ts: selectable)
+                                 — so the Forge agents are mode all:
+                                 still @mentionable and delegatable as
+                                 subagents, and also listed and
+                                 Tab-switchable. The plugin injects them
+                                 at runtime through ctx.agent.transform)
   .codex/agents/<slug>.toml     Codex (name/description/developer_instructions)
   .pi/agents/<slug>.md          Pi / OMP (third-party subagent-extension
                                  path; the model reads the soul from here)
@@ -189,7 +197,7 @@ def render_opencode(agent: dict) -> str:
     return render_md(
         agent,
         f"description: {yaml_double_quoted(agent['description'])}\n"
-        f"mode: subagent\n",
+        f"mode: all\n",
     )
 
 

@@ -16,7 +16,7 @@ Add forge-anything to the `plugins` array in your `opencode.json` (global or pro
 
 Restart OpenCode. That's it  the plugin auto-installs and registers all skills.
 
-Verify by asking: "Tell me about your forge-anything"
+Verify agents by opening the Agents list (Tab cycles the primary agents) — all 54 Forge agents are listed there — or mention one directly: `@forge-ceo`. Verify skills by asking: "Tell me about your forge-anything"
 
 ## Usage
 
