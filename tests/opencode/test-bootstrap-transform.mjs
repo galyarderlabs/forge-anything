@@ -7,18 +7,39 @@ import test from 'node:test';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '../..');
 const pluginPath = resolve(repoRoot, '.opencode/plugins/forge-anything.js');
-const bootstrapPath = resolve(repoRoot, 'skills/using-forge-anything/SKILL.md');
+const bootstrapPath = resolve(repoRoot, '.agents/skills/using-forge-anything/SKILL.md');
 
-async function loadPlugin() {
-  const mod = await import(pathToFileURL(pluginPath).href + `?cachebust=${Date.now()}-${Math.random()}`);
-  const plugin = await mod.ForgeAnythingPlugin({ client: {}, directory: repoRoot });
-  return plugin;
+// Same minimal V2 context stand-in as test-plugin-agents.mjs: the setup
+// registers the bootstrap on the session `context` hook, and the tests
+// drive that hook with fake request events.
+function fakeCtx() {
+  const hooks = {};
+  return {
+    hooks,
+    agent: {
+      async transform() {},
+    },
+    skill: {
+      async transform() {},
+    },
+    session: {
+      async hook(name, callback) {
+        hooks[name] = callback;
+      },
+    },
+  };
 }
 
-function transformOf(plugin) {
-  const handler = plugin['experimental.chat.messages.transform'];
-  assert.equal(typeof handler, 'function', 'plugin must expose experimental.chat.messages.transform');
-  return handler;
+async function contextHook() {
+  const mod = await import(pathToFileURL(pluginPath).href + `?cachebust=${Date.now()}-${Math.random()}`);
+  const plugin = mod.default;
+  assert.equal(typeof plugin.id, 'string', 'plugin default export must have a string id');
+  assert.equal(typeof plugin.setup, 'function', 'plugin default export must have a setup function');
+  const ctx = fakeCtx();
+  await plugin.setup(ctx);
+  const hook = ctx.hooks.context;
+  assert.equal(typeof hook, 'function', 'plugin must register the session context hook');
+  return hook;
 }
 
 function userMessage(text) {
@@ -28,20 +49,19 @@ function userMessage(text) {
   };
 }
 
-function firstUserText(output) {
-  const firstUser = output.messages.find((m) => m.info.role === 'user');
+function firstUserText(event) {
+  const firstUser = event.messages.find((m) => m.info.role === 'user');
   return firstUser.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
 }
 
-test('transform prepends the bootstrap to the first user message', async () => {
-  const plugin = await loadPlugin();
-  const transform = transformOf(plugin);
-  const output = { messages: [userMessage('Let us make a react todo list')] };
+test('context hook prepends the bootstrap to the first user message', async () => {
+  const hook = await contextHook();
+  const event = { messages: [userMessage('Let us make a react todo list')] };
 
-  await transform({}, output);
+  await hook(event);
 
-  assert.equal(output.messages.length, 1);
-  const text = firstUserText(output);
+  assert.equal(event.messages.length, 1);
+  const text = firstUserText(event);
   assert.match(text, /You have Forge Anything/);
   assert.match(text, /EXTREMELY_IMPORTANT/);
   assert.match(text, /Let us make a react todo list/);
@@ -49,38 +69,35 @@ test('transform prepends the bootstrap to the first user message', async () => {
   assert.ok(text.indexOf('You have Forge Anything') < text.indexOf('Let us make a react todo list'));
 });
 
-test('transform does not inject twice on a second call', async () => {
-  const plugin = await loadPlugin();
-  const transform = transformOf(plugin);
-  const output = { messages: [userMessage('Let us make a react todo list')] };
+test('context hook does not inject twice on a second call', async () => {
+  const hook = await contextHook();
+  const event = { messages: [userMessage('Let us make a react todo list')] };
 
-  await transform({}, output);
-  const afterFirst = firstUserText(output);
-  await transform({}, output);
-  const afterSecond = firstUserText(output);
+  await hook(event);
+  const afterFirst = firstUserText(event);
+  await hook(event);
+  const afterSecond = firstUserText(event);
 
-  assert.equal(afterSecond, afterFirst, 'second transform must not duplicate the bootstrap');
+  assert.equal(afterSecond, afterFirst, 'second hook call must not duplicate the bootstrap');
   assert.equal((afterSecond.match(/You have Forge Anything/g) || []).length, 1);
 });
 
-test('transform leaves messages without a user prompt alone', async () => {
-  const plugin = await loadPlugin();
-  const transform = transformOf(plugin);
-  const output = { messages: [] };
-  await transform({}, output);
-  assert.equal(output.messages.length, 0);
+test('context hook leaves messages without a user prompt alone', async () => {
+  const hook = await contextHook();
+  const event = { messages: [] };
+  await hook(event);
+  assert.equal(event.messages.length, 0);
 
   const noParts = { messages: [{ info: { role: 'user' }, parts: [] }] };
-  await transform({}, noParts);
+  await hook(noParts);
   assert.equal(noParts.messages[0].parts.length, 0);
 });
 
 test('injected bootstrap is the using-forge-anything skill body', async () => {
-  const plugin = await loadPlugin();
-  const transform = transformOf(plugin);
-  const output = { messages: [userMessage('hello')] };
-  await transform({}, output);
-  const text = firstUserText(output);
+  const hook = await contextHook();
+  const event = { messages: [userMessage('hello')] };
+  await hook(event);
+  const text = firstUserText(event);
 
   const skill = await readFile(bootstrapPath, 'utf8');
   const body = skill.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
@@ -88,6 +105,7 @@ test('injected bootstrap is the using-forge-anything skill body', async () => {
   const probe = body.split('\n').find((line) => line.trim().length > 40);
   assert.ok(probe, 'skill body has no long line to probe with');
   assert.ok(text.includes(probe.trim()), 'injected bootstrap is not the skill body');
-  // Frontmatter must be stripped, not injected.
-  assert.doesNotMatch(text, /^description:/m);
+  // Frontmatter must be stripped, not injected: the name line from the
+  // frontmatter block must not appear in the injection.
+  assert.doesNotMatch(text, /name: using-forge-anything/);
 });

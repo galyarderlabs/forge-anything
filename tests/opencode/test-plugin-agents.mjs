@@ -8,55 +8,180 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '../..');
 const pluginPath = resolve(repoRoot, '.opencode/plugins/forge-anything.js');
 const agentsDir = resolve(repoRoot, '.opencode/agents');
+const skillsDir = resolve(repoRoot, '.agents/skills');
+
+// Minimal stand-in for the OpenCode V2 plugin context: records what the
+// plugin registers through the agent/skill transforms and session hooks.
+function fakeCtx(seedAgents = {}) {
+  const agents = { ...seedAgents };
+  const skills = {};
+  const hooks = {};
+  return {
+    agents,
+    skills,
+    hooks,
+    agent: {
+      async transform(callback) {
+        const editor = {
+          list: () => Object.values(agents),
+          get: (id) => agents[id],
+          default: () => {},
+          update(id, update) {
+            if (!agents[id]) agents[id] = {};
+            update(agents[id]);
+          },
+          remove: (id) => {
+            delete agents[id];
+          },
+        };
+        callback(editor);
+      },
+    },
+    skill: {
+      async transform(callback) {
+        const editor = {
+          list: () => Object.values(skills),
+          get: (id) => skills[id],
+          add: (skill) => {
+            skills[skill.id] = skill;
+          },
+          update: (id, update) => {
+            if (skills[id]) update(skills[id]);
+          },
+          remove: (id) => {
+            delete skills[id];
+          },
+        };
+        callback(editor);
+      },
+    },
+    session: {
+      async hook(name, callback) {
+        hooks[name] = callback;
+      },
+    },
+  };
+}
 
 async function loadPlugin() {
   const mod = await import(pathToFileURL(pluginPath).href + `?cachebust=${Date.now()}-${Math.random()}`);
-  const plugin = await mod.ForgeAnythingPlugin({ client: {}, directory: repoRoot });
+  const plugin = mod.default;
+  assert.equal(typeof plugin.id, 'string', 'plugin default export must have a string id');
+  assert.ok(plugin.id.length > 0, 'plugin id must not be empty');
+  assert.equal(typeof plugin.setup, 'function', 'plugin default export must have a setup function');
   return plugin;
 }
 
-test('config hook injects every rendered agent as a native subagent', async () => {
-  const plugin = await loadPlugin();
-  assert.equal(typeof plugin.config, 'function', 'plugin must expose config');
+async function skillSlugs() {
+  // Every SKILL.md under .agents/skills, including nested ones (8 under
+  // playwright-pro/skills/): the id is the directory path relative to
+  // .agents/skills with `/` as `-`.
+  const slugs = [];
+  const walk = async (dir, prefix) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        // A directory literally named `skills` is a layout container, not
+        // part of the skill's identity (same rule as the plugin).
+        const id = entry.name === 'skills' ? prefix : (prefix ? `${prefix}-${entry.name}` : entry.name);
+        await walk(resolve(dir, entry.name), id);
+      } else if (entry.name === 'SKILL.md' && prefix) {
+        slugs.push(prefix);
+      }
+    }
+  };
+  await walk(skillsDir, '');
+  return slugs.sort();
+}
 
-  const config = {};
-  await plugin.config(config);
+test('setup registers every rendered agent as a native subagent', async () => {
+  const plugin = await loadPlugin();
+  const ctx = fakeCtx();
+  await plugin.setup(ctx);
 
   const files = (await readdir(agentsDir)).filter((f) => f.endsWith('.md'));
   assert.ok(files.length === 54, `expected 54 agent renders, found ${files.length}`);
-  assert.ok(config.agents, 'config.agents must exist after the config hook');
-  assert.equal(Object.keys(config.agents).length, 54, 'every agent must be injected');
+  assert.equal(Object.keys(ctx.agents).length, 54, 'every agent must be registered');
 
   for (const file of files) {
     const slug = file.slice(0, -3);
-    const agent = config.agents[slug];
-    assert.ok(agent, `agent ${slug} missing from config.agents`);
+    const agent = ctx.agents[slug];
+    assert.ok(agent, `agent ${slug} missing from the agent domain`);
     assert.equal(agent.mode, 'subagent', `${slug} must be a subagent`);
     assert.ok(agent.description && agent.description.length > 20, `${slug} needs a description`);
     assert.match(agent.description, /Use when/, `${slug} description must say when to delegate`);
-    assert.ok(agent.prompt.includes('# SOUL'), `${slug} prompt must be the soul`);
+    assert.ok(agent.system.includes('# SOUL'), `${slug} system prompt must be the soul`);
   }
 });
 
-test('config hook keeps pre-existing agents and skills paths', async () => {
+test('setup keeps pre-existing agents', async () => {
   const plugin = await loadPlugin();
-  const config = {
-    agents: { custom: { description: 'mine', mode: 'subagent', prompt: 'do it' } },
-    skills: { paths: ['/already/there'] },
-  };
-  await plugin.config(config);
+  const ctx = fakeCtx({ custom: { description: 'mine', mode: 'subagent', system: 'do it' } });
+  await plugin.setup(ctx);
 
-  assert.equal(config.agents.custom.description, 'mine', 'pre-existing agent must survive');
-  assert.ok(config.agents.research, 'rendered agents must be added alongside');
-  assert.ok(config.skills.paths.includes('/already/there'), 'pre-existing skill path must survive');
+  assert.equal(ctx.agents.custom.description, 'mine', 'pre-existing agent must survive');
+  assert.ok(ctx.agents.research, 'rendered agents must be added alongside');
 });
 
-test('injected agent prompt matches the rendered file body', async () => {
+test('registered agent system matches the rendered file body', async () => {
   const plugin = await loadPlugin();
-  const config = {};
-  await plugin.config(config);
+  const ctx = fakeCtx();
+  await plugin.setup(ctx);
 
   const rendered = await readFile(resolve(agentsDir, 'research.md'), 'utf8');
   const body = rendered.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
-  assert.equal(config.agents.research.prompt, body, 'research prompt is the rendered body');
+  assert.equal(ctx.agents.research.system, body, 'research system is the rendered body');
+});
+
+test('setup registers every skill under .agents/skills', async () => {
+  const plugin = await loadPlugin();
+  const ctx = fakeCtx();
+  await plugin.setup(ctx);
+
+  const slugs = await skillSlugs();
+  assert.ok(slugs.length > 100, `expected the skill library, found ${slugs.length}`);
+  assert.equal(
+    Object.keys(ctx.skills).length,
+    slugs.length,
+    'every skill must be registered exactly once'
+  );
+
+  const bootstrap = ctx.skills['using-forge-anything'];
+  assert.ok(bootstrap, 'using-forge-anything must be registered');
+  assert.equal(bootstrap.name, 'using-forge-anything');
+  assert.ok(bootstrap.description.length > 20, 'bootstrap skill needs a description');
+  assert.equal(bootstrap.path, resolve(skillsDir, 'using-forge-anything', 'SKILL.md'));
+  assert.match(bootstrap.content, /operating protocols/, 'skill body must be registered');
+
+  // A folded block-scalar description (`description: >`) must register
+  // as the folded text, not the bare `>` marker.
+  const companyCreator = ctx.skills['company-creator'];
+  assert.ok(companyCreator, 'company-creator must be registered');
+  assert.match(companyCreator.description, /Create agent company packages/, 'folded description must be unfolded');
+  assert.doesNotMatch(companyCreator.description, /^>$/, 'description must not be the block marker');
+
+  // A nested skill registers under its path-derived id.
+  const testrail = ctx.skills['playwright-pro-testrail'];
+  assert.ok(testrail, 'nested playwright-pro-testrail must be registered');
+  assert.equal(testrail.name, 'testrail');
+  assert.equal(testrail.path, resolve(skillsDir, 'playwright-pro/skills/testrail/SKILL.md'));
+
+  for (const slug of slugs) {
+    const skill = ctx.skills[slug];
+    assert.ok(skill, `skill ${slug} missing from the skill domain`);
+    assert.equal(skill.id, slug, `${slug} id must be its directory name`);
+    assert.ok(skill.description.length > 10, `${slug} needs a description`);
+    assert.ok(skill.path.endsWith('/SKILL.md'), `${slug} path must be its SKILL.md`);
+    assert.ok(skill.content.length > 0, `${slug} needs a body`);
+    // The leading frontmatter block must be stripped; the body itself
+    // may legitimately show a frontmatter example (writing-skills does).
+    assert.ok(!skill.content.startsWith('---'), `${slug} body must not carry its frontmatter block`);
+  }
+});
+
+test('setup registers the bootstrap context hook', async () => {
+  const plugin = await loadPlugin();
+  const ctx = fakeCtx();
+  await plugin.setup(ctx);
+
+  assert.equal(typeof ctx.hooks.context, 'function', 'plugin must register the session context hook');
 });
