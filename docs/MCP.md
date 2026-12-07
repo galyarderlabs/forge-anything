@@ -186,7 +186,7 @@ user scope and the copy built into the binary. Add
 `"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (55)
+## The tools (56)
 
 Four groups. The Forge tools read the repo itself; the OpenCode tools
 are the general coding-agent set; the last twenty-four are the Forge additions
@@ -271,6 +271,7 @@ on top of that set.
 | `skills-search` | Search skills by a word or phrase (literal substring, not regex) over the skill name, description, and SKILL.md body. Name matches rank first, then description, then body. Returns a JSON array of `name`, `description`, `matched_in`, `excerpt`. Needs `query`. |
 | `artcraft-open` | Open an ArtCraft app on the screen (FigCraft, WordCraft, and the other Crafting Apps): checks the app is installed, then spawns its GUI. Only works when the server runs on the same machine as the screen. Needs `app`. See [ArtCraft apps](#artcraft-apps). |
 | `artcraft-call` | Call one tool on an ArtCraft app's own MCP server: forwards the call to `<app>-cli mcp` over stdio and returns its result. The server is spawned on first use per app and reused. `attach` drives the running app instead of a headless server (only FigCraft, LightCraft, CADCraft, DesignCraft, and GridCraft have an attach mode). Needs `app`, `tool`. See [ArtCraft apps](#artcraft-apps). |
+| `artcraft-list` | List the 17 ArtCraft apps with installed or not, one line each: which ones `artcraft-call` can reach. No arguments. Installed means the app's CLI binary was found; AppImage installs are not auto-detected. Spawns nothing. See [ArtCraft apps](#artcraft-apps). |
 
 ## ArtCraft apps
 
@@ -316,9 +317,17 @@ the agent opens the app itself and designs visibly in it.
   (headless root, or attach) and reused; a dead server is
   respawned on the next call. One call per app runs at a time.
   `timeout` defaults to 30 seconds (max 60).
+- `artcraft-list` lists the 17 apps with installed or not, one line
+  each (`<slug> (<Name>): installed — <path>` or `not installed`),
+  plus a count line. It probes the CLI binary — the one
+  `artcraft-call` needs — through the same lookup the other two
+  tools use, so the answer matches exactly what a call would find.
+  It spawns nothing and takes no arguments.
 - Both tools are `Dangerous` in the security layer: denied on a
   public deploy, allowed in local mode. They only work when the
   server runs on the same machine as the screen and the app.
+  `artcraft-list` is a read instead: it only probes for binaries,
+  so it is allowed on a public deploy like any other read.
 - `FORGE_ARTCRAFT_CLI_DIR` is a directory searched first for the
   app binaries, for nonstandard installs (and for the mock server
   in the tests).
@@ -499,7 +508,7 @@ printf '%s\n' \
 ```
 
 The reply to id 2 carries a `tools` array. Count the `"name"` entries
-in it: **55**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+in it: **56**. The end-to-end tests in `crates/forge/tests/mcp.rs`
 drive the same session (initialize, tools/list, a call for every tool,
 ping, an unknown method, a notification) and must pass with 0 failures:
 

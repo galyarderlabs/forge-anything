@@ -248,7 +248,7 @@ What it checks:
 3. `gitkeep`: the three `.agents/*/.gitkeep` files exist in it.
 4. `http-health`: GET /health answers with no token (status ok, the
    binary's version).
-5. `http-tools-list`: POST /mcp `tools/list` returns 55 tools.
+5. `http-tools-list`: POST /mcp `tools/list` returns 56 tools.
 6. `company-package`: the minimal Lean Dev Shop example is written
    (COMPANY.md plus one agent and one skill).
 7. `http-company-import`: POST /mcp `company_import` imports it into
@@ -296,11 +296,11 @@ forge-anything deploy --domain mcp.example.com
 # anyone with it can call the MCP, and the MCP can read and write
 # files and run shell commands, so do not publish the URL.
 
-# check the public URL answers over HTTPS: 55 tools
+# check the public URL answers over HTTPS: 56 tools
 # (use the token deploy printed)
 curl -s https://mcp.example.com/mcp -H "Authorization: Bearer <your-token>" -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -o '"name":"[^"]*"' | wc -l
-# prints: 55
+# prints: 56
 ```
 
 If you want image/video generation on the deployed server, pass the
@@ -338,7 +338,7 @@ failure cases are in [docs/CHATBOT.md](CHATBOT.md).
 ## How the pieces connect
 
 1. **Forge Anything** provides the agents, skills, commands, and workflow.
-2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server over HTTP (`forge-anything mcp --http`, always behind a bearer token). `forge-anything deploy` puts that same server on the internet through your own Cloudflare account. The MCP server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so it serves the full library from any working directory and a project's own skills override the global ones; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only pins the repo scope to a different checkout. The full MCP reference, with all 55 tools and step-by-step install, is in [docs/MCP.md](MCP.md). The full command reference, with every subcommand and its flags, is in [docs/CLI.md](CLI.md).
+2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server over HTTP (`forge-anything mcp --http`, always behind a bearer token). `forge-anything deploy` puts that same server on the internet through your own Cloudflare account. The MCP server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so it serves the full library from any working directory and a project's own skills override the global ones; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only pins the repo scope to a different checkout. The full MCP reference, with all 56 tools and step-by-step install, is in [docs/MCP.md](MCP.md). The full command reference, with every subcommand and its flags, is in [docs/CLI.md](CLI.md).
 3. **Your harness plugin** loads the skills, commands, and MCP server into the agent you already use.
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.
