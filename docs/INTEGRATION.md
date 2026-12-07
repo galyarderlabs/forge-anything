@@ -27,8 +27,8 @@ Nothing is silently missing.
 | Skills | `.claude/skills/` | `.omp/skills/`, `.agents/skills/` | `.agents/skills/` | `.agents/skills/`, `.cursor/skills/` | `.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/` | native loader |
 | Agents | `.agents/agents/*.md` via manifest | `agents/` in the plugin + `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` (mode all) + `ctx.agent.transform` | `.github/agents/` project files | `/agent` command via `delegate_task` |
 | Commands | `.agents/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | `skills/<name>/SKILL.md` (typed as `/<name>`) | `.opencode/commands/` via `ctx.command.transform` | extension `joinSession` | `ctx.register_command` |
-| Hooks | `hooks/hooks.json` | extension lifecycle (session_start bootstrap + context) | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
-| MCP | `.mcp.json` | OMP: root `mcp.json`; Pi: extension registers it | inline in plugin | `mcp.json` via manifest | root `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
+| Hooks | `hooks/hooks.json` | extension lifecycle (session_start bootstrap + context) | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` + `post_compaction` (bootstrap re-injection) |
+| MCP | `.mcp.json` | OMP: root `mcp.json`; Pi: extension registers it | inline in plugin | `mcp.json` via manifest | root `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a — plugin only; add the server by hand (see Hermes) |
 | CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same |
 
 The rule behind the table: where a harness has no native place for
@@ -172,7 +172,31 @@ Install Forge Anything as a Hermes plugin from this repository:
 hermes plugins install galyarderlabs/forge-anything --enable
 ```
 
-Restart any active Hermes sessions after installing. The plugin registers the skills with Hermes' native skill loader, registers every Forge command as a native Hermes slash command, and injects the `using-forge-anything` bootstrap on the first turn via the `pre_llm_call` hook. Agents run through the `/agent` command: `/agent <slug> <goal>` spawns that Forge agent as a native subagent via `delegate_task`, reading its soul and memory from `.agents/agents/<slug>/`. Note: Hermes has no post-compaction hook, so a very long session that compacts over its first turn loses the bootstrap - start a fresh session if skills stop triggering.
+Restart any active Hermes sessions after installing. The plugin registers the skills with Hermes' native skill loader, registers every Forge command as a native Hermes slash command, and injects the `using-forge-anything` bootstrap on the first turn via the `pre_llm_call` hook. Agents run through the `/agent` command: bare `/agent` lists the Forge agents, and `/agent <slug> <goal>` spawns that Forge agent as a native subagent via `delegate_task`, reading its soul and memory from `.agents/agents/<slug>/`. A session that compacts over its first turn gets the bootstrap re-injected on the next turn (the `post_compaction` hook arms it, `pre_llm_call` delivers it); on a Hermes build that predates that hook, a compacted session still loses the bootstrap — start a fresh session if skills stop triggering.
+
+**Start with these.** A fresh install faces 181 skills and 30 commands with no map. This starter set is a proposal, not a verdict — twenty commands that cover the loop end to end:
+
+- Run it like a company: `/ceo`, `/cfo`, `/cmo`, `/coo`, `/cto`
+- Build something: `/plan`, `/research`, `/build-fix`, `/tdd`, `/e2e`, `/review`, `/ship`, `/release`, `/deploy`
+- Keep it healthy: `/finops`, `/triage`, `/docs`, `/seo`, `/marketing`, `/legal`
+
+**The 56 MCP tools are not part of this plugin.** Installing the plugin gives you the skills, the commands, and the bootstrap — it does not give you the Forge Anything MCP server. The server lives in the `forge-anything` binary, not in the plugin. To add it, install the CLI first:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
+forge-anything --version
+```
+
+then add the server to `~/.hermes/config.yaml` under `mcp_servers`:
+
+```yaml
+mcp_servers:
+  forge-anything:
+    command: "forge-anything"
+    args: ["mcp"]
+```
+
+Restart Hermes after both steps. The full MCP reference, with all 56 tools, is in [docs/MCP.md](MCP.md).
 
 ## Skills only (no harness plugin)
 
