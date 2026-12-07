@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.13.2] - 2026-12-07
+
+### Fixed
+
+- **The 4.13.1 binary reported version 4.13.0.** The release bumped `package.json` but not `crates/forge/Cargo.toml`, and an installed binary reports the crate version it was built with. This release ships the same changes as 4.13.1 with the crate version corrected, so `forge-anything --version` reports 4.13.2.
+
 ## [4.13.1] - 2026-12-07
 
 ### Added
