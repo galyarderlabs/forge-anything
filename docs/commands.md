@@ -10,7 +10,7 @@ The source is `.agents/commands/*.md` (the Claude Code format). `scripts/sync-co
 
 - **Claude Code:** `.agents/commands/*.md` via `.claude-plugin/plugin.json`.
 - **Pi / OMP:** the extension registers each command with `registerCommand`.
-- **OpenCode:** `.opencode/commands/*.md`.
+- **OpenCode:** the plugin registers each command with `ctx.command.transform` from `.opencode/commands/*.md`.
 - **Cursor:** `.cursor/commands/*.md`.
 - **Antigravity:** no verified project path (the Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD). Commands reach it through the MCP (`read_command`) and the skills.
 - **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs`.

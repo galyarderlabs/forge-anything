@@ -30,6 +30,9 @@ function fakeCtx() {
     mcp: {
       async transform() {},
     },
+    command: {
+      async transform() {},
+    },
   };
 }
 

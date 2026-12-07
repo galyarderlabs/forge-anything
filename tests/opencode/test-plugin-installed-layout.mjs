@@ -43,6 +43,11 @@ function fakeCtx() {
         callback({ list: () => [], get: () => undefined, set: () => {}, update: () => {}, remove: () => {} });
       },
     },
+    command: {
+      async transform(callback) {
+        callback({ add: () => {} });
+      },
+    },
     session: {
       async hook() {},
     },

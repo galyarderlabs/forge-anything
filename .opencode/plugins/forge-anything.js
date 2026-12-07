@@ -19,6 +19,12 @@
  *   looks, even though the transform registered them. Mode `all`
  *   keeps them @mentionable and delegatable as subagents and also
  *   lists them and makes them Tab-switchable;
+ * - registers the 30 rendered commands (.opencode/commands/*.md) as
+ *   native OpenCode slash commands via `ctx.command.transform`:
+ *   OpenCode reads file commands only from config-entry directories
+ *   (project/global `.opencode/commands/`), never from inside an
+ *   installed plugin package, so the files alone never registered
+ *   (#244);
  * - registers every skill under `.agents/skills` via
  *   `ctx.skill.transform` (V2 has no skills-paths API, so the V1 silo
  *   path injection becomes one registration per skill);
@@ -178,6 +184,43 @@ const getSkills = () => {
   return skills;
 };
 
+// Same shape as OpenCode's own built-in command plugin
+// (packages/core/src/plugin/command.ts: append): substitute the typed
+// arguments where the template asks for them; when a template has no
+// $ARGUMENTS placeholder, append the arguments after it instead of
+// dropping them.
+const appendArguments = (template, input) => {
+  const value = input.trim();
+  if (template.includes('$ARGUMENTS')) return template.replaceAll('$ARGUMENTS', () => value);
+  return [template, value].filter(Boolean).join('\n\n');
+};
+
+const getCommands = () => {
+  // Commands ship as .opencode/commands/*.md, rendered from
+  // .agents/commands/*.md by scripts/sync-commands.py. OpenCode reads
+  // file commands only from config-entry directories (project/global
+  // .opencode/commands/), never from inside an installed plugin
+  // package (packages/core/src/config/plugin/command.ts:
+  // sourceDirectories + loadDirectory) — so the plugin must register
+  // them through ctx.command.transform, or they never appear (#244).
+  const commandsDir = path.join(repoRoot, '.opencode', 'commands');
+  if (!fs.existsSync(commandsDir)) return [];
+  const commands = [];
+  for (const file of fs.readdirSync(commandsDir).sort()) {
+    if (!file.endsWith('.md')) continue;
+    const { frontmatter, content } = extractAndStripFrontmatter(
+      fs.readFileSync(path.join(commandsDir, file), 'utf8')
+    );
+    if (!frontmatter.description) continue;
+    commands.push({
+      name: file.slice(0, -3),
+      description: frontmatter.description,
+      template: content.trim(),
+    });
+  }
+  return commands;
+};
+
 // The V1 messages transform, unchanged: prepend the bootstrap to the
 // first user message, exactly once. The V2 `context` hook receives one
 // mutable event instead of separate input/output objects. Not every
@@ -205,6 +248,7 @@ export default {
     const bootstrap = getBootstrapContent();
     const agents = getAgents();
     const skills = getSkills();
+    const commands = getCommands();
 
     // Agents on the agent domain. editor.update creates the agent when
     // the id is new, so this both adds and overrides. Mode `all`: the
@@ -225,6 +269,33 @@ export default {
     await ctx.skill.transform((editor) => {
       for (const skill of skills) {
         editor.add(skill);
+      }
+    });
+
+    // Commands on the command domain. editor.add is the only method the
+    // command editor has (packages/core/src/command.ts: CommandEditor);
+    // there is no update/remove/list. execute returns the
+    // ctx.session.prompt call: the Promise adapter
+    // (packages/plugin/src/promise/adapter.ts: command.transform)
+    // wraps the returned Promise into an Effect, so returning the
+    // prompt call directly is the documented shape
+    // (opencode.ai/docs/build/plugins/server). The template's
+    // $ARGUMENTS placeholder takes the typed arguments; a template
+    // without it gets the arguments appended instead (same as
+    // OpenCode's own built-in commands).
+    await ctx.command.transform((editor) => {
+      for (const cmd of commands) {
+        editor.add({
+          name: cmd.name,
+          description: cmd.description,
+          execute: (input) =>
+            ctx.session.prompt({
+              ...input.prompt,
+              sessionID: input.sessionID,
+              text: appendArguments(cmd.template, input.prompt.text ?? ''),
+              delivery: input.delivery,
+            }),
+        });
       }
     });
 

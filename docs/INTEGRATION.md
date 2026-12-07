@@ -26,7 +26,7 @@ Nothing is silently missing.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Skills | `.claude/skills/` | `.omp/skills/`, `.agents/skills/` | `.agents/skills/` | `.agents/skills/`, `.cursor/skills/` | `.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/` | native loader |
 | Agents | `.agents/agents/*.md` via manifest | `agents/` in the plugin + `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` (mode all) + `ctx.agent.transform` | `.github/agents/` project files | `/agent` command via `delegate_task` |
-| Commands | `.agents/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | none verified (via MCP + skills) | `.opencode/commands/` | extension `joinSession` | `ctx.register_command` |
+| Commands | `.agents/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | none verified (via MCP + skills) | `.opencode/commands/` via `ctx.command.transform` | extension `joinSession` | `ctx.register_command` |
 | Hooks | `hooks/hooks.json` | extension lifecycle (session_start bootstrap + context) | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` |
 | MCP | `.mcp.json` | OMP: root `mcp.json`; Pi: extension registers it | inline in plugin | `mcp.json` via manifest | root `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a, native plugin |
 | CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same |
@@ -153,7 +153,7 @@ Add forge-anything to the `plugins` array in your `opencode.json` (global or pro
 }
 ```
 
-Restart OpenCode. The plugin auto-installs and registers all skills, all agents (mode `all` through `ctx.agent.transform`, rendered from `.opencode/agents/*.md`), and the MCP server, and the commands live in `.opencode/commands/*.md`. Full instructions: `.opencode/INSTALL.md`.
+Restart OpenCode. The plugin auto-installs and registers all skills, all agents (mode `all` through `ctx.agent.transform`, rendered from `.opencode/agents/*.md`), and the MCP server, and the commands are registered by the plugin through `ctx.command.transform` (from `.opencode/commands/*.md` — OpenCode never scans an installed plugin package's command directory, so the files alone register nothing). Full instructions: `.opencode/INSTALL.md`.
 
 ### GitHub Copilot CLI
 
@@ -200,7 +200,7 @@ The repository is organized into 17 departments. Skills and agents live flat so 
 
 - **Claude Code:** `.agents/commands/*.md`, wired through `.claude-plugin/plugin.json`.
 - **Pi / OMP:** `.pi/extensions/forge-anything.ts` reads `.agents/commands/rendered.json` and registers each command with `registerCommand`.
-- **OpenCode:** `.opencode/commands/*.md`, frontmatter plus the body as the prompt template.
+- **OpenCode:** the plugin registers each command with `ctx.command.transform` from `.opencode/commands/*.md` (frontmatter description plus the body as the prompt template, `$ARGUMENTS` substituted).
 - **Cursor:** `.cursor/commands/*.md`, plain prompt files.
 - **Antigravity:** no verified project path. The Gemini CLI lineage reads `.gemini/commands/*.toml`; Antigravity's own command format is TBD, so Forge commands reach it through the MCP (`read_command`) and the skills. The scaffold ships no command renders at all (the renders live in the repo for the plugin).
 - **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs` reads `.agents/commands/rendered.json` and registers each command with the extension SDK.
