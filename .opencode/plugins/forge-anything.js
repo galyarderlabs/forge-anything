@@ -15,6 +15,10 @@
  * - registers every skill under `.agents/skills` via
  *   `ctx.skill.transform` (V2 has no skills-paths API, so the V1 silo
  *   path injection becomes one registration per skill);
+ * - registers the forge-anything MCP server via `ctx.mcp.transform`
+ *   (plugins manage MCP servers only through transforms — the server
+ *   used to live only in .opencode/opencode.json, which applies solely
+ *   inside the repo directory, so other projects got no MCP);
  * - injects the using-forge-anything bootstrap into the first user
  *   message via `ctx.session.hook("context")` (the V1
  *   `experimental.chat.messages.transform` hook). Only `context`: title,
@@ -203,6 +207,19 @@ export default {
       for (const skill of skills) {
         editor.add(skill);
       }
+    });
+
+    // MCP server on the mcp domain. Same config as
+    // .opencode/opencode.json (local `forge-anything mcp`, enabled), but
+    // registered by the plugin so every project gets it, not only the
+    // repo directory the opencode.json lives in. `editor.set` adds or
+    // replaces the server; OpenCode reconciles the connection from it.
+    await ctx.mcp.transform((editor) => {
+      editor.set('forge-anything', {
+        type: 'local',
+        command: ['forge-anything', 'mcp'],
+        enabled: true,
+      });
     });
 
     // Bootstrap on the session domain, before every agent model request.
