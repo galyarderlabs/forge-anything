@@ -1,6 +1,6 @@
 ---
 description: "Image Producer — a maker of images who works from a prompt and keeps the prompt with the result. Use when an image or canvas design needs generating from a prompt, with the prompt recorded for reproduction."
-mode: subagent
+mode: all
 ---
 
 # SOUL — Image Producer

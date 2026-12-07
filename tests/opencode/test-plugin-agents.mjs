@@ -113,7 +113,7 @@ async function skillSlugs() {
   return slugs.sort();
 }
 
-test('setup registers every rendered agent as a native subagent', async () => {
+test('setup registers every rendered agent as a native agent (mode all)', async () => {
   const plugin = await loadPlugin();
   const ctx = fakeCtx();
   await plugin.setup(ctx);
@@ -126,10 +126,29 @@ test('setup registers every rendered agent as a native subagent', async () => {
     const slug = file.slice(0, -3);
     const agent = ctx.agents[slug];
     assert.ok(agent, `agent ${slug} missing from the agent domain`);
-    assert.equal(agent.mode, 'subagent', `${slug} must be a subagent`);
+    // Mode all, not subagent: OpenCode's selectable rule excludes mode
+    // subagent from the Agents list and the Tab cycle, so subagent
+    // registered fine but never showed up. Mode all keeps the agent
+    // @mentionable and delegatable and also lists it.
+    assert.equal(agent.mode, 'all', `${slug} must be mode all to be listed`);
     assert.ok(agent.description && agent.description.length > 20, `${slug} needs a description`);
     assert.match(agent.description, /Use when/, `${slug} description must say when to delegate`);
     assert.ok(agent.system.includes('# SOUL'), `${slug} system prompt must be the soul`);
+  }
+});
+
+test('registered agents pass OpenCode\'s selectable rule', async () => {
+  const plugin = await loadPlugin();
+  const ctx = fakeCtx();
+  await plugin.setup(ctx);
+
+  // The upstream rule, packages/core/src/agent.ts: an agent is pickable
+  // as the session agent only when mode !== 'subagent' and not hidden.
+  // This test pins the exact rule that made mode subagent invisible.
+  const selectable = (agent) => agent && agent.mode !== 'subagent' && !agent.hidden;
+  assert.equal(Object.keys(ctx.agents).length, 54, 'every agent must be registered');
+  for (const [slug, agent] of Object.entries(ctx.agents)) {
+    assert.ok(selectable(agent), `${slug} must be selectable in the Agents list`);
   }
 });
 

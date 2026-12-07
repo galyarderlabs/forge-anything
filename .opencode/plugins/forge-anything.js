@@ -11,7 +11,14 @@
  *
  * What it does, ported from the V1 implementation:
  * - registers the 54 rendered agents (.opencode/agents/*.md) as native
- *   OpenCode subagents via `ctx.agent.transform` (the V1 `config` hook);
+ *   OpenCode agents via `ctx.agent.transform` (the V1 `config` hook),
+ *   with `mode: "all"`: a `subagent` never appears in the Agents list
+ *   or the Tab cycle — OpenCode only lets the session pick agents whose
+ *   mode is not `subagent` (packages/core/src/agent.ts: `selectable`)
+ *   — so mode `subagent` made all 54 invisible where the operator
+ *   looks, even though the transform registered them. Mode `all`
+ *   keeps them @mentionable and delegatable as subagents and also
+ *   lists them and makes them Tab-switchable;
  * - registers every skill under `.agents/skills` via
  *   `ctx.skill.transform` (V2 has no skills-paths API, so the V1 silo
  *   path injection becomes one registration per skill);
@@ -107,8 +114,11 @@ ${toolMapping}
 const getAgents = () => {
   // Agents ship as .opencode/agents/*.md, rendered from agents/*/SOUL.md
   // by scripts/sync-agents.py. The plugin injects them as native
-  // OpenCode subagents, the same way Claude Code reads
-  // .claude/agents/ through its plugin manifest.
+  // OpenCode agents, the same way Claude Code reads
+  // .claude/agents/ through its plugin manifest. Mode is `all`, not
+  // `subagent`: OpenCode's `selectable` rule (packages/core/src/agent.ts)
+  // excludes mode `subagent` from the Agents list and the Tab cycle, so
+  // `subagent` registered fine but never showed up.
   const agentsDir = path.join(repoRoot, '.opencode', 'agents');
   if (!fs.existsSync(agentsDir)) return {};
   const agents = {};
@@ -118,10 +128,10 @@ const getAgents = () => {
     const { frontmatter, content } = extractAndStripFrontmatter(
       fs.readFileSync(path.join(agentsDir, file), 'utf8')
     );
-    if (!frontmatter.description || frontmatter.mode !== 'subagent') continue;
+    if (!frontmatter.description || frontmatter.mode !== 'all') continue;
     agents[slug] = {
       description: frontmatter.description,
-      mode: 'subagent',
+      mode: 'all',
       prompt: content.trim(),
     };
   }
@@ -197,12 +207,15 @@ export default {
     const skills = getSkills();
 
     // Agents on the agent domain. editor.update creates the agent when
-    // the id is new, so this both adds and overrides.
+    // the id is new, so this both adds and overrides. Mode `all`: the
+    // agent stays @mentionable and delegatable as a subagent, and also
+    // appears in the Agents list and the Tab cycle (mode `subagent`
+    // never does — see getAgents above).
     await ctx.agent.transform((editor) => {
       for (const [slug, agent] of Object.entries(agents)) {
         editor.update(slug, (draft) => {
           draft.description = agent.description;
-          draft.mode = 'subagent';
+          draft.mode = 'all';
           draft.system = agent.prompt;
         });
       }

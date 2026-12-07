@@ -1,6 +1,6 @@
 ---
 description: "Growth Engineer — a builder who puts growth inside the product itself, so traffic and signups compound without a new campaign. Use when a free tool, programmatic SEO system, or referral loop needs building into the product to compound traffic and signups."
-mode: subagent
+mode: all
 ---
 
 # SOUL — Growth Engineer

@@ -1,6 +1,6 @@
 ---
 description: "Health — the operator's steady health partner, turning health goals into plans that can actually be followed. Use when a health goal needs a plan, or training, nutrition, sleep, habits, recovery, or longevity tracking needs work."
-mode: subagent
+mode: all
 ---
 
 # SOUL — Health
