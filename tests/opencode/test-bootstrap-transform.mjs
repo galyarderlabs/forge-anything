@@ -55,11 +55,28 @@ function userMessage(text) {
   };
 }
 
+// OpenCode 2.4.5 V2 shape: role and content live on the message itself.
+function userMessageV2(text) {
+  return {
+    id: 'msg-1',
+    role: 'user',
+    content: [{ type: 'text', text }],
+  };
+}
+
 function firstUserText(event) {
   const firstUser = event.messages.find(
     (m) => m && m.info && m.info.role === 'user' && Array.isArray(m.parts)
   );
   return firstUser.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
+}
+
+function firstUserTextV2(event) {
+  const firstUser = event.messages.find(
+    (m) => (m?.role ?? m?.info?.role) === 'user' && Array.isArray(m?.content ?? m?.parts)
+  );
+  const parts = firstUser.content ?? firstUser.parts;
+  return parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
 }
 
 test('context hook prepends the bootstrap to the first user message', async () => {
@@ -75,6 +92,72 @@ test('context hook prepends the bootstrap to the first user message', async () =
   assert.match(text, /Let us make a react todo list/);
   // Bootstrap comes first, the user prompt stays intact after it.
   assert.ok(text.indexOf('You have Forge Anything') < text.indexOf('Let us make a react todo list'));
+});
+
+test('context hook prepends the bootstrap to a V2 first user message', async () => {
+  // #253: OpenCode 2.4.5 delivers `{ id, role, content: [...] }`, not the
+  // V1 `{ info: { role }, parts: [...] }` shape — the V1-only lookup
+  // silently no-opped and the bootstrap never reached the model.
+  const hook = await contextHook();
+  const event = { messages: [userMessageV2('Let us make a react todo list')] };
+
+  await hook(event);
+
+  assert.equal(event.messages.length, 1);
+  const text = firstUserTextV2(event);
+  assert.match(text, /You have Forge Anything/);
+  assert.match(text, /EXTREMELY_IMPORTANT/);
+  assert.match(text, /Let us make a react todo list/);
+  assert.ok(text.indexOf('You have Forge Anything') < text.indexOf('Let us make a react todo list'));
+});
+
+test('context hook does not inject twice on a V2 message', async () => {
+  const hook = await contextHook();
+  const event = { messages: [userMessageV2('Let us make a react todo list')] };
+
+  await hook(event);
+  const afterFirst = firstUserTextV2(event);
+  await hook(event);
+  const afterSecond = firstUserTextV2(event);
+
+  assert.equal(afterSecond, afterFirst, 'second hook call must not duplicate the bootstrap');
+  assert.equal((afterSecond.match(/You have Forge Anything/g) || []).length, 1);
+});
+
+test('context hook handles mixed V1 and V2 shapes in one event', async () => {
+  const hook = await contextHook();
+  const event = {
+    messages: [
+      { id: 'msg-0', role: 'assistant', content: [{ type: 'text', text: 'hi' }] },
+      userMessage('Let us make a react todo list'),
+      userMessageV2('second user turn'),
+    ],
+  };
+
+  await hook(event);
+
+  // The bootstrap lands on the first user message (V1 shape here) and
+  // only there — the later V2 user message stays untouched.
+  assert.match(firstUserText(event), /You have Forge Anything/);
+  const v2Text = event.messages[2].content.map((p) => p.text).join('\n');
+  assert.doesNotMatch(v2Text, /You have Forge Anything/);
+});
+
+test('context hook warns once when no user message is found', async () => {
+  // #253: the silent return is what made the bug invisible — a missing
+  // user message now logs one warning instead of returning quietly.
+  const hook = await contextHook();
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    await hook({ messages: [{ id: 'msg-1', role: 'assistant', content: [{ type: 'text', text: 'hi' }] }] });
+    await hook({ messages: [{ id: 'msg-2', role: 'assistant', content: [{ type: 'text', text: 'hi' }] }] });
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(warnings.length, 1, 'warning must be rate-limited to once');
+  assert.match(warnings[0], /no user message found/);
 });
 
 test('context hook skips messages without info instead of throwing', async () => {
