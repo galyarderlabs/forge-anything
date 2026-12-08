@@ -978,7 +978,7 @@ fn write_fake_launchctl(dir: &Path) {
 fn write_fake_schtasks(dir: &Path) {
     write_file(
         &dir.join("schtasks"),
-        "#!/bin/bash\necho \"$@\" >> \"$FAKE_LOG\"\ncase \"$1\" in\n/?) exit 0;;\n/query)\n  if [ \"$FAKE_SCHTASKS_STATE\" = \"missing\" ]; then echo \"ERROR: The system cannot find the file specified.\" >&2; exit 1; fi\n  echo \"TaskName: $3\"\n  echo \"Status: $FAKE_SCHTASKS_STATE\"\n  exit 0;;\n/create|/run|/end|/delete) exit 0;;\nesac\nexit 0\n",
+        "#!/bin/bash\necho \"$@\" >> \"$FAKE_LOG\"\n# A stateful run (FAKE_SCHTASKS_STATEFUL=1) models a real task: /end\n# stops it, /run starts it, and /query reports the stored state, so\n# a restart (stop, then start) can be tested. Without it, /query\n# always answers from FAKE_SCHTASKS_STATE and a restart's start step\n# looks like a no-op. The state is one file per task ($3 is the name\n# for /query, /run, and /end).\nSTATE_FILE=\"${FAKE_LOG%.log}.schtasks-state-$3\"\ncase \"$1\" in\n/?) exit 0;;\n/query)\n  S=\"$FAKE_SCHTASKS_STATE\"\n  if [ -n \"$FAKE_SCHTASKS_STATEFUL\" ] && [ -f \"$STATE_FILE\" ]; then S=\"$(cat \"$STATE_FILE\")\"; fi\n  if [ \"$S\" = \"missing\" ]; then echo \"ERROR: The system cannot find the file specified.\" >&2; exit 1; fi\n  echo \"TaskName: $3\"\n  echo \"Status: $S\"\n  exit 0;;\n/create) exit 0;;\n/run) [ -n \"$FAKE_SCHTASKS_STATEFUL\" ] && echo \"Running\" > \"$STATE_FILE\"; exit 0;;\n/end) [ -n \"$FAKE_SCHTASKS_STATEFUL\" ] && echo \"Ready\" > \"$STATE_FILE\"; exit 0;;\n/delete) exit 0;;\nesac\nexit 0\n",
     );
     #[cfg(unix)]
     {
@@ -1527,6 +1527,227 @@ fn lifecycle_schtasks_fake_e2e() {
     assert_eq!(out.status.code(), Some(1), "start with no tasks exits 1");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("not installed as a service"), "{err}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn lifecycle_launchd_restart_restarts_running_services() {
+    let tmp = lifecycle_tmp("launchd-restart");
+    let fakes = tmp.join("bin");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_launchctl(&fakes);
+    write_deploy_state(&tmp);
+    let agents = tmp.join("home").join("Library").join("LaunchAgents");
+    fs::create_dir_all(&agents).expect("create agents dir");
+    fs::write(agents.join("io.galyarderlabs.forge-anything-mcp.plist"), "")
+        .expect("write mcp plist");
+    fs::write(
+        agents.join("io.galyarderlabs.forge-anything-mcp-tunnel.plist"),
+        "",
+    )
+    .expect("write tunnel plist");
+    let log = fake_log(&tmp);
+    let log_str = log.to_str().unwrap();
+    let backend = [("FORGE_SERVICE_BACKEND", "launchd"), ("FAKE_LOG", log_str)];
+
+    // restart: both jobs running, so kickstart restarts both.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[backend[0], backend[1], ("FAKE_LAUNCHCTL_STATE", "running")],
+        &["restart"],
+    );
+    assert!(
+        out.status.success(),
+        "restart exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("restarted the MCP server service"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("restarted the Tunnel service"), "{stdout}");
+    assert!(stdout.contains("https://mcp.example.com/mcp"), "{stdout}");
+    let logged = read_fake_log(&tmp);
+    let lines: Vec<&str> = logged.lines().collect();
+    let pos = |needle: &str| {
+        lines
+            .iter()
+            .position(|l| *l == needle)
+            .unwrap_or_else(|| panic!("{needle} logged: {logged}"))
+    };
+    assert!(
+        pos("kickstart -k gui/501 io.galyarderlabs.forge-anything-mcp")
+            < pos("kickstart -k gui/501 io.galyarderlabs.forge-anything-mcp-tunnel"),
+        "restart kickstarts MCP, then the tunnel: {logged}"
+    );
+
+    // restart: kickstart fails (job not loaded), bootstrap loads it.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[
+            backend[0],
+            backend[1],
+            ("FAKE_LAUNCHCTL_STATE", "running"),
+            ("FAKE_KICKSTART_EXIT", "1"),
+        ],
+        &["restart"],
+    );
+    assert!(
+        out.status.success(),
+        "restart falls back to bootstrap: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let logged = read_fake_log(&tmp);
+    assert!(logged.contains("bootstrap gui/501"), "{logged}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn lifecycle_launchd_restart_starts_stopped_services() {
+    let tmp = lifecycle_tmp("launchd-restart-stopped");
+    let fakes = tmp.join("bin");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_launchctl(&fakes);
+    write_deploy_state(&tmp);
+    let agents = tmp.join("home").join("Library").join("LaunchAgents");
+    fs::create_dir_all(&agents).expect("create agents dir");
+    fs::write(agents.join("io.galyarderlabs.forge-anything-mcp.plist"), "")
+        .expect("write mcp plist");
+    fs::write(
+        agents.join("io.galyarderlabs.forge-anything-mcp-tunnel.plist"),
+        "",
+    )
+    .expect("write tunnel plist");
+    let log = fake_log(&tmp);
+    let log_str = log.to_str().unwrap();
+    let backend = [("FORGE_SERVICE_BACKEND", "launchd"), ("FAKE_LOG", log_str)];
+
+    // restart: both jobs stopped, so kickstart starts them.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[backend[0], backend[1], ("FAKE_LAUNCHCTL_STATE", "stopped")],
+        &["restart"],
+    );
+    assert!(
+        out.status.success(),
+        "restart exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("started the MCP server service"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("started the Tunnel service"), "{stdout}");
+    let logged = read_fake_log(&tmp);
+    assert!(
+        logged.contains("kickstart -k gui/501 io.galyarderlabs.forge-anything-mcp"),
+        "{logged}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn lifecycle_schtasks_restart_restarts_running_services() {
+    let tmp = lifecycle_tmp("schtasks-restart");
+    let fakes = tmp.join("bin");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_schtasks(&fakes);
+    write_deploy_state(&tmp);
+    let log = fake_log(&tmp);
+    let log_str = log.to_str().unwrap();
+    let backend = [("FORGE_SERVICE_BACKEND", "schtasks"), ("FAKE_LOG", log_str)];
+
+    // restart: both tasks running, so both are stopped, then started.
+    // The stateful fake models the transition, so the start step is
+    // not skipped as a no-op.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[
+            backend[0],
+            backend[1],
+            ("FAKE_SCHTASKS_STATE", "Running"),
+            ("FAKE_SCHTASKS_STATEFUL", "1"),
+        ],
+        &["restart"],
+    );
+    assert!(
+        out.status.success(),
+        "restart exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("restarted the MCP server service"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("restarted the Tunnel service"), "{stdout}");
+    let logged = read_fake_log(&tmp);
+    let lines: Vec<&str> = logged.lines().collect();
+    let pos = |needle: &str| {
+        lines
+            .iter()
+            .position(|l| *l == needle)
+            .unwrap_or_else(|| panic!("{needle} logged: {logged}"))
+    };
+    // Task Scheduler has no restart: stop, then start, per service.
+    let end_mcp = pos("/end /tn Forge Anything MCP");
+    let run_mcp = pos("/run /tn Forge Anything MCP");
+    let end_tunnel = pos("/end /tn Forge Anything MCP Tunnel");
+    let run_tunnel = pos("/run /tn Forge Anything MCP Tunnel");
+    assert!(
+        end_mcp < run_mcp && run_mcp < end_tunnel && end_tunnel < run_tunnel,
+        "restart stops and starts MCP, then the tunnel: {logged}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn lifecycle_schtasks_restart_starts_stopped_services() {
+    let tmp = lifecycle_tmp("schtasks-restart-stopped");
+    let fakes = tmp.join("bin");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_schtasks(&fakes);
+    write_deploy_state(&tmp);
+    let log = fake_log(&tmp);
+    let log_str = log.to_str().unwrap();
+    let backend = [("FORGE_SERVICE_BACKEND", "schtasks"), ("FAKE_LOG", log_str)];
+
+    // restart: both tasks stopped, so nothing is stopped and both
+    // are started.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[
+            backend[0],
+            backend[1],
+            ("FAKE_SCHTASKS_STATE", "Ready"),
+            ("FAKE_SCHTASKS_STATEFUL", "1"),
+        ],
+        &["restart"],
+    );
+    assert!(
+        out.status.success(),
+        "restart exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("started the MCP server service"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("started the Tunnel service"), "{stdout}");
+    let logged = read_fake_log(&tmp);
+    assert!(logged.contains("/run /tn Forge Anything MCP"), "{logged}");
+    assert!(
+        !logged.lines().any(|l| l.starts_with("/end ")),
+        "no stop calls for stopped tasks: {logged}"
+    );
     let _ = fs::remove_dir_all(&tmp);
 }
 
