@@ -632,10 +632,11 @@ fn watch_children((mut mcp, mut tunnel): (Child, Child)) -> ExitCode {
 }
 
 /// The cloudflared config for one deploy: route the hostname to the
-/// local MCP server, and answer 404 for anything else. The
-/// `cloudflared` login path adds the tunnel's credentials file, so
-/// `cloudflared tunnel run` needs no token argument; the API path
-/// leaves it out and passes the token instead.
+/// local MCP server, and answer 404 for anything else. The login path
+/// adds the tunnel's credentials file, so `cloudflared tunnel run`
+/// needs no token argument. A deploy made before the API path was
+/// removed has no credentials file and runs the tunnel with its saved
+/// token instead.
 fn cloudflared_config(
     tunnel_id: &str,
     hostname: &str,
@@ -828,8 +829,9 @@ fn route_dns_cli(cloudflared: &str, tunnel_id: &str, hostname: &str) -> Result<(
 }
 
 /// The env file for one deploy: the tokens the services read. Mode
-/// 0600; the MCP token is always there, the tunnel token only on the
-/// API path (the `cloudflared` login path uses the credentials file).
+/// 0600; the MCP token is always there, the tunnel token only for a
+/// deploy made before the API path was removed (new deploys run the
+/// tunnel from its credentials file).
 fn env_path(name: &str) -> Result<PathBuf, String> {
     Ok(config_dir()?.join(format!("deploy-{name}.env")))
 }
@@ -931,8 +933,8 @@ fn now_unix() -> u64 {
 
 /// The deploy state: tunnel, hostname, and both tokens. Saved under the
 /// user's config dir, mode 0600, never in the repo. `tunnel_token` is
-/// set on the API path only; the `cloudflared` login path runs the
-/// tunnel from its credentials file instead.
+/// only set for a deploy made before the API path was removed; new
+/// deploys run the tunnel from its credentials file instead.
 pub(crate) struct DeployState {
     tunnel_id: String,
     tunnel_name: String,
