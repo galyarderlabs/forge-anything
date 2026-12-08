@@ -162,15 +162,7 @@ forge-anything deploy --domain <host> [OPTIONS]
 | `--name <name>` | `forge-anything-mcp` | Tunnel and deploy name |
 | `--port <n>` | `8931` | Local MCP port |
 | `--host <addr>` | `127.0.0.1` | Local MCP listen address |
-| `--api-token <t>` | `CLOUDFLARE_API_TOKEN` | Cloudflare API token; without it, deploy uses the cloudflared login (browser opens once) instead |
-| `--account-id <id>` | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID; only used with `--api-token` |
 | `--cloudflared <p>` | `cloudflared` | cloudflared binary |
-| `--image-api-key <k>` | `FORGE_IMAGE_API_KEY` | API key for image-generate on the deployed server |
-| `--image-api-base <u>` | `FORGE_IMAGE_API_BASE` | Base URL for image-generate |
-| `--image-model <m>` | `FORGE_IMAGE_MODEL` | Model for image-generate |
-| `--video-api-key <k>` | `FORGE_VIDEO_API_KEY` | API key for video-generate on the deployed server |
-| `--video-api-base <u>` | `FORGE_VIDEO_API_BASE` | Base URL for video-generate |
-| `--video-model <m>` | `FORGE_VIDEO_MODEL` | Model for video-generate |
 | `--service` | on when a service backend is available | Install the services for this OS (see below) |
 | `--no-service` | off | Run the MCP server and the tunnel in the foreground instead (Ctrl-C stops both) |
 | `--force` | off | Recreate the bearer token and redo the tunnel and DNS even when a saved deploy exists |

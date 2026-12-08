@@ -585,6 +585,7 @@ fn deploy_help_and_dry_run() {
     assert!(text.contains("systemctl --user enable --now"), "{text}");
     assert!(text.contains("forge-anything-mcp-tunnel"), "{text}");
     assert!(!text.contains("CLOUDFLARE_API_TOKEN"), "{text}");
+    assert!(!text.contains("api-token"), "{text}");
     // The MCP service is told the public URL, so the OAuth metadata it
     // advertises is the deployed hostname, not the local address.
     assert!(
@@ -592,23 +593,19 @@ fn deploy_help_and_dry_run() {
         "{text}"
     );
 
-    // With an API token, the dry run shows the API plan instead.
-    let dry_api = run_forge(&[
-        "deploy",
-        "--dry-run",
-        "--domain",
-        "mcp.example.com",
+    // The removed flags fail loudly: there is no API path to fall back
+    // to, and no deploy flag for image/video keys (saved config only).
+    for flag in [
         "--api-token",
-        "tok",
         "--account-id",
-        "acc",
-    ]);
-    assert_eq!(dry_api.status.code(), Some(0));
-    let text = String::from_utf8_lossy(&dry_api.stdout);
-    assert!(text.contains("cfd_tunnel"), "{text}");
-    assert!(text.contains("dns_records"), "{text}");
-    assert!(text.contains("<redacted>"), "{text}");
-    assert!(!text.contains("tunnel login"), "{text}");
+        "--image-api-key",
+        "--video-api-key",
+    ] {
+        let rejected = run_forge(&["deploy", "--domain", "mcp.example.com", flag, "x"]);
+        assert_ne!(rejected.status.code(), Some(0));
+        let err = String::from_utf8_lossy(&rejected.stderr);
+        assert!(err.contains("unknown option"), "{err}");
+    }
 }
 
 #[test]
