@@ -51,23 +51,14 @@ The command:
 5. Saves everything to
    `~/.config/forge-anything/deploy-<name>.json` (mode 0600),
    writes the cloudflared config to
-   `~/.config/forge-anything/cloudflared-<name>.yml`, and the tokens
-   to `~/.config/forge-anything/deploy-<name>.env` (mode 0600).
-   The env file also carries the image/video keys, from the
-   `--image-api-key` / `--video-api-key` (and `--image-api-base`,
-   `--image-model`, `--video-api-base`, `--video-model`) flags, or
-   from the variables set in the shell you deploy from
-   (`FORGE_IMAGE_API_KEY`, `FORGE_IMAGE_API_BASE`,
-   `FORGE_IMAGE_MODEL`, `FORGE_VIDEO_API_KEY`,
-   `FORGE_VIDEO_API_BASE`, `FORGE_VIDEO_MODEL`; a flag beats the
-   matching variable). A service does not inherit your
-   shell, so without this the deployed server's `image-generate` /
-   `video-generate` would report not configured. `deploy --dry-run`
-   says which ones it found (names only, never values). To change
-   them later, edit the env file and restart the MCP service
-   (`forge-anything stop && forge-anything start`), or set them
-   (flags or shell) and redeploy. The full image/video reference is
-   in `docs/MCP.md`.
+   `~/.config/forge-anything/cloudflared-<name>.yml`, and the bearer
+   token to `~/.config/forge-anything/deploy-<name>.env` (mode 0600).
+   The env file holds only the token: image/video generation on the
+   deployed server reads the same saved config as a local run, so
+   set the keys once with `forge-anything config set` (see
+   [docs/QUICK_START.md](QUICK_START.md), phase 5) and the deployed
+   server picks them up. Nothing is passed at deploy time. The full
+   image/video reference is in `docs/MCP.md`.
 6. Installs and starts two services for this OS (the MCP server
    and the tunnel), so the MCP keeps running after the terminal
    closes and across reboots. See "Manage the services" below for
@@ -222,27 +213,13 @@ OAuth metadata advertises the right address (`deploy` does this for
 you). Without it, the base is derived from each request's Host
 header. See [docs/MCP.md](MCP.md).
 
-## The API path (only when you already have a token)
-
-When a Cloudflare API token and account ID are given (flags or
-`CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`), `deploy` uses
-the API instead of the `cloudflared` login: it creates the tunnel,
-its token, and the DNS record over the API, and runs the tunnel with
-the token from the env file. The token needs Account: **Cloudflare
-Tunnel: Edit** and Zone: **DNS: Edit** on the zone holding the
-hostname (create it at
-<https://dash.cloudflare.com/profile/api-tokens>). This path exists
-for scripts and machines that already have a token; the login path
-above is the default.
-
 ## Troubleshooting
 
 - **`cloudflared` is not on PATH.** Install it from the link above,
   then run `deploy` again.
 - **Not logged in, and no terminal.** The login needs a browser, so
   a non-interactive run cannot do it. Run
-  `cloudflared tunnel login` once in a terminal first, or pass
-  `--api-token` and `--account-id` (see "The API path").
+  `cloudflared tunnel login` once in a terminal first.
 - **Cloudflare rejected the saved login.** `deploy` refreshes the
   login once and retries. If it still fails, run
   `cloudflared tunnel login` yourself and try again.
@@ -255,9 +232,6 @@ above is the default.
   the Cloudflare dashboard first.
 - **The port is in use.** Another server already listens on the MCP
   port (default 8931). Pass `--port <other>` to `deploy`.
-- **The API path: Cloudflare API error (403).** The token lacks one
-  of the two permissions, or the zone is on a different account.
-  Check the token at the link above.
 - **The API path: no Cloudflare zone holds the hostname.** The
   domain is not on your Cloudflare account, or the token cannot see
   its zone.

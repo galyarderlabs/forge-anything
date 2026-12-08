@@ -12,9 +12,8 @@
 //!
 //! 1. Cloudflare login, once: `cloudflared tunnel login` opens the
 //!    browser and stores the certificate in `~/.cloudflared/cert.pem`.
-//!    No API token is typed or exported; `--api-token` and
-//!    `--account-id` (or their `CLOUDFLARE_*` variables) switch to the
-//!    API path instead, for users who already have a token.
+//!    No API token is typed or exported anywhere: Cloudflare auth is
+//!    the browser login, only.
 //! 2. Finds the named tunnel, or creates it (`cloudflared tunnel
 //!    create`, reusing the saved one by name).
 //! 3. Points the hostname at the tunnel (`cloudflared tunnel route
@@ -50,7 +49,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CF_API: &str = "https://api.cloudflare.com/client/v4";
 const CF_INSTALL_URL: &str =
     "https://developers.cloudflare.com/cloudflare-one/connections/connect/downloads/";
 
@@ -86,18 +84,10 @@ struct DeployArgs {
     name: String,
     port: u16,
     host: String,
-    api_token: Option<String>,
-    account_id: Option<String>,
     cloudflared: String,
     force: bool,
     dry_run: bool,
     service: ServiceMode,
-    image_key: Option<String>,
-    image_base: Option<String>,
-    image_model: Option<String>,
-    video_key: Option<String>,
-    video_base: Option<String>,
-    video_model: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
@@ -107,18 +97,10 @@ fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
         name: "forge-anything-mcp".to_string(),
         port: DEFAULT_PORT,
         host: "127.0.0.1".to_string(),
-        api_token: None,
-        account_id: None,
         cloudflared: "cloudflared".to_string(),
         force: false,
         dry_run: false,
         service: ServiceMode::Auto,
-        image_key: None,
-        image_base: None,
-        image_model: None,
-        video_key: None,
-        video_base: None,
-        video_model: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -145,41 +127,9 @@ fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
                 i += 1;
                 parsed.host = take_string(args, i, "--host")?;
             }
-            "--api-token" => {
-                i += 1;
-                parsed.api_token = Some(take_string(args, i, "--api-token")?);
-            }
-            "--account-id" => {
-                i += 1;
-                parsed.account_id = Some(take_string(args, i, "--account-id")?);
-            }
             "--cloudflared" => {
                 i += 1;
                 parsed.cloudflared = take_string(args, i, "--cloudflared")?;
-            }
-            "--image-api-key" => {
-                i += 1;
-                parsed.image_key = Some(take_string(args, i, "--image-api-key")?);
-            }
-            "--image-api-base" => {
-                i += 1;
-                parsed.image_base = Some(take_string(args, i, "--image-api-base")?);
-            }
-            "--image-model" => {
-                i += 1;
-                parsed.image_model = Some(take_string(args, i, "--image-model")?);
-            }
-            "--video-api-key" => {
-                i += 1;
-                parsed.video_key = Some(take_string(args, i, "--video-api-key")?);
-            }
-            "--video-api-base" => {
-                i += 1;
-                parsed.video_base = Some(take_string(args, i, "--video-api-base")?);
-            }
-            "--video-model" => {
-                i += 1;
-                parsed.video_model = Some(take_string(args, i, "--video-model")?);
             }
             _ if arg.starts_with("--domain=") => {
                 parsed.domain = arg.trim_start_matches("--domain=").to_string();
@@ -196,32 +146,8 @@ fn parse_args(args: &[String]) -> Result<DeployArgs, String> {
             _ if arg.starts_with("--host=") => {
                 parsed.host = arg.trim_start_matches("--host=").to_string();
             }
-            _ if arg.starts_with("--api-token=") => {
-                parsed.api_token = Some(arg.trim_start_matches("--api-token=").to_string());
-            }
-            _ if arg.starts_with("--account-id=") => {
-                parsed.account_id = Some(arg.trim_start_matches("--account-id=").to_string());
-            }
             _ if arg.starts_with("--cloudflared=") => {
                 parsed.cloudflared = arg.trim_start_matches("--cloudflared=").to_string();
-            }
-            _ if arg.starts_with("--image-api-key=") => {
-                parsed.image_key = Some(arg.trim_start_matches("--image-api-key=").to_string());
-            }
-            _ if arg.starts_with("--image-api-base=") => {
-                parsed.image_base = Some(arg.trim_start_matches("--image-api-base=").to_string());
-            }
-            _ if arg.starts_with("--image-model=") => {
-                parsed.image_model = Some(arg.trim_start_matches("--image-model=").to_string());
-            }
-            _ if arg.starts_with("--video-api-key=") => {
-                parsed.video_key = Some(arg.trim_start_matches("--video-api-key=").to_string());
-            }
-            _ if arg.starts_with("--video-api-base=") => {
-                parsed.video_base = Some(arg.trim_start_matches("--video-api-base=").to_string());
-            }
-            _ if arg.starts_with("--video-model=") => {
-                parsed.video_model = Some(arg.trim_start_matches("--video-model=").to_string());
             }
             _ if arg.starts_with('-') => {
                 return Err(format!("unknown option '{arg}' (see --help)"));
@@ -276,40 +202,6 @@ pub(crate) fn sanitize_name(name: &str) -> Result<String, String> {
     Ok(cleaned)
 }
 
-/// How Cloudflare is reached: an API token the operator already has,
-/// or the `cloudflared` login (browser once, no token typed).
-enum CfCreds {
-    Api { token: String, account_id: String },
-    Cloudflared,
-}
-
-/// An API token plus an account ID, from flags or the environment,
-/// means the API path. Anything less than both is an error, so a
-/// half-configured token never silently falls through to the login
-/// path. No token at all means the `cloudflared` login path.
-fn resolve_creds(args: &DeployArgs) -> Result<CfCreds, String> {
-    let token = args
-        .api_token
-        .clone()
-        .or_else(|| env::var("CLOUDFLARE_API_TOKEN").ok())
-        .filter(|t| !t.trim().is_empty());
-    let account = args
-        .account_id
-        .clone()
-        .or_else(|| env::var("CLOUDFLARE_ACCOUNT_ID").ok())
-        .filter(|t| !t.trim().is_empty());
-    match (token, account) {
-        (Some(token), Some(account_id)) => Ok(CfCreds::Api { token, account_id }),
-        (None, None) => Ok(CfCreds::Cloudflared),
-        (Some(_), None) => Err(
-            "a Cloudflare API token was given but no account ID: pass --account-id <id> or set CLOUDFLARE_ACCOUNT_ID (or drop the token and let deploy use the cloudflared login instead)".to_string(),
-        ),
-        (None, Some(_)) => Err(
-            "a Cloudflare account ID was given but no API token: pass --api-token <token> or set CLOUDFLARE_API_TOKEN (or drop the account ID and let deploy use the cloudflared login instead)".to_string(),
-        ),
-    }
-}
-
 fn run_deploy(args: &DeployArgs) -> ExitCode {
     // A dry run prints the whole plan and needs no credentials, no
     // cloudflared, and no saved deploy.
@@ -317,13 +209,6 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
         print_dry_run(args);
         return ExitCode::from(0);
     }
-    let creds = match resolve_creds(args) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("forge-anything deploy: {e}");
-            return ExitCode::from(1);
-        }
-    };
 
     // The state file holds the tunnel and the tokens, so a second run
     // reuses them instead of creating a new tunnel and a new key.
@@ -379,68 +264,44 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
             return ExitCode::from(1);
         }
         mcp_token = generate_token();
-        match &creds {
-            CfCreds::Api { token, account_id } => {
-                match create_tunnel(token, account_id, &args.name) {
-                    Ok(id) => tunnel_id = id,
-                    Err(e) => {
-                        eprintln!("forge-anything deploy: cannot create the tunnel: {e}");
-                        return ExitCode::from(1);
-                    }
-                }
-                match create_tunnel_token(token, account_id, &tunnel_id) {
-                    Ok(t) => tunnel_token = Some(t),
-                    Err(e) => {
-                        eprintln!("forge-anything deploy: cannot create the tunnel token: {e}");
-                        return ExitCode::from(1);
-                    }
-                }
-                match ensure_dns(token, &args.domain, &tunnel_id) {
-                    Ok(()) => {}
-                    Err(e) => {
-                        eprintln!("forge-anything deploy: cannot set the DNS record: {e}");
-                        return ExitCode::from(1);
-                    }
-                }
+        // Cloudflare auth is the browser login, only: no API token
+        // path exists, so a token sitting in the shell can never
+        // silently take over the login flow.
+        if let Err(e) = ensure_cloudflared_login(&args.cloudflared) {
+            eprintln!("forge-anything deploy: {e}");
+            return ExitCode::from(1);
+        }
+        match find_or_create_tunnel_cli(&args.cloudflared, &args.name) {
+            Ok(id) => tunnel_id = id,
+            Err(e) => {
+                eprintln!("forge-anything deploy: cannot create the tunnel: {e}");
+                return ExitCode::from(1);
             }
-            CfCreds::Cloudflared => {
-                if let Err(e) = ensure_cloudflared_login(&args.cloudflared) {
-                    eprintln!("forge-anything deploy: {e}");
-                    return ExitCode::from(1);
-                }
-                match find_or_create_tunnel_cli(&args.cloudflared, &args.name) {
-                    Ok(id) => tunnel_id = id,
-                    Err(e) => {
-                        eprintln!("forge-anything deploy: cannot create the tunnel: {e}");
-                        return ExitCode::from(1);
-                    }
-                }
-                match route_dns_cli(&args.cloudflared, &tunnel_id, &args.domain) {
-                    Ok(()) => {}
-                    Err(e) => {
-                        eprintln!("forge-anything deploy: cannot set the DNS record: {e}");
-                        return ExitCode::from(1);
-                    }
-                }
-                tunnel_token = None;
-                let creds_file = match cloudflared_credentials_path(&tunnel_id) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        eprintln!("forge-anything deploy: {e}");
-                        return ExitCode::from(1);
-                    }
-                };
-                if !creds_file.exists() {
-                    eprintln!(
-                        "forge-anything deploy: the tunnel credentials file {} is missing; recreate the tunnel with:\n  {} tunnel delete {} && forge-anything deploy --domain {}",
-                        creds_file.display(),
-                        args.cloudflared,
-                        args.name,
-                        args.domain
-                    );
-                    return ExitCode::from(1);
-                }
+        }
+        match route_dns_cli(&args.cloudflared, &tunnel_id, &args.domain) {
+            Ok(()) => {}
+            Err(e) => {
+                eprintln!("forge-anything deploy: cannot set the DNS record: {e}");
+                return ExitCode::from(1);
             }
+        }
+        tunnel_token = None;
+        let creds_file = match cloudflared_credentials_path(&tunnel_id) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("forge-anything deploy: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        if !creds_file.exists() {
+            eprintln!(
+                "forge-anything deploy: the tunnel credentials file {} is missing; recreate the tunnel with:\n  {} tunnel delete {} && forge-anything deploy --domain {}",
+                creds_file.display(),
+                args.cloudflared,
+                args.name,
+                args.domain
+            );
+            return ExitCode::from(1);
         }
         let state = DeployState {
             tunnel_id: tunnel_id.clone(),
@@ -495,18 +356,14 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let media = media_env(args);
-    if let Err(e) = write_env_file(&env_path, &mcp_token, tunnel_token.as_deref(), &media) {
+    // The env file holds only the bearer token (and, for a deploy made
+    // before the API path was removed, its tunnel token). Image/video
+    // keys are never written here: the deployed server reads them from
+    // the saved config (`forge-anything config set`), exactly like a
+    // local run, so there is nothing to pass at deploy time.
+    if let Err(e) = write_env_file(&env_path, &mcp_token, tunnel_token.as_deref()) {
         eprintln!("forge-anything deploy: {e}");
         return ExitCode::from(1);
-    }
-    if !media.is_empty() {
-        let names: Vec<&str> = media.iter().map(|(n, _)| n.as_str()).collect();
-        println!(
-            "image/video keys (flags, this shell, or the saved config) were written to {} ({}); the deployed server can use image-generate/video-generate.",
-            env_path.display(),
-            names.join(", ")
-        );
     }
 
     println!("MCP is live at https://{}/mcp", args.domain);
@@ -623,43 +480,21 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
     }
 }
 
-/// Print the whole plan without doing any of it. The default plan
-/// uses the `cloudflared` login (browser once, no API token); passing
-/// `--api-token` switches to the API plan (calls shown as curl with
-/// the token redacted).
+/// Print the whole plan without doing any of it. The plan is always
+/// the `cloudflared` login (browser once, no API token): there is no
+/// API path to switch to.
 fn print_dry_run(args: &DeployArgs) {
     println!("[dry-run] no tunnel, DNS record, key, or file is created.");
-    let api = args.api_token.is_some()
-        || env::var("CLOUDFLARE_API_TOKEN")
-            .map(|t| !t.trim().is_empty())
-            .unwrap_or(false);
-    if api {
-        println!("[dry-run] 1. create the tunnel (Cloudflare API):");
-        println!(
-            "  curl -sS -H \"Authorization: Bearer <redacted>\" -H \"Content-Type: application/json\" -X POST -d '{{\"name\":\"{}\"}}' {CF_API}/accounts/<account-id>/cfd_tunnel",
-            args.name
-        );
-        println!("[dry-run] 2. create the tunnel token (Cloudflare API):");
-        println!(
-            "  curl -sS -H \"Authorization: Bearer <redacted>\" -X POST {CF_API}/accounts/<account-id>/cfd_tunnel/<tunnel-id>/token"
-        );
-        println!("[dry-run] 3. set the DNS CNAME (Cloudflare API):");
-        println!(
-            "  curl -sS -H \"Authorization: Bearer <redacted>\" -H \"Content-Type: application/json\" -X POST -d '{{\"type\":\"CNAME\",\"name\":\"{}\",\"content\":\"<tunnel-id>.cfargotunnel.com\",\"ttl\":1,\"proxied\":false}}' {CF_API}/zones/<zone-id>/dns_records",
-            args.domain
-        );
-    } else {
-        println!("[dry-run] 1. Cloudflare login (browser opens once, only if not logged in yet):");
-        println!("  {} tunnel login", args.cloudflared);
-        println!("[dry-run] 2. find the named tunnel, or create it:");
-        println!("  {} tunnel list -o json", args.cloudflared);
-        println!("  {} tunnel create {}", args.cloudflared, args.name);
-        println!("[dry-run] 3. point the hostname at the tunnel (automatic DNS):");
-        println!(
-            "  {} tunnel route dns <tunnel-id> {}",
-            args.cloudflared, args.domain
-        );
-    }
+    println!("[dry-run] 1. Cloudflare login (browser opens once, only if not logged in yet):");
+    println!("  {} tunnel login", args.cloudflared);
+    println!("[dry-run] 2. find the named tunnel, or create it:");
+    println!("  {} tunnel list -o json", args.cloudflared);
+    println!("  {} tunnel create {}", args.cloudflared, args.name);
+    println!("[dry-run] 3. point the hostname at the tunnel (automatic DNS):");
+    println!(
+        "  {} tunnel route dns <tunnel-id> {}",
+        args.cloudflared, args.domain
+    );
     println!(
         "[dry-run] 4. write the cloudflared config to {}",
         config_path(&args.name)
@@ -687,19 +522,30 @@ fn print_dry_run(args: &DeployArgs) {
         "[dry-run] the MCP server runs as: forge-anything mcp --http --host {} --port {} --public-url https://{}",
         args.host, args.port, args.domain
     );
-    let media = media_env(args);
-    if media.is_empty() {
+    // Image/video generation on the deployed server comes from the
+    // saved config, exactly like a local run — nothing is passed at
+    // deploy time. The service reads the same config file, so a key
+    // saved with `forge-anything config set` is already there. (A
+    // variable set only in the deploy shell does not reach the
+    // service, so it is not counted here.)
+    let config = crate::config::load();
+    let found: Vec<&str> = ["FORGE_IMAGE_API_KEY", "FORGE_VIDEO_API_KEY"]
+        .into_iter()
+        .filter(|name| {
+            config
+                .get(*name)
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false)
+        })
+        .collect();
+    if found.is_empty() {
         println!(
-            "[dry-run] no image/video keys (flags, this shell, or the saved config); the deployed server's image-generate/video-generate will report not configured until a key is set (save it once with forge-anything config set image-api-key <key>, or pass --image-api-key / --video-api-key, or set FORGE_IMAGE_API_KEY / FORGE_VIDEO_API_KEY in the shell and redeploy, or edit {} and restart the service).",
-            env_path(&args.name)
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|_| "the deploy env file".to_string())
+            "[dry-run] no image/video keys in the saved config; the deployed server's image-generate/video-generate will report not configured until a key is set (save it once with forge-anything config set image-api-key <key>)."
         );
     } else {
-        let names: Vec<&str> = media.iter().map(|(n, _)| n.as_str()).collect();
         println!(
-            "[dry-run] image/video keys found ({}) will be written to the deploy env file, so the deployed server can use image-generate/video-generate.",
-            names.join(", ")
+            "[dry-run] image/video keys found ({}) in the saved config, so the deployed server can use image-generate/video-generate.",
+            found.join(", ")
         );
     }
 }
@@ -786,10 +632,11 @@ fn watch_children((mut mcp, mut tunnel): (Child, Child)) -> ExitCode {
 }
 
 /// The cloudflared config for one deploy: route the hostname to the
-/// local MCP server, and answer 404 for anything else. The
-/// `cloudflared` login path adds the tunnel's credentials file, so
-/// `cloudflared tunnel run` needs no token argument; the API path
-/// leaves it out and passes the token instead.
+/// local MCP server, and answer 404 for anything else. The login path
+/// adds the tunnel's credentials file, so `cloudflared tunnel run`
+/// needs no token argument. A deploy made before the API path was
+/// removed has no credentials file and runs the tunnel with its saved
+/// token instead.
 fn cloudflared_config(
     tunnel_id: &str,
     hostname: &str,
@@ -850,7 +697,7 @@ fn ensure_cloudflared_login(cloudflared: &str) -> Result<(), String> {
     }
     if !std::io::stdin().is_terminal() {
         return Err(format!(
-            "not logged in to Cloudflare (no {}). Run `{} tunnel login` once in a terminal, or pass --api-token <token> --account-id <id> instead.",
+            "not logged in to Cloudflare (no {}). Run `{} tunnel login` once in a terminal first.",
             cert.display(),
             cloudflared
         ));
@@ -982,32 +829,24 @@ fn route_dns_cli(cloudflared: &str, tunnel_id: &str, hostname: &str) -> Result<(
 }
 
 /// The env file for one deploy: the tokens the services read. Mode
-/// 0600; the MCP token is always there, the tunnel token only on the
-/// API path (the `cloudflared` login path uses the credentials file).
+/// 0600; the MCP token is always there, the tunnel token only for a
+/// deploy made before the API path was removed (new deploys run the
+/// tunnel from its credentials file).
 fn env_path(name: &str) -> Result<PathBuf, String> {
     Ok(config_dir()?.join(format!("deploy-{name}.env")))
 }
 
-fn write_env_file(
-    path: &Path,
-    mcp_token: &str,
-    tunnel_token: Option<&str>,
-    media: &[(String, String)],
-) -> Result<(), String> {
+fn write_env_file(path: &Path, mcp_token: &str, tunnel_token: Option<&str>) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
     let mut text = format!("FORGE_MCP_TOKEN={mcp_token}\n");
+    // The tunnel token only exists for a deploy made before the API
+    // path was removed; a new deploy runs the tunnel from its
+    // credentials file and writes no token here.
     if let Some(t) = tunnel_token {
         text.push_str(&format!("TUNNEL_TOKEN={t}\n"));
-    }
-    // The image/video keys, when set in the shell that runs the deploy:
-    // a systemd service does not inherit that shell, so without this the
-    // deployed server's image-generate/video-generate would report not
-    // configured. Values are never printed; only the names are.
-    for (name, value) in media {
-        text.push_str(&format!("{name}={value}\n"));
     }
     fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     #[cfg(unix)]
@@ -1017,45 +856,6 @@ fn write_env_file(
     }
     Ok(())
 }
-
-/// The image/video configuration for the deploy, as (name, value)
-/// pairs for the deploy env file. Only set, non-empty values pass
-/// through; an empty value would make the tool send an empty key and
-/// fail with 401, which is worse than the clear "not configured"
-/// error.
-fn media_env(args: &DeployArgs) -> Vec<(String, String)> {
-    // A flag beats the matching environment variable; the variable
-    // beats the saved config (`forge-anything config set`); without
-    // any of them, the variable is not written and the deployed
-    // server reports the tool as not configured.
-    let config = crate::config::load();
-    MEDIA_ENV_VARS
-        .iter()
-        .filter_map(|name| {
-            let flag: &Option<String> = match *name {
-                "FORGE_IMAGE_API_KEY" => &args.image_key,
-                "FORGE_IMAGE_API_BASE" => &args.image_base,
-                "FORGE_IMAGE_MODEL" => &args.image_model,
-                "FORGE_VIDEO_API_KEY" => &args.video_key,
-                "FORGE_VIDEO_API_BASE" => &args.video_base,
-                _ => &args.video_model,
-            };
-            crate::config::resolve(flag, name, &config).map(|v| (name.to_string(), v))
-        })
-        .collect()
-}
-
-/// The image/video environment variables the MCP server reads, in the
-/// order the tools document them: key, base URL, model, for each of
-/// image and video.
-const MEDIA_ENV_VARS: &[&str] = &[
-    "FORGE_IMAGE_API_KEY",
-    "FORGE_IMAGE_API_BASE",
-    "FORGE_IMAGE_MODEL",
-    "FORGE_VIDEO_API_KEY",
-    "FORGE_VIDEO_API_BASE",
-    "FORGE_VIDEO_MODEL",
-];
 
 /// The service spec for this deploy: what the service backend
 /// needs to install and start the MCP server and the tunnel.
@@ -1133,8 +933,8 @@ fn now_unix() -> u64 {
 
 /// The deploy state: tunnel, hostname, and both tokens. Saved under the
 /// user's config dir, mode 0600, never in the repo. `tunnel_token` is
-/// set on the API path only; the `cloudflared` login path runs the
-/// tunnel from its credentials file instead.
+/// only set for a deploy made before the API path was removed; new
+/// deploys run the tunnel from its credentials file instead.
 pub(crate) struct DeployState {
     tunnel_id: String,
     tunnel_name: String,
@@ -1230,170 +1030,6 @@ fn cloudflared_present(cloudflared: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// One Cloudflare API call over curl. Returns the `result` of a
-/// successful response, or a plain error naming what went wrong.
-fn cf_api(method: &str, path: &str, api_token: &str, body: Option<&str>) -> Result<Json, String> {
-    let url = format!("{CF_API}{path}");
-    let mut cmd = Command::new("curl");
-    cmd.arg("-sS")
-        .arg("--max-time")
-        .arg("30")
-        .arg("-H")
-        .arg(format!("Authorization: Bearer {api_token}"))
-        .arg("-H")
-        .arg("Content-Type: application/json")
-        .arg("-X")
-        .arg(method);
-    if let Some(b) = body {
-        cmd.arg("-d").arg(b);
-    }
-    cmd.arg(&url).arg("-w").arg("\n%{http_code}");
-    cmd.stdin(Stdio::null());
-    let out = cmd
-        .output()
-        .map_err(|e| format!("curl is not available: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let (body_text, code) = split_http_code(&text);
-    if code != 200 {
-        return Err(format!("Cloudflare API answered HTTP {code}: {body_text}"));
-    }
-    let doc =
-        json::parse(&body_text).map_err(|e| format!("Cloudflare API returned bad JSON: {e}"))?;
-    if doc.get("success").and_then(Json::as_bool) != Some(true) {
-        let errors = doc
-            .get("errors")
-            .map(|e| e.to_string_compact())
-            .unwrap_or_else(|| "unknown error".to_string());
-        return Err(format!("Cloudflare API error: {errors}"));
-    }
-    doc.get("result")
-        .cloned()
-        .ok_or_else(|| "Cloudflare API answered without a result".to_string())
-}
-
-/// Split curl's `-w "\n%{http_code}"` suffix off a response: (body, code).
-fn split_http_code(out: &str) -> (String, i32) {
-    match out.rfind('\n') {
-        Some(i) => {
-            let code = out[i + 1..].trim().parse().unwrap_or(-1);
-            (out[..i].to_string(), code)
-        }
-        None => (out.to_string(), -1),
-    }
-}
-
-/// Create a tunnel for the account. Returns the tunnel ID.
-fn create_tunnel(api_token: &str, account_id: &str, name: &str) -> Result<String, String> {
-    let body = json::obj(vec![
-        ("name", Json::Str(name.to_string())),
-        ("config_src", Json::Str("local".to_string())),
-    ])
-    .to_string_compact();
-    let result = cf_api(
-        "POST",
-        &format!("/accounts/{account_id}/cfd_tunnel"),
-        api_token,
-        Some(&body),
-    )?;
-    result
-        .get("id")
-        .and_then(Json::as_str)
-        .map(|s| s.to_string())
-        .ok_or_else(|| "Cloudflare did not return a tunnel id".to_string())
-}
-
-/// Create a token cloudflared uses to run the tunnel. Returns the token.
-fn create_tunnel_token(
-    api_token: &str,
-    account_id: &str,
-    tunnel_id: &str,
-) -> Result<String, String> {
-    let result = cf_api(
-        "POST",
-        &format!("/accounts/{account_id}/cfd_tunnel/{tunnel_id}/token"),
-        api_token,
-        None,
-    )?;
-    match result {
-        Json::Str(t) => Ok(t),
-        _ => Err("Cloudflare did not return a tunnel token".to_string()),
-    }
-}
-
-/// The zone names that could hold the hostname, longest first:
-/// `mcp.example.com` tries `mcp.example.com` itself, then
-/// `example.com` (a zone needs at least two labels, so a lone TLD is
-/// never tried).
-fn zone_candidates(hostname: &str) -> Vec<String> {
-    let labels: Vec<&str> = hostname.split('.').collect();
-    let mut out = Vec::new();
-    for start in 0..labels.len() {
-        if labels.len() - start >= 2 {
-            out.push(labels[start..].join("."));
-        }
-    }
-    out
-}
-
-/// Find the zone holding the hostname, then make sure its CNAME points
-/// at the tunnel. An existing record with the same content is reused;
-/// one pointing elsewhere is refused, never overwritten silently.
-fn ensure_dns(api_token: &str, hostname: &str, tunnel_id: &str) -> Result<(), String> {
-    let target = format!("{tunnel_id}.cfargotunnel.com");
-    let mut zone_id: Option<String> = None;
-    for candidate in zone_candidates(hostname) {
-        let result = cf_api("GET", &format!("/zones?name={candidate}"), api_token, None)?;
-        if let Json::Arr(zones) = result {
-            if let Some(zone) = zones.first() {
-                zone_id = zone.get("id").and_then(Json::as_str).map(|s| s.to_string());
-                if zone_id.is_some() {
-                    break;
-                }
-            }
-        }
-    }
-    let Some(zone_id) = zone_id else {
-        return Err(format!(
-            "no Cloudflare zone holds '{hostname}': the API token needs Zone: DNS: Edit on that zone, or the hostname is wrong"
-        ));
-    };
-    let existing = cf_api(
-        "GET",
-        &format!("/zones/{zone_id}/dns_records?type=CNAME&name={hostname}"),
-        api_token,
-        None,
-    )?;
-    if let Json::Arr(records) = &existing {
-        for record in records {
-            let content = record.get("content").and_then(Json::as_str).unwrap_or("");
-            if content == target {
-                return Ok(());
-            }
-        }
-        if let Some(first) = records.first() {
-            let content = first.get("content").and_then(Json::as_str).unwrap_or("");
-            return Err(format!(
-                "the DNS CNAME for '{hostname}' already exists and points at '{content}', not the tunnel. Delete or change it in the Cloudflare dashboard first."
-            ));
-        }
-    }
-    let body = json::obj(vec![
-        ("type", Json::Str("CNAME".to_string())),
-        ("name", Json::Str(hostname.to_string())),
-        ("content", Json::Str(target)),
-        ("ttl", Json::Num(1.0)),
-        ("proxied", Json::Bool(false)),
-    ])
-    .to_string_compact();
-    cf_api(
-        "POST",
-        &format!("/zones/{zone_id}/dns_records"),
-        api_token,
-        Some(&body),
-    )?;
-    Ok(())
-}
-
 const DEPLOY_HELP: &str = "forge-anything deploy: put the MCP server on the internet.\n\
      \n\
      Usage: forge-anything deploy --domain <host> [OPTIONS]\n\
@@ -1405,26 +1041,7 @@ const DEPLOY_HELP: &str = "forge-anything deploy: put the MCP server on the inte
        --name <name>     Tunnel and deploy name (default forge-anything-mcp)\n\
        --port <n>        Local MCP port (default 8931)\n\
        --host <addr>     Local MCP listen address (default 127.0.0.1)\n\
-       --api-token <t>   Cloudflare API token (or CLOUDFLARE_API_TOKEN);\n\
-                         without it, deploy uses the cloudflared login\n\
-                         (browser opens once) instead\n\
-       --account-id <id> Cloudflare account ID (or CLOUDFLARE_ACCOUNT_ID);\n\
-                         only used with --api-token\n\
        --cloudflared <p> cloudflared binary (default cloudflared)\n\
-      --image-api-key <k>\n\
-                         API key for image-generate on the deployed server\n\
-                         (or FORGE_IMAGE_API_KEY in this shell, or the\n\
-                         saved config)\n\
-      --image-api-base <u>\n\
-                         Base URL for image-generate (or FORGE_IMAGE_API_BASE)\n\
-      --image-model <m> Model for image-generate (or FORGE_IMAGE_MODEL)\n\
-      --video-api-key <k>\n\
-                         API key for video-generate on the deployed server\n\
-                         (or FORGE_VIDEO_API_KEY in this shell, or the\n\
-                         saved config)\n\
-      --video-api-base <u>\n\
-                         Base URL for video-generate (or FORGE_VIDEO_API_BASE)\n\
-      --video-model <m> Model for video-generate (or FORGE_VIDEO_MODEL)\n\
        --service         Install the services for this OS (the default\n\
                          when a service backend is available)\n\
        --no-service      Run the MCP server and the tunnel in the\n\
@@ -1498,27 +1115,6 @@ mod tests {
     }
 
     #[test]
-    fn zone_candidates_walk_up_the_hostname() {
-        assert_eq!(
-            zone_candidates("mcp.example.com"),
-            vec!["mcp.example.com".to_string(), "example.com".to_string()]
-        );
-        assert_eq!(
-            zone_candidates("a.b.example.com"),
-            vec![
-                "a.b.example.com".to_string(),
-                "b.example.com".to_string(),
-                "example.com".to_string()
-            ]
-        );
-        assert_eq!(
-            zone_candidates("example.com"),
-            vec!["example.com".to_string()]
-        );
-        assert_eq!(zone_candidates("localhost"), Vec::<String>::new());
-    }
-
-    #[test]
     fn name_sanitizing_keeps_letters_digits_and_dashes() {
         assert_eq!(sanitize_name("My Tunnel_1").unwrap(), "my-tunnel-1");
         assert_eq!(
@@ -1576,121 +1172,52 @@ mod tests {
 
     #[test]
     fn env_file_holds_both_tokens_when_present() {
+        // The tunnel token only survives for a deploy made before the
+        // API path was removed; a new deploy writes no token here.
         let dir =
             std::env::temp_dir().join(format!("forge-deploy-test-env-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("make temp dir");
         let path = dir.join("deploy-test.env");
-        write_env_file(&path, "mcp-secret", Some("tunnel-secret"), &[]).expect("write env");
+        write_env_file(&path, "mcp-secret", Some("tunnel-secret")).expect("write env");
         let text = fs::read_to_string(&path).expect("read env");
         assert!(text.contains("FORGE_MCP_TOKEN=mcp-secret"), "{text}");
         assert!(text.contains("TUNNEL_TOKEN=tunnel-secret"), "{text}");
-        write_env_file(&path, "mcp-secret", None, &[]).expect("rewrite env");
+        write_env_file(&path, "mcp-secret", None).expect("rewrite env");
         let text = fs::read_to_string(&path).expect("read env");
         assert!(!text.contains("TUNNEL_TOKEN"), "{text}");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn env_file_passes_media_keys_through() {
-        // The deployed MCP service reads only this env file, so the
-        // image/video keys set in the deploy shell must land here, or
-        // the deployed server's image-generate/video-generate report
-        // not configured.
-        let dir =
-            std::env::temp_dir().join(format!("forge-deploy-test-media-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("make temp dir");
-        let path = dir.join("deploy-test.env");
-        let media = vec![
-            ("FORGE_IMAGE_API_KEY".to_string(), "img-key".to_string()),
-            (
-                "FORGE_IMAGE_API_BASE".to_string(),
-                "https://img.example.com/v1".to_string(),
-            ),
-            ("FORGE_VIDEO_API_KEY".to_string(), "vid-key".to_string()),
-        ];
-        write_env_file(&path, "mcp-secret", None, &media).expect("write env");
-        let text = fs::read_to_string(&path).expect("read env");
-        assert!(text.contains("FORGE_IMAGE_API_KEY=img-key"), "{text}");
-        assert!(
-            text.contains("FORGE_IMAGE_API_BASE=https://img.example.com/v1"),
-            "{text}"
-        );
-        assert!(text.contains("FORGE_VIDEO_API_KEY=vid-key"), "{text}");
-        write_env_file(&path, "mcp-secret", None, &[]).expect("rewrite env");
-        let text = fs::read_to_string(&path).expect("read env");
+        // No media keys are ever written: the deployed server reads
+        // them from the saved config instead.
         assert!(!text.contains("FORGE_IMAGE_API_KEY"), "{text}");
         assert!(!text.contains("FORGE_VIDEO_API_KEY"), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn media_env_takes_flag_values() {
-        // The deploy flags are the CLI way to set the image/video keys
-        // for the deployed server: they land in the deploy env file
-        // (media_env), where the service reads them.
-        let parsed = parse_args(&[
-            "--domain".to_string(),
-            "mcp.example.com".to_string(),
-            "--image-api-key".to_string(),
-            "flag-img-key".to_string(),
-            "--image-api-base".to_string(),
-            "https://img.example.com/v1".to_string(),
-            "--video-api-key".to_string(),
-            "flag-vid-key".to_string(),
-        ])
-        .expect("parse deploy flags");
-        assert_eq!(parsed.image_key.as_deref(), Some("flag-img-key"));
-        assert_eq!(
-            parsed.image_base.as_deref(),
-            Some("https://img.example.com/v1")
-        );
-        assert_eq!(parsed.video_key.as_deref(), Some("flag-vid-key"));
-        let media = media_env(&parsed);
-        let get = |name: &str| {
-            media
-                .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, v)| v.clone())
-        };
-        assert_eq!(get("FORGE_IMAGE_API_KEY").as_deref(), Some("flag-img-key"));
-        assert_eq!(
-            get("FORGE_IMAGE_API_BASE").as_deref(),
-            Some("https://img.example.com/v1")
-        );
-        assert_eq!(get("FORGE_VIDEO_API_KEY").as_deref(), Some("flag-vid-key"));
-    }
-
-    #[test]
-    fn creds_need_both_sides_or_neither() {
-        let both = parse_args(&[
-            "--domain".to_string(),
-            "mcp.example.com".to_string(),
-            "--api-token".to_string(),
-            "tok".to_string(),
-            "--account-id".to_string(),
-            "acc".to_string(),
-        ])
-        .expect("parse");
-        assert!(matches!(
-            resolve_creds(&both).expect("resolve"),
-            CfCreds::Api { .. }
-        ));
-        let neither =
-            parse_args(&["--domain".to_string(), "mcp.example.com".to_string()]).expect("parse");
-        assert!(matches!(
-            resolve_creds(&neither).expect("resolve"),
-            CfCreds::Cloudflared
-        ));
-        let half = parse_args(&[
-            "--domain".to_string(),
-            "mcp.example.com".to_string(),
-            "--api-token".to_string(),
-            "tok".to_string(),
-        ])
-        .expect("parse");
-        assert!(resolve_creds(&half).is_err());
+    fn removed_flags_are_rejected() {
+        // The API-token and image/video deploy flags are gone: auth is
+        // the browser login, and media keys come from the saved config
+        // only. A stale script passing them must fail loudly instead
+        // of silently taking a different path.
+        for flag in [
+            "--api-token",
+            "--account-id",
+            "--image-api-key",
+            "--image-api-base",
+            "--image-model",
+            "--video-api-key",
+            "--video-api-base",
+            "--video-model",
+        ] {
+            let err = parse_args(&[
+                "--domain".to_string(),
+                "mcp.example.com".to_string(),
+                flag.to_string(),
+                "x".to_string(),
+            ])
+            .expect_err("removed flag must fail to parse");
+            assert!(err.contains("unknown option"), "{err}");
+        }
     }
 
     #[test]
@@ -1712,13 +1239,6 @@ mod tests {
         ])
         .expect("parse");
         assert_eq!(off.service, ServiceMode::Foreground);
-    }
-
-    #[test]
-    fn split_http_code_reads_the_trailing_code() {
-        let (body, code) = split_http_code("{\"ok\":true}\n200");
-        assert_eq!(body, "{\"ok\":true}");
-        assert_eq!(code, 200);
     }
 
     #[test]
