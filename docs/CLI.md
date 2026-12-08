@@ -16,6 +16,7 @@ forge-anything <command> [options]
 | `deploy` | Put the MCP server on the internet |
 | `start` | Start the deployed MCP server and tunnel |
 | `stop` | Stop the deployed MCP server and tunnel |
+| `restart` | Restart the deployed MCP server and tunnel |
 | `status` | Show whether the deployed services are running |
 | `smoke` | Run system integrity checks |
 | `verify` | Run the verification end to end (stdio, or HTTP with `--http`) |
@@ -186,7 +187,7 @@ on all three:
 | Windows | Task Scheduler | Two tasks at logon, running `.cmd` wrappers in the config dir that read the deploy env file |
 
 On a machine with no backend, deploy runs the server and the tunnel
-in the foreground instead and says so. `start`, `stop`, and `status`
+in the foreground instead and says so. `start`, `stop`, `restart`, and `status`
 below manage what deploy installed; `FORGE_SERVICE_BACKEND`
 (`systemd`, `launchd`, `schtasks`, `none`) overrides detection,
 for testing.
@@ -278,6 +279,32 @@ instead of deploying anything. See [docs/DEPLOY.md](DEPLOY.md).
 
 ```bash
 forge-anything stop
+```
+
+## restart
+
+Restart the deployed MCP server and tunnel.
+
+```bash
+forge-anything restart [--name <name>]
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--name <name>` | `forge-anything-mcp` | Deploy name |
+
+Restarts the two services `deploy` installed for the named deploy.
+A re-deploy rewrites the unit files and the binary on disk, but an
+already running service keeps the old binary until it is restarted,
+so a re-deploy restarts the services itself, and this command does
+the same by hand (for example after updating the binary with
+`install.sh`). Services that are stopped are started instead. When
+no deploy by that name exists, or nothing was installed as a
+service, the command says so instead of deploying anything. See
+[docs/DEPLOY.md](DEPLOY.md).
+
+```bash
+forge-anything restart
 ```
 
 ## status

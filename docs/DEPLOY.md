@@ -93,13 +93,17 @@ Manage them with the lifecycle commands (same names on every OS):
 forge-anything status
 forge-anything stop
 forge-anything start
+forge-anything restart
 forge-anything status --name work
 ```
 
 `status` prints each service in plain words (running, stopped,
 failed, not installed) plus the public URL, and exits 0 whenever it
 could answer. `start` and `stop` leave services that are already in
-that state alone. On macOS `stop` unloads the services, so they stay
+that state alone. `restart` stops both services and starts them
+again, so the running server picks up a new binary or new unit
+files; a re-deploy restarts the services itself when they were
+already installed. On macOS `stop` unloads the services, so they stay
 stopped until `start` loads them again. When no deploy by that name
 exists, or nothing was installed as a service (for example the
 deploy was made with `--no-service`), the commands say so instead

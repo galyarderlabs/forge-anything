@@ -477,8 +477,8 @@ fn help_lists_the_commands() {
     assert!(text.contains("Forge anything with AI agents."));
     assert!(text.contains("forge-anything <command> [options]"));
     for cmd in [
-        "scaffold", "company", "mcp", "deploy", "start", "stop", "status", "smoke", "verify",
-        "version", "help",
+        "scaffold", "company", "mcp", "deploy", "start", "stop", "restart", "status", "smoke",
+        "verify", "version", "help",
     ] {
         assert!(text.contains(cmd), "help lists {cmd}");
     }
@@ -997,7 +997,7 @@ fn read_fake_log(tmp: &Path) -> String {
 
 #[test]
 fn lifecycle_help_names_the_name_flag() {
-    for cmd in ["start", "stop", "status"] {
+    for cmd in ["start", "stop", "restart", "status"] {
         let out = run_forge(&[cmd, "--help"]);
         assert!(out.status.success(), "{cmd} --help exits 0");
         let text = String::from_utf8_lossy(&out.stdout);
@@ -1016,7 +1016,7 @@ fn lifecycle_without_a_deploy_says_so() {
     fs::create_dir_all(&fakes).expect("create fakes dir");
     write_fake_systemctl(&fakes);
     let log = fake_log(&tmp);
-    for cmd in ["start", "stop", "status"] {
+    for cmd in ["start", "stop", "restart", "status"] {
         let out = run_forge_lifecycle(&tmp, &fakes, &[("FAKE_LOG", log.to_str().unwrap())], &[cmd]);
         assert_eq!(out.status.code(), Some(1), "{cmd} without a deploy exits 1");
         let err = String::from_utf8_lossy(&out.stderr);
@@ -1139,6 +1139,105 @@ fn lifecycle_systemd_fake_e2e() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("not installed as a service"), "{err}");
     assert!(err.contains("--no-service"), "{err}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn lifecycle_systemd_restart_restarts_running_services() {
+    let tmp = lifecycle_tmp("systemd-restart");
+    let fakes = tmp.join("bin");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_systemctl(&fakes);
+    write_deploy_state(&tmp);
+    // The unit files exist, so the deploy counts as installed.
+    let units = tmp.join("xdg").join("systemd").join("user");
+    fs::create_dir_all(&units).expect("create unit dir");
+    fs::write(units.join("forge-anything-mcp.service"), "").expect("write mcp unit");
+    fs::write(units.join("forge-anything-mcp-tunnel.service"), "").expect("write tunnel unit");
+    let log = fake_log(&tmp);
+    let log_str = log.to_str().unwrap();
+
+    // restart: both services running, so both are restarted. This
+    // is the re-deploy case: the running server picks up the new
+    // binary instead of keeping the old one.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[("FAKE_LOG", log_str), ("FAKE_SYSTEMCTL_STATE", "active")],
+        &["restart"],
+    );
+    assert!(
+        out.status.success(),
+        "restart exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("restarted the MCP server service"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("restarted the Tunnel service"), "{stdout}");
+    assert!(stdout.contains("https://mcp.example.com/mcp"), "{stdout}");
+    let logged = read_fake_log(&tmp);
+    let lines: Vec<&str> = logged.lines().collect();
+    let pos = |needle: &str| {
+        lines
+            .iter()
+            .position(|l| *l == needle)
+            .unwrap_or_else(|| panic!("{needle} logged: {logged}"))
+    };
+    assert!(
+        pos("--user restart forge-anything-mcp") < pos("--user restart forge-anything-mcp-tunnel"),
+        "restart restarts MCP, then the tunnel: {logged}"
+    );
+    assert!(
+        !logged.lines().any(|l| l.contains(" stop ")),
+        "restart never stops on systemd: {logged}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn lifecycle_systemd_restart_starts_stopped_services() {
+    let tmp = lifecycle_tmp("systemd-restart-stopped");
+    let fakes = tmp.join("bin");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_systemctl(&fakes);
+    write_deploy_state(&tmp);
+    let units = tmp.join("xdg").join("systemd").join("user");
+    fs::create_dir_all(&units).expect("create unit dir");
+    fs::write(units.join("forge-anything-mcp.service"), "").expect("write mcp unit");
+    fs::write(units.join("forge-anything-mcp-tunnel.service"), "").expect("write tunnel unit");
+    let log = fake_log(&tmp);
+    let log_str = log.to_str().unwrap();
+
+    // restart: both services stopped, so `restart` starts them.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[("FAKE_LOG", log_str), ("FAKE_SYSTEMCTL_STATE", "inactive")],
+        &["restart"],
+    );
+    assert!(
+        out.status.success(),
+        "restart exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("started the MCP server service"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("started the Tunnel service"), "{stdout}");
+    let logged = read_fake_log(&tmp);
+    assert!(
+        logged.contains("--user restart forge-anything-mcp"),
+        "{logged}"
+    );
+    assert!(
+        logged.contains("--user restart forge-anything-mcp-tunnel"),
+        "{logged}"
+    );
     let _ = fs::remove_dir_all(&tmp);
 }
 

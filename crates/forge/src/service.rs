@@ -237,6 +237,48 @@ pub fn stop(backend: Backend, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Restart both services, so a re-deploy picks up the new binary
+/// and unit files. An already running service keeps the old binary
+/// until it is restarted, so `deploy` restarts the services it
+/// just installed when they were already there. Stopped services
+/// are started by the same call.
+pub fn restart(backend: Backend, name: &str) -> Result<(), String> {
+    let (mcp, tunnel) = service_names(backend, name);
+    restart_one(backend, "MCP server", &mcp)?;
+    restart_one(backend, "tunnel", &tunnel)?;
+    Ok(())
+}
+
+fn restart_one(backend: Backend, role: &str, service: &str) -> Result<(), String> {
+    match backend {
+        // `restart` restarts a running service and starts a
+        // stopped one: the one command a re-deploy needs.
+        Backend::Systemd => {
+            if command_ok("systemctl", &["--user", "restart", service]) {
+                Ok(())
+            } else {
+                Err(format!("could not restart the {role} service ({service})"))
+            }
+        }
+        // `kickstart -k` kills a running job and starts a new one,
+        // and starts a loaded-but-stopped one; when the job is not
+        // loaded at all, `bootstrap` loads it (RunAtLoad starts it).
+        // That is what `launchd_start` already does.
+        Backend::Launchd => {
+            if launchd_start(service) {
+                Ok(())
+            } else {
+                Err(format!("could not restart the {role} service ({service})"))
+            }
+        }
+        // Task Scheduler has no restart: stop, then start.
+        Backend::ScheduledTask => {
+            stop_one(backend, role, service)?;
+            start_one(backend, role, service)
+        }
+    }
+}
+
 /// The state of both services, MCP first. A service whose definition
 /// is gone reports `NotInstalled`, never an error.
 pub fn status(backend: Backend, name: &str) -> Vec<ServiceStatus> {

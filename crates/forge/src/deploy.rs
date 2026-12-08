@@ -406,16 +406,34 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
                     return ExitCode::from(1);
                 }
             };
-            let installed = match service::detect() {
-                Some(backend) => service::install(backend, &spec),
+            // A re-deploy rewrites the unit files and the binary on
+            // disk, but `enable --now` only starts services that are
+            // not running yet: an already running service keeps the
+            // old binary until it is restarted. Remember whether the
+            // services were already there, so they are restarted
+            // below and the deployed server runs what was just
+            // installed.
+            let backend = service::detect();
+            let already_installed = backend.is_some_and(|b| service::installed(b, &args.name));
+            let installed = match backend {
+                Some(b) => service::install(b, &spec),
                 None => Ok(false),
             };
             match installed {
                 Ok(true) => {
-                    let backend = service::detect().expect("a backend installed the services");
+                    let backend = backend.expect("a backend installed the services");
+                    if already_installed {
+                        println!(
+                            "services were already installed, so they are restarted to pick up the new binary."
+                        );
+                        if let Err(e) = service::restart(backend, &args.name) {
+                            eprintln!("forge-anything deploy: could not restart the services: {e}");
+                            return ExitCode::from(1);
+                        }
+                    }
                     let (mcp, tunnel) = service::service_names(backend, &args.name);
                     println!(
-                        "installed as {}: {} and {} (manage them with: forge-anything start|stop|status --name {}).",
+                        "installed as {}: {} and {} (manage them with: forge-anything start|stop|restart|status --name {}).",
                         service::describe(backend),
                         mcp,
                         tunnel,
