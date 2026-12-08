@@ -13,6 +13,8 @@
 //!   alone).
 //! - `stop` stops both services (already-stopped ones are left
 //!   alone).
+//! - `restart` restarts both services (stopped ones are started),
+//!   so a re-deploy picks up the new binary and unit files.
 //! - `status` prints each service in plain words (running, stopped,
 //!   failed, not installed) plus the public URL.
 //!
@@ -40,6 +42,7 @@ pub fn run(command: &str, args: &[String]) -> Result<ExitCode, (u8, String)> {
     match command {
         "start" => run_start(&parsed),
         "stop" => run_stop(&parsed),
+        "restart" => run_restart(&parsed),
         "status" => run_status(&parsed),
         _ => Err((1, format!("unknown lifecycle command '{command}'"))),
     }
@@ -167,6 +170,25 @@ fn run_stop(args: &LifecycleArgs) -> Result<ExitCode, (u8, String)> {
     Ok(ExitCode::from(0))
 }
 
+fn run_restart(args: &LifecycleArgs) -> Result<ExitCode, (u8, String)> {
+    let state = require_deploy(args, "restart")?;
+    let backend = require_backend("restart")?;
+    if !service::installed(backend, &args.name) {
+        return Err(not_installed_error(args, "restart", &state));
+    }
+    let before = service::status(backend, &args.name);
+    service::restart(backend, &args.name).map_err(|e| (1, format!("restart: {e}")))?;
+    for s in before {
+        if s.state == ServiceState::Running {
+            println!("restarted the {} service ({}).", s.role, s.name);
+        } else {
+            println!("started the {} service ({}).", s.role, s.name);
+        }
+    }
+    println!("MCP is live at https://{}/mcp", state.hostname);
+    Ok(ExitCode::from(0))
+}
+
 fn run_status(args: &LifecycleArgs) -> Result<ExitCode, (u8, String)> {
     let state = require_deploy(args, "status")?;
     let backend = require_backend("status")?;
@@ -219,6 +241,25 @@ fn help_text(command: &str) -> String {
              again. When no deploy by that name exists, or nothing was\n\
              installed as a service, the command says so instead of\n\
              deploying anything. See docs/DEPLOY.md.\n"
+        ),
+        "restart" => format!(
+            "forge-anything restart: restart the deployed MCP server and tunnel.\n\
+             \n\
+             Usage: forge-anything restart [OPTIONS]\n\
+             \n\
+             Options:\n\
+             \x20 --name <name>   Deploy name (default {LIFECYCLE_NAME_DEFAULT})\n\
+             \x20 --help          Show this help\n\
+             \n\
+             Restarts the two services `deploy` installed for the named\n\
+             deploy (the MCP server and the tunnel). A re-deploy rewrites\n\
+             the unit files and the binary on disk, but an already running\n\
+             service keeps the old binary until it is restarted, so this\n\
+             is how a deployed server picks up a new version. Services\n\
+             that are stopped are started instead. When no deploy by that\n\
+             name exists, or nothing was installed as a service, the\n\
+             command says so instead of deploying anything. See\n\
+             docs/DEPLOY.md.\n"
         ),
         _ => format!(
             "forge-anything status: show whether the deployed services run.\n\

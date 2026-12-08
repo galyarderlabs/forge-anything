@@ -207,6 +207,31 @@ fn command_output(cmd: &str, args: &[&str]) -> (String, bool) {
     }
 }
 
+/// Run a command and return its stderr plus whether it succeeded.
+/// Stderr is what a failed service call says about itself, so the
+/// restart (and start/stop) errors carry it instead of only naming
+/// the service.
+fn command_stderr(cmd: &str, args: &[&str]) -> (String, bool) {
+    match Command::new(cmd).args(args).stdin(Stdio::null()).output() {
+        Ok(out) => (
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            out.status.success(),
+        ),
+        Err(_) => (String::new(), false),
+    }
+}
+
+/// A failed service command's error, with the command's stderr
+/// appended when it says something.
+fn command_error(message: String, stderr: &str) -> String {
+    let stderr = stderr.trim();
+    if stderr.is_empty() {
+        message
+    } else {
+        format!("{message}: {stderr}")
+    }
+}
+
 /// Install and start both services. Returns true when they are
 /// installed and running, false when this backend is not available
 /// here (the caller falls back to the foreground), and an error when
@@ -235,6 +260,43 @@ pub fn stop(backend: Backend, name: &str) -> Result<(), String> {
     stop_one(backend, "MCP server", &mcp)?;
     stop_one(backend, "tunnel", &tunnel)?;
     Ok(())
+}
+
+/// Restart both services, so a re-deploy picks up the new binary
+/// and unit files. An already running service keeps the old binary
+/// until it is restarted, so `deploy` restarts the services it
+/// just installed when they were already there. Stopped services
+/// are started by the same call.
+pub fn restart(backend: Backend, name: &str) -> Result<(), String> {
+    let (mcp, tunnel) = service_names(backend, name);
+    restart_one(backend, "MCP server", &mcp)?;
+    restart_one(backend, "tunnel", &tunnel)?;
+    Ok(())
+}
+
+fn restart_one(backend: Backend, role: &str, service: &str) -> Result<(), String> {
+    match backend {
+        // `restart` restarts a running service and starts a
+        // stopped one: the one command a re-deploy needs.
+        Backend::Systemd => {
+            let base = format!("could not restart the {role} service ({service})");
+            let (stderr, ok) = command_stderr("systemctl", &["--user", "restart", service]);
+            if ok {
+                Ok(())
+            } else {
+                Err(command_error(base, &stderr))
+            }
+        }
+        // `kickstart -k` kills a running job and starts a new one,
+        // and starts a loaded-but-stopped one; when the job is not
+        // loaded at all, `bootstrap` loads it (RunAtLoad starts it).
+        Backend::Launchd => launchd_restart(role, service),
+        // Task Scheduler has no restart: stop, then start.
+        Backend::ScheduledTask => {
+            stop_one(backend, role, service)?;
+            start_one(backend, role, service)
+        }
+    }
 }
 
 /// The state of both services, MCP first. A service whose definition
@@ -303,15 +365,31 @@ fn start_one(backend: Backend, role: &str, service: &str) -> Result<(), String> 
     if state_of(backend, service) == ServiceState::Running {
         return Ok(());
     }
-    let ok = match backend {
-        Backend::Systemd => command_ok("systemctl", &["--user", "start", service]),
-        Backend::Launchd => launchd_start(service),
-        Backend::ScheduledTask => command_ok("schtasks", &["/run", "/tn", service]),
-    };
-    if ok {
-        Ok(())
-    } else {
-        Err(format!("could not start the {role} service ({service})"))
+    let base = format!("could not start the {role} service ({service})");
+    match backend {
+        Backend::Systemd => {
+            let (stderr, ok) = command_stderr("systemctl", &["--user", "start", service]);
+            if ok {
+                Ok(())
+            } else {
+                Err(command_error(base, &stderr))
+            }
+        }
+        Backend::Launchd => {
+            if launchd_start(service) {
+                Ok(())
+            } else {
+                Err(base)
+            }
+        }
+        Backend::ScheduledTask => {
+            let (stderr, ok) = command_stderr("schtasks", &["/run", "/tn", service]);
+            if ok {
+                Ok(())
+            } else {
+                Err(command_error(base, &stderr))
+            }
+        }
     }
 }
 
@@ -319,15 +397,31 @@ fn stop_one(backend: Backend, role: &str, service: &str) -> Result<(), String> {
     if state_of(backend, service) != ServiceState::Running {
         return Ok(());
     }
-    let ok = match backend {
-        Backend::Systemd => command_ok("systemctl", &["--user", "stop", service]),
-        Backend::Launchd => launchd_stop(service),
-        Backend::ScheduledTask => command_ok("schtasks", &["/end", "/tn", service]),
-    };
-    if ok {
-        Ok(())
-    } else {
-        Err(format!("could not stop the {role} service ({service})"))
+    let base = format!("could not stop the {role} service ({service})");
+    match backend {
+        Backend::Systemd => {
+            let (stderr, ok) = command_stderr("systemctl", &["--user", "stop", service]);
+            if ok {
+                Ok(())
+            } else {
+                Err(command_error(base, &stderr))
+            }
+        }
+        Backend::Launchd => {
+            if launchd_stop(service) {
+                Ok(())
+            } else {
+                Err(base)
+            }
+        }
+        Backend::ScheduledTask => {
+            let (stderr, ok) = command_stderr("schtasks", &["/end", "/tn", service]);
+            if ok {
+                Ok(())
+            } else {
+                Err(command_error(base, &stderr))
+            }
+        }
     }
 }
 
@@ -756,6 +850,35 @@ fn launchd_start(label: &str) -> bool {
     };
     let plist = dir.join(format!("{label}.plist")).display().to_string();
     command_ok("launchctl", &["bootstrap", &target, &plist])
+}
+
+/// Restart a LaunchAgent, reporting the command's stderr on failure.
+/// `kickstart -k` kills a running job and starts a new one, and
+/// starts a loaded-but-stopped one; when the job is not loaded at
+/// all, `bootstrap` loads it (RunAtLoad starts it). This mirrors
+/// `launchd_start`, which only answers whether the job started and
+/// so cannot carry the stderr.
+fn launchd_restart(role: &str, service: &str) -> Result<(), String> {
+    let base = format!("could not restart the {role} service ({service})");
+    let Ok(uid) = user_id() else {
+        return Err(format!("{base}: cannot read the user id"));
+    };
+    let target = format!("gui/{uid}");
+    let (stderr, ok) = command_stderr("launchctl", &["kickstart", "-k", &target, service]);
+    if ok {
+        return Ok(());
+    }
+    let kickstart_stderr = stderr;
+    let Ok(dir) = launchd_agent_dir() else {
+        return Err(command_error(base, &kickstart_stderr));
+    };
+    let plist = dir.join(format!("{service}.plist")).display().to_string();
+    let (stderr, ok) = command_stderr("launchctl", &["bootstrap", &target, &plist]);
+    if ok {
+        Ok(())
+    } else {
+        Err(command_error(base, &stderr))
+    }
 }
 
 /// Stop a LaunchAgent: `bootout` stops it and unloads it, so it

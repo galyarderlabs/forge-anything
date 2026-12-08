@@ -12,6 +12,7 @@
 //! config    Store settings once (image/video keys)
 //! start     Start the deployed MCP server and tunnel
 //! stop      Stop the deployed MCP server and tunnel
+//! restart   Restart the deployed MCP server and tunnel
 //! status    Show whether the deployed services are running
 //! smoke     Run system integrity checks
 //! verify    Run the QUICK_START phase 3 verification end to end
@@ -28,8 +29,8 @@
 //! Tunnel for the user's own account, sets the hostname's DNS, and runs
 //! the MCP server plus the tunnel. `config` stores the image/video
 //! settings once, so `mcp` and `deploy` read them when neither a flag
-//! nor an environment variable is given. `start`, `stop`, and `status`
-//! manage the services `deploy` installed, on the service backend
+//! nor an environment variable is given. `start`, `stop`, `restart`,
+//! and `status` manage the services `deploy` installed, on the service backend
 //! for the OS. `smoke`
 //! still runs the repo's `scripts/smoke.sh` with the arguments passed
 //! through, and the CLI exits with the script's exit code. `verify`
@@ -104,7 +105,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "mcp" => Ok(mcp::run(&rest)),
         "deploy" => Ok(deploy::run(&rest)),
         "config" => config::run(&rest),
-        "start" | "stop" | "status" => lifecycle::run(&command, &rest),
+        "start" | "stop" | "restart" | "status" => lifecycle::run(&command, &rest),
         "smoke" => run_script_command(&command, &rest),
         "verify" => verify::run(&rest),
         _ => {
@@ -236,6 +237,7 @@ fn help_text() -> String {
          \x20 config    Store settings once (image/video keys)\n\
          \x20 start     Start the deployed MCP server and tunnel\n\
          \x20 stop      Stop the deployed MCP server and tunnel\n\
+         \x20 restart   Restart the deployed MCP server and tunnel\n\
          \x20 status    Show whether the deployed services are running\n\
          \x20 smoke     Run system integrity checks\n\
          \x20 verify    Run the phase 3 verification end to end\n\

@@ -366,18 +366,6 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    println!("MCP is live at https://{}/mcp", args.domain);
-    println!(
-        "bearer token (printed once, saved in {}):",
-        state_path.display()
-    );
-    println!("{mcp_token}");
-    println!("Keep the token secret: anyone with it can call the MCP.");
-    println!(
-        "Browser clients (Gemini web, Claude web, ChatGPT) connect with OAuth at the same URL;"
-    );
-    println!("the authorize screen asks for this token as the secret.");
-
     match args.service {
         ServiceMode::Foreground => {
             println!("starting the MCP server and the tunnel (Ctrl-C stops both)...");
@@ -389,6 +377,7 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
                         return ExitCode::from(2);
                     }
                 };
+            print_live_message(&args.domain, &state_path, &mcp_token);
             verify_public(&args.domain);
             watch_children(children)
         }
@@ -406,16 +395,35 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
                     return ExitCode::from(1);
                 }
             };
-            let installed = match service::detect() {
-                Some(backend) => service::install(backend, &spec),
+            // A re-deploy rewrites the unit files and the binary on
+            // disk, but `enable --now` only starts services that are
+            // not running yet: an already running service keeps the
+            // old binary until it is restarted. Remember whether the
+            // services were already there, so they are restarted
+            // below and the deployed server runs what was just
+            // installed.
+            let backend = service::detect();
+            let already_installed = backend.is_some_and(|b| service::installed(b, &args.name));
+            let installed = match backend {
+                Some(b) => service::install(b, &spec),
                 None => Ok(false),
             };
             match installed {
                 Ok(true) => {
-                    let backend = service::detect().expect("a backend installed the services");
+                    let backend = backend.expect("a backend installed the services");
+                    if already_installed {
+                        println!(
+                            "services were already installed, so they are restarted to pick up the new binary."
+                        );
+                        if let Err(e) = service::restart(backend, &args.name) {
+                            eprintln!("forge-anything deploy: could not restart the services: {e}");
+                            return ExitCode::from(1);
+                        }
+                    }
+                    print_live_message(&args.domain, &state_path, &mcp_token);
                     let (mcp, tunnel) = service::service_names(backend, &args.name);
                     println!(
-                        "installed as {}: {} and {} (manage them with: forge-anything start|stop|status --name {}).",
+                        "installed as {}: {} and {} (manage them with: forge-anything start|stop|restart|status --name {}).",
                         service::describe(backend),
                         mcp,
                         tunnel,
@@ -447,6 +455,7 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
                             return ExitCode::from(2);
                         }
                     };
+                    print_live_message(&args.domain, &state_path, &mcp_token);
                     verify_public(&args.domain);
                     watch_children(children)
                 }
@@ -471,6 +480,7 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
                                 return ExitCode::from(2);
                             }
                         };
+                        print_live_message(&args.domain, &state_path, &mcp_token);
                         verify_public(&args.domain);
                         watch_children(children)
                     }
@@ -478,6 +488,26 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
             }
         }
     }
+}
+
+/// The success message: the public URL plus the bearer token. It is
+/// printed only once the server is actually running, after the
+/// services installed (and restarted, on a re-deploy) or the
+/// foreground children spawned. Printing it earlier would call the
+/// MCP live and then fail with an error, which is what the token
+/// holder would remember.
+fn print_live_message(domain: &str, state_path: &Path, mcp_token: &str) {
+    println!("MCP is live at https://{domain}/mcp");
+    println!(
+        "bearer token (printed once, saved in {}):",
+        state_path.display()
+    );
+    println!("{mcp_token}");
+    println!("Keep the token secret: anyone with it can call the MCP.");
+    println!(
+        "Browser clients (Gemini web, Claude web, ChatGPT) connect with OAuth at the same URL;"
+    );
+    println!("the authorize screen asks for this token as the secret.");
 }
 
 /// Print the whole plan without doing any of it. The plan is always
