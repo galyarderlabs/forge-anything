@@ -39,10 +39,15 @@ def _fire_pre_llm(ctx, **kwargs):
 
 
 class TestPluginRegistration:
-    def test_register_attaches_only_pre_llm_call_hook(self, mock_ctx):
+    def test_register_attaches_pre_llm_call_and_post_compaction_hooks(
+        self, mock_ctx
+    ):
         plugin = _load_plugin()
         plugin.register(mock_ctx)
-        assert list(mock_ctx._hooks.keys()) == ["pre_llm_call"]
+        assert list(mock_ctx._hooks.keys()) == [
+            "pre_llm_call",
+            "post_compaction",
+        ]
 
     def test_register_registers_every_stock_skill_as_path(self, mock_ctx):
         plugin = _load_plugin()
@@ -117,12 +122,12 @@ class TestBootstrapInjection:
 class TestLayoutResolution:
     def _stage(self, tmp_path, layout):
         """Copy the plugin module + a minimal skills tree in the given layout."""
-        src_skills = Path(_PLUGIN_DIR).parent / "skills"
+        src_skills = Path(_PLUGIN_DIR).parent / ".agents" / "skills"
         if layout == "clone":
             plugdir = tmp_path / "forge-anything" / ".hermes-plugin"
         else:  # flat: module at the plugin dir root, skills nested inside it
             plugdir = tmp_path / "forge-anything"
-        skills = tmp_path / "forge-anything" / "skills"
+        skills = tmp_path / "forge-anything" / ".agents" / "skills"
         plugdir.mkdir(parents=True, exist_ok=True)
         shutil.copy(Path(_PLUGIN_DIR) / "__init__.py", plugdir / "__init__.py")
         for skill in ("using-forge-anything", "brainstorming"):
@@ -157,7 +162,9 @@ class TestLayoutResolution:
         plugdir.mkdir(parents=True)
         shutil.copy(Path(_PLUGIN_DIR) / "__init__.py", plugdir / "__init__.py")
         mod = self._load_from(plugdir)
-        with pytest.raises(RuntimeError, match="cannot find the skills"):
+        with pytest.raises(
+            RuntimeError, match="cannot find the .agents/skills/ tree"
+        ):
             mod.register(mock_ctx)
 
 
@@ -211,9 +218,10 @@ class TestCommandRegistration:
         expected["agent"] = (
             "Delegate to a Forge agent as a Hermes subagent "
             "(delegate_task with its soul + memory). "
+            "Bare /agent lists the agents. "
             "Usage: /agent <slug> <goal>"
         )
-        assert len(mock_ctx._commands) == 30
+        assert len(mock_ctx._commands) == len(expected)
         assert set(mock_ctx._commands) == set(expected)
         for name, (_, description) in mock_ctx._commands.items():
             assert description == expected[name], f"/{name} description drift"
@@ -252,8 +260,8 @@ class TestCommandRegistration:
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         # Point the module at a skills tree so only the commands are absent.
-        src_skills = Path(_PLUGIN_DIR).parent / "skills"
-        skills = tmp_path / "forge-anything" / "skills"
+        src_skills = Path(_PLUGIN_DIR).parent / ".agents" / "skills"
+        skills = tmp_path / "forge-anything" / ".agents" / "skills"
         for skill in ("using-forge-anything", "brainstorming"):
             shutil.copytree(src_skills / skill, skills / skill)
         mod.register(mock_ctx)
@@ -293,13 +301,22 @@ class TestAgentCommand:
         assert mock_ctx._injected == []
         assert "No Forge agent named 'no-such-agent'" in result
 
-    def test_agent_handler_without_args_returns_usage(self, mock_ctx):
+    def test_agent_handler_without_args_lists_all_agents(self, mock_ctx):
         plugin = _load_plugin()
         plugin.register(mock_ctx)
         handler, _ = mock_ctx._commands["agent"]
         result = handler(args="")
         assert mock_ctx._injected == []
         assert result.startswith("Usage: /agent <slug> <goal>")
+        agents_dir = plugin._agents_dir()
+        expected = sorted(
+            name
+            for name in os.listdir(agents_dir)
+            if os.path.isfile(os.path.join(agents_dir, name, "SOUL.md"))
+        )
+        assert f"Forge agents ({len(expected)}):" in result
+        for slug in expected:
+            assert f"- {slug}" in result
 
     def test_agent_handler_without_goal_returns_usage(self, mock_ctx):
         plugin = _load_plugin()

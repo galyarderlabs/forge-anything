@@ -1,9 +1,45 @@
 import json
+import logging
 import os
 import re
 from pathlib import Path
 
 BOOTSTRAP_MARKER = "forge-anything:using-forge-anything bootstrap for hermes"
+
+# Sessions whose bootstrap was compacted away and must be re-injected on
+# their next turn. Armed by the post_compaction hook, delivered by
+# pre_llm_call (see _on_compaction). An insertion-ordered dict, not a
+# set: there is no session-delete hook in the Hermes API surface this
+# plugin targets, so a session that is compacted and then deleted
+# without another turn would otherwise leave its id here forever.
+# The cap is only a backstop — the set is normally 0-2 entries, since
+# each mark is consumed on the session's next turn.
+_PENDING_BOOTSTRAP_MAX = 512
+_PENDING_BOOTSTRAP: dict[str, None] = {}
+
+
+def _on_compaction(
+    session_id=None, kind=None, reason=None, old_session_id=None, **kwargs
+):
+    """Arm a bootstrap re-injection after a compaction.
+
+    Hermes' post_compaction hook (main, 18 Oct 2026) is an observer: its
+    return value is ignored and it cannot put text into the model's
+    context. The working pattern is to record the session here and let
+    the next pre_llm_call deliver the bootstrap. Only the kinds that
+    rewrite the transcript arm it — prune_tool_results only drops tool
+    results, and provider_native compaction happens on the provider's
+    side. The session_id here is the session holding the compacted
+    transcript now, so a rotation is already followed; the old id is
+    dropped from the pending set because no future turn arrives under
+    it — a mark for it could never be delivered.
+    """
+    if old_session_id:
+        _PENDING_BOOTSTRAP.pop(old_session_id, None)
+    if kind in ("summarize", "micro_summarize") and session_id:
+        _PENDING_BOOTSTRAP[session_id] = None
+        if len(_PENDING_BOOTSTRAP) > _PENDING_BOOTSTRAP_MAX:
+            _PENDING_BOOTSTRAP.pop(next(iter(_PENDING_BOOTSTRAP)))
 
 
 def _skills_dir() -> str:
@@ -91,17 +127,25 @@ def _build_bootstrap(skills_dir: str) -> str:
 
 
 def _commands_file() -> str | None:
-    """Locate commands/rendered.json for either supported install layout.
+    """Locate .agents/commands/rendered.json for either supported install layout.
 
     Same two layouts as _skills_dir: the plugin dir is the repo root in a
     git-clone install, or the plugin files sit flattened in the plugin dir
     root. Returns None when the file is absent (an older checkout): commands
     are additive, so the plugin keeps working without them.
+
+    The path used to be docs/commands/rendered.json; commit 5d6819cb moved
+    the renders into .agents/ and this lookup was never moved with it, so
+    the plugin silently registered zero commands until this fix.
     """
     here = os.path.dirname(os.path.realpath(__file__))
     candidates = (
-        os.path.realpath(os.path.join(here, "..", "docs", "commands", "rendered.json")),
-        os.path.realpath(os.path.join(here, "docs", "commands", "rendered.json")),
+        os.path.realpath(
+            os.path.join(here, "..", ".agents", "commands", "rendered.json")
+        ),
+        os.path.realpath(
+            os.path.join(here, ".agents", "commands", "rendered.json")
+        ),
     )
     for cand in candidates:
         if os.path.isfile(cand):
@@ -183,9 +227,20 @@ def register(ctx):
         def handle_agent(args, session_key=None, **kwargs):
             parts = (args or "").strip().split(None, 1)
             if not parts:
+                # Bare /agent is the discovery surface: a fresh user has
+                # no other way to learn the 54 slugs.
+                slugs = sorted(
+                    name
+                    for name in os.listdir(agents_dir)
+                    if os.path.isfile(
+                        os.path.join(agents_dir, name, "SOUL.md")
+                    )
+                )
+                lines = "\n".join(f"- {slug}" for slug in slugs)
                 return (
                     "Usage: /agent <slug> <goal> — delegate to a Forge "
-                    "agent as a subagent."
+                    "agent as a subagent.\n\n"
+                    f"Forge agents ({len(slugs)}):\n{lines}"
                 )
             slug = parts[0]
             goal = parts[1].strip() if len(parts) > 1 else ""
@@ -217,6 +272,7 @@ def register(ctx):
             handle_agent,
             "Delegate to a Forge agent as a Hermes subagent "
             "(delegate_task with its soul + memory). "
+            "Bare /agent lists the agents. "
             "Usage: /agent <slug> <goal>",
         )
 
@@ -238,6 +294,25 @@ def register(ctx):
     ):
         if is_first_turn and platform != "subagent":
             return {"context": bootstrap}
+        if session_id in _PENDING_BOOTSTRAP and platform != "subagent":
+            _PENDING_BOOTSTRAP.pop(session_id, None)
+            return {"context": bootstrap}
         return None
 
     ctx.register_hook("pre_llm_call", pre_llm_call)
+
+    # The post_compaction hook landed on Hermes main 18 Oct 2026 and is in
+    # no older release: registering it on an older Hermes raises, so the
+    # registration is best-effort. Without it the plugin keeps working
+    # exactly as before — the bootstrap is injected on the first turn
+    # only, and a compacted session needs a fresh session. The catch is
+    # deliberately broad because the exact type an older Hermes raises
+    # for an unknown hook is not documented — but it is never silent:
+    # a failed registration is logged so a missing hook shows up
+    # instead of looking like a working install.
+    try:
+        ctx.register_hook("post_compaction", _on_compaction)
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "forge-anything: post_compaction hook not registered: %s", exc
+        )
