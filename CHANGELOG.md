@@ -2,6 +2,24 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.14.0] - 2026-12-08
+
+### Breaking Changes
+
+- **`forge-anything deploy` no longer accepts a Cloudflare API token.** The `--api-token` and `--account-id` flags and the `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` environment variables are gone; deploy logs in only through the browser, the same flow as Notchfolk. Scripts that passed those flags now fail as unknown options — drop the flags and let the browser login run. The deploy-time `--image-*` / `--video-*` flags are gone too; set image and video keys once with `forge-anything config set` and deploy reads the saved config. Deploys made before this release keep working: their saved tunnel token is still honored on reuse.
+
+### Added
+
+- **Antigravity runs the 30 Forge commands as plugin skills.** Antigravity has no slash-command primitive, so the commands now render as skills invoked as `/<skill-name>`; the dead `.toml` renders are gone.
+
+### Fixed
+
+- **OpenCode shows the 54 Forge agents.** They were all `mode: subagent`, which OpenCode hides from the Agents list and the Tab cycle; they now render as `mode: all`, so they appear and can still be delegated to.
+- **OpenCode shows the 30 Forge commands.** The plugin never registered them, so none were typable; it now registers all 30, with `$ARGUMENTS` substitution.
+- **The OpenCode bootstrap reaches the model on OpenCode 2.4.5.** The inject step only understood the old message shape, so on the new shape it found no user message and returned silently without injecting anything; it now handles both shapes and warns once when it finds no user message.
+- **The Hermes plugin registers commands on a fresh install.** It pointed at a commands file that moved, so every fresh Hermes install silently registered zero commands; the path is fixed, the 30 commands register, and `/agent` lists all 54 agents. The plugin also re-injects the bootstrap after a compaction, warns instead of silently skipping the MCP setup, and ships a starter list of 20 commands.
+- **Deploy no longer tells users to pass image/video keys at deploy time.** The quick start now shows all six `config set` settings in phase 5, and phase 6 points back to them instead of showing deploy flags.
+
 ## [4.13.2] - 2026-12-07
 
 ### Fixed
