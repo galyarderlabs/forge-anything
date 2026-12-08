@@ -221,23 +221,40 @@ const getCommands = () => {
   return commands;
 };
 
-// The V1 messages transform, unchanged: prepend the bootstrap to the
-// first user message, exactly once. The V2 `context` hook receives one
-// mutable event instead of separate input/output objects. Not every
-// message in event.messages carries `info` — OpenCode 2.4.5 sends
-// messages without it, and reading `m.info.role` on those threw and
-// broke the whole chat — so every access here is guarded, and the hook
-// itself never throws: a failed injection degrades to "no bootstrap",
-// never to a dead chat.
+// Prepend the bootstrap to the first user message, exactly once. The
+// V2 `context` hook receives one mutable event instead of separate
+// input/output objects, and its messages carry the V2 shape
+// `{ id, role, content: [...] }` — not the V1 shape
+// `{ info: { role }, parts: [...] }` this function used to assume. On
+// OpenCode 2.4.5 the V1-only lookup found no user message and returned
+// silently, so the bootstrap never reached the model (#253). Both
+// shapes are handled here so an older OpenCode keeps working too.
+// Not every message carries the fields we read, so every access is
+// guarded, and the hook itself never throws: a failed injection
+// degrades to "no bootstrap", never to a dead chat. A missing user
+// message is logged once instead of failing silently again.
+let _noUserMessageWarned = false;
+
+const roleOf = (m) => m?.role ?? m?.info?.role;
+const partsOf = (m) => m?.content ?? m?.parts;
+
 const injectBootstrap = (bootstrap, messages) => {
   if (!bootstrap || !Array.isArray(messages) || !messages.length) return;
   const firstUser = messages.find(
-    (m) => m && m.info && m.info.role === 'user' && Array.isArray(m.parts) && m.parts.length > 0
+    (m) => roleOf(m) === 'user' && Array.isArray(partsOf(m)) && partsOf(m).length > 0
   );
-  if (!firstUser) return;
-  if (firstUser.parts.some((p) => p && p.type === 'text' && typeof p.text === 'string' && p.text.includes('EXTREMELY_IMPORTANT'))) return;
-  const ref = firstUser.parts[0];
-  firstUser.parts.unshift({ ...ref, type: 'text', text: bootstrap });
+  if (!firstUser) {
+    if (!_noUserMessageWarned) {
+      _noUserMessageWarned = true;
+      console.warn(
+        '[forge-anything] context hook: no user message found, bootstrap not injected'
+      );
+    }
+    return;
+  }
+  const parts = partsOf(firstUser);
+  if (parts.some((p) => p && p.type === 'text' && typeof p.text === 'string' && p.text.includes('EXTREMELY_IMPORTANT'))) return;
+  parts.unshift({ type: 'text', text: bootstrap });
 };
 
 export default {
