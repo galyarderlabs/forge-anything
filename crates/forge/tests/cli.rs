@@ -942,7 +942,7 @@ fn write_deploy_state(tmp: &Path) {
 fn write_fake_systemctl(dir: &Path) {
     write_file(
         &dir.join("systemctl"),
-        "#!/bin/bash\necho \"$@\" >> \"$FAKE_LOG\"\nif [ \"$1\" = \"--user\" ]; then shift; fi\ncase \"$1\" in\n--version) exit 0;;\ndaemon-reload) exit 0;;\nenable|start|stop) exit 0;;\nis-active)\n  echo \"$FAKE_SYSTEMCTL_STATE\"\n  if [ \"$FAKE_SYSTEMCTL_STATE\" = \"active\" ]; then exit 0; else exit 3; fi;;\nesac\nexit 0\n",
+        "#!/bin/bash\necho \"$@\" >> \"$FAKE_LOG\"\nif [ \"$1\" = \"--user\" ]; then shift; fi\ncase \"$1\" in\n--version) exit 0;;\ndaemon-reload) exit 0;;\nenable|start|stop) exit 0;;\nrestart) exit \"${FAKE_RESTART_EXIT:-0}\";;\nis-active)\n  echo \"$FAKE_SYSTEMCTL_STATE\"\n  if [ \"$FAKE_SYSTEMCTL_STATE\" = \"active\" ]; then exit 0; else exit 3; fi;;\nesac\nexit 0\n",
     );
     #[cfg(unix)]
     {
@@ -989,6 +989,33 @@ fn write_fake_schtasks(dir: &Path) {
 
 fn fake_log(tmp: &Path) -> PathBuf {
     tmp.join("fake.log")
+}
+
+/// A fake `cloudflared` that logs its argv and answers `tunnel list`
+/// with the named tunnel, `route dns` with success, and `login` with
+/// success. The deploy's login is skipped when the certificate
+/// already exists (see the deploy tests).
+fn write_fake_cloudflared(dir: &Path) {
+    write_file(
+        &dir.join("cloudflared"),
+        "#!/bin/bash\necho \"cloudflared $@\" >> \"$FAKE_LOG\"\nif [ \"$1\" = \"tunnel\" ]; then shift; fi\ncase \"$1\" in\nlist) echo '[{\"id\":\"tunnel-1\",\"name\":\"forge-anything-mcp\"}]'; exit 0;;\nroute) exit 0;;\ncreate) echo \"Created tunnel forge-anything-mcp with id 11111111-1111-1111-1111-111111111111\"; exit 0;;\nlogin) exit 0;;\nesac\nexit 0\n",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir.join("cloudflared"), fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// A fake `curl` that always answers 200, so `verify_public` passes
+/// on the first try instead of waiting on the real network.
+fn write_fake_curl(dir: &Path) {
+    write_file(&dir.join("curl"), "#!/bin/bash\nprintf '200\\n'\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir.join("curl"), fs::Permissions::from_mode(0o755));
+    }
 }
 
 fn read_fake_log(tmp: &Path) -> String {
@@ -1238,6 +1265,97 @@ fn lifecycle_systemd_restart_starts_stopped_services() {
         logged.contains("--user restart forge-anything-mcp-tunnel"),
         "{logged}"
     );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn deploy_redeploy_prints_live_only_after_a_successful_restart() {
+    let tmp = lifecycle_tmp("deploy-restart-ok");
+    let fakes = tmp.join("bin");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_systemctl(&fakes);
+    write_fake_cloudflared(&fakes);
+    write_fake_curl(&fakes);
+    // The Cloudflare login is skipped: the certificate exists, and
+    // the tunnel credentials file exists too.
+    let cf = tmp.join("home").join(".cloudflared");
+    fs::create_dir_all(&cf).expect("create cloudflared dir");
+    fs::write(cf.join("cert.pem"), "").expect("write cert");
+    fs::write(cf.join("tunnel-1.json"), "").expect("write tunnel creds");
+    // The services are already installed, so the re-deploy restarts them.
+    let units = tmp.join("xdg").join("systemd").join("user");
+    fs::create_dir_all(&units).expect("create unit dir");
+    fs::write(units.join("forge-anything-mcp.service"), "").expect("write mcp unit");
+    fs::write(units.join("forge-anything-mcp-tunnel.service"), "").expect("write tunnel unit");
+    let log = fake_log(&tmp);
+    let log_str = log.to_str().unwrap();
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[("FAKE_LOG", log_str)],
+        &["deploy", "--domain", "mcp.example.com"],
+    );
+    assert!(
+        out.status.success(),
+        "deploy exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("MCP is live at https://mcp.example.com/mcp"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("bearer token (printed once"), "{stdout}");
+    let logged = read_fake_log(&tmp);
+    assert!(
+        logged.contains("--user restart forge-anything-mcp"),
+        "{logged}"
+    );
+    assert!(
+        logged.contains("--user restart forge-anything-mcp-tunnel"),
+        "{logged}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn deploy_redeploy_hides_the_live_message_when_restart_fails() {
+    let tmp = lifecycle_tmp("deploy-restart-fail");
+    let fakes = tmp.join("bin");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_systemctl(&fakes);
+    write_fake_cloudflared(&fakes);
+    write_fake_curl(&fakes);
+    let cf = tmp.join("home").join(".cloudflared");
+    fs::create_dir_all(&cf).expect("create cloudflared dir");
+    fs::write(cf.join("cert.pem"), "").expect("write cert");
+    fs::write(cf.join("tunnel-1.json"), "").expect("write tunnel creds");
+    // The services are already installed, so the re-deploy restarts them.
+    let units = tmp.join("xdg").join("systemd").join("user");
+    fs::create_dir_all(&units).expect("create unit dir");
+    fs::write(units.join("forge-anything-mcp.service"), "").expect("write mcp unit");
+    fs::write(units.join("forge-anything-mcp-tunnel.service"), "").expect("write tunnel unit");
+    let log = fake_log(&tmp);
+    let log_str = log.to_str().unwrap();
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[("FAKE_LOG", log_str), ("FAKE_RESTART_EXIT", "1")],
+        &["deploy", "--domain", "mcp.example.com"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "deploy exits 1 when restart fails: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !stdout.contains("MCP is live"),
+        "no live message on a failed restart: {stdout}"
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("could not restart"), "{err}");
     let _ = fs::remove_dir_all(&tmp);
 }
 
