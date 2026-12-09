@@ -575,7 +575,8 @@ fn mcp_unit(spec: &ServiceSpec) -> String {
          [Service]\n\
          ExecStart={} mcp --http --host {} --port {} --public-url https://{}\n\
          EnvironmentFile={}\n\
-         Restart=on-failure\n\
+         Restart=always\n\
+         RestartSec=5\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
@@ -589,7 +590,8 @@ fn mcp_unit(spec: &ServiceSpec) -> String {
 }
 
 /// The tunnel service: runs cloudflared from the deploy config,
-/// after the MCP service, restarts on failure. The tunnel credential
+/// after the MCP service, and always restarts it (a clean exit still
+/// means the tunnel is down). The tunnel credential
 /// comes from the config's credentials file (login path) or the
 /// TUNNEL_TOKEN in the env file (API path).
 fn tunnel_unit(spec: &ServiceSpec) -> String {
@@ -601,7 +603,8 @@ fn tunnel_unit(spec: &ServiceSpec) -> String {
          [Service]\n\
          ExecStart=/usr/bin/env {} tunnel --config {} run\n\
          EnvironmentFile={}\n\
-         Restart=on-failure\n\
+         Restart=always\n\
+         RestartSec=5\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
@@ -1041,7 +1044,8 @@ mod tests {
             ),
             "{mcp}"
         );
-        assert!(mcp.contains("Restart=on-failure"), "{mcp}");
+        assert!(mcp.contains("Restart=always"), "{mcp}");
+        assert!(mcp.contains("RestartSec=5"), "{mcp}");
         assert!(!mcp.contains("--auth-token"), "{mcp}");
         let tunnel = tunnel_unit(&s);
         assert!(
@@ -1052,7 +1056,8 @@ mod tests {
             tunnel.contains("ExecStart=/usr/bin/env cloudflared tunnel --config /home/u/.config/forge-anything/cloudflared-forge-anything-mcp.yml run"),
             "{tunnel}"
         );
-        assert!(tunnel.contains("Restart=on-failure"), "{tunnel}");
+        assert!(tunnel.contains("Restart=always"), "{tunnel}");
+        assert!(tunnel.contains("RestartSec=5"), "{tunnel}");
     }
 
     #[test]
