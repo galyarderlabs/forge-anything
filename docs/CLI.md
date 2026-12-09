@@ -372,6 +372,15 @@ reported as a manual step: re-add the marketplace, reinstall from
 the `/plugin` UI, and restart the agent. Every harness needs a
 reload, a restart, or a new session to load the new plugin copy.
 
+OpenCode only registers a plugin installed through `plugin add`
+(which writes the deprecated `plugin` key in `opencode.json`); an
+install set up per docs under the current `plugins` key is invisible
+to `plugin list`, so `plugin update` fails with "not configured".
+When that happens the upgrade recovers by reinstalling (`plugin
+remove`, then `plugin add`) and reports it, so the user knows the
+config was rewritten. If the recovery itself fails, both errors are
+reported.
+
 ```bash
 forge-anything upgrade --check
 forge-anything upgrade --plugins

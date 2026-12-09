@@ -145,15 +145,25 @@ Delivers the commands as plugin skills (`skills/<name>/SKILL.md`, typed as `/<na
 
 ### OpenCode
 
-Add forge-anything to the `plugins` array in your `opencode.json` (global or project-level):
+Install the plugin through the CLI, which registers it:
 
-```json
-{
-  "plugins": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git"]
-}
+```bash
+opencode plugin add forge-anything@git+https://github.com/galyarderlabs/forge-anything.git
 ```
 
+The CLI writes the entry under the `plugin` key in `opencode.json`
+(the schema marks that key deprecated, but it is the only key the
+CLI registers; an entry under the current `plugins` key is invisible
+to `plugin list` and cannot be updated). Do not add the entry to the
+`plugins` array by hand.
+
 Restart OpenCode. The plugin auto-installs and registers all skills, all agents (mode `all` through `ctx.agent.transform`, rendered from `.opencode/agents/*.md`), and the MCP server, and the commands are registered by the plugin through `ctx.command.transform` (from `.opencode/commands/*.md` — OpenCode never scans an installed plugin package's command directory, so the files alone register nothing). Full instructions: `.opencode/INSTALL.md`.
+
+Update with `forge-anything upgrade --plugins`. If `plugin update`
+reports the plugin is not configured (an install set up under the
+`plugins` key), the upgrade reinstalls it (`plugin remove`, then
+`plugin add`) and reports the recovery; the same remove + add is
+the manual recovery.
 
 ### GitHub Copilot CLI
 

@@ -2004,3 +2004,59 @@ fn upgrade_check_to_the_current_version_reports_up_to_date() {
         "check reports up to date: {text}"
     );
 }
+
+/// A fake `opencode` that models issue #261: `plugin update` fails
+/// because the plugin was set up per docs under the `plugins` key and
+/// is not registered, while `plugin remove` and `plugin add` succeed.
+fn write_fake_opencode(dir: &Path) {
+    write_file(
+        &dir.join("opencode"),
+        "#!/bin/bash\necho \"$@\" >> \"$FAKE_LOG\"\ncase \"$1\" in\nplugin)\n  case \"$2\" in\n  update) echo \"Error: Plugin is not configured: $3\" >&2; exit 1;;\n  remove) exit 0;;\n  add) exit 0;;\n  esac;;\nesac\nexit 0\n",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir.join("opencode"), fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[test]
+fn upgrade_plugins_recovers_opencode_not_configured() {
+    let tmp = lifecycle_tmp("upgrade-opencode-fallback");
+    let fakes = tmp.join("fakes");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_opencode(&fakes);
+    let version = package_version();
+    // PATH is only the fakes dir plus the system dirs, so the other
+    // harness CLIs are skipped and only the fake opencode is found.
+    // --version <current> keeps the binary step from touching the
+    // network, so the run only exercises the plugin steps.
+    let out = Command::new(forge_bin())
+        .args(["upgrade", "--plugins", "--version", &version])
+        .current_dir(&tmp)
+        .env("HOME", tmp.join("home"))
+        .env("XDG_CONFIG_HOME", tmp.join("xdg"))
+        .env("PATH", format!("{}:/usr/bin:/bin", fakes.display()))
+        .env("FAKE_LOG", fake_log(&tmp))
+        .output()
+        .expect("run forge");
+    assert!(out.status.success(), "fallback run exits 0");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("plugins: opencode: updated (update reported not configured, reinstalled via remove + add)"),
+        "fallback is reported: {text}"
+    );
+    let log = read_fake_log(&tmp);
+    let spec = "forge-anything@git+https://github.com/galyarderlabs/forge-anything.git";
+    let update = log
+        .find(&format!("plugin update {spec}"))
+        .expect("update ran");
+    let remove = log
+        .find(&format!("plugin remove {spec}"))
+        .expect("remove ran");
+    let add = log.find(&format!("plugin add {spec}")).expect("add ran");
+    assert!(
+        update < remove && remove < add,
+        "fallback runs in order: {log}"
+    );
+}

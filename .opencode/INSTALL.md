@@ -6,13 +6,16 @@
 
 ## Installation
 
-Add forge-anything to the `plugins` array in your `opencode.json` (global or project-level):
+Install the plugin through the CLI, which registers it:
 
-```json
-{
-  "plugins": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git"]
-}
+```bash
+opencode plugin add forge-anything@git+https://github.com/galyarderlabs/forge-anything.git
 ```
+
+The CLI writes the entry under the `plugin` key in `opencode.json`
+(the schema marks that key deprecated, but it is the only key the
+CLI registers). Do not add the entry to the `plugins` array by hand:
+an entry there is invisible to `plugin list` and cannot be updated.
 
 Restart OpenCode. That's it  the plugin auto-installs and registers all skills.
 
@@ -29,14 +32,28 @@ use skill tool to load brainstorming
 
 ## Updating
 
-Forge Anything updates automatically when you restart OpenCode.
+Update with `forge-anything upgrade --plugins`, or directly:
 
-To pin a specific version:
+```bash
+opencode plugin update forge-anything@git+https://github.com/galyarderlabs/forge-anything.git
+```
 
-```json
-{
-  "plugins": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git#v5.0.3"]
-}
+If `plugin update` reports the plugin is not configured (the
+install was set up under the `plugins` key), recover by
+reinstalling:
+
+```bash
+opencode plugin remove forge-anything@git+https://github.com/galyarderlabs/forge-anything.git
+opencode plugin add forge-anything@git+https://github.com/galyarderlabs/forge-anything.git
+```
+
+`forge-anything upgrade --plugins` runs that same recovery
+automatically and reports it.
+
+To pin a specific version, install it with the ref:
+
+```bash
+opencode plugin add forge-anything@git+https://github.com/galyarderlabs/forge-anything.git#v5.0.3
 ```
 
 ## Troubleshooting
