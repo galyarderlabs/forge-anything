@@ -14,6 +14,7 @@
 //! stop      Stop the deployed MCP server and tunnel
 //! restart   Restart the deployed MCP server and tunnel
 //! status    Show whether the deployed services are running
+//! upgrade   Upgrade the installed binary and the harness plugins
 //! smoke     Run system integrity checks
 //! verify    Run the QUICK_START phase 3 verification end to end
 //! version   Show current Forge Anything version
@@ -60,6 +61,7 @@ mod oauth;
 mod security;
 mod service;
 mod token;
+mod upgrade;
 mod verify;
 mod version;
 
@@ -106,6 +108,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "deploy" => Ok(deploy::run(&rest)),
         "config" => config::run(&rest),
         "start" | "stop" | "restart" | "status" => lifecycle::run(&command, &rest),
+        "upgrade" => upgrade::run(&rest),
         "smoke" => run_script_command(&command, &rest),
         "verify" => verify::run(&rest),
         _ => {
@@ -239,6 +242,7 @@ fn help_text() -> String {
          \x20 stop      Stop the deployed MCP server and tunnel\n\
          \x20 restart   Restart the deployed MCP server and tunnel\n\
          \x20 status    Show whether the deployed services are running\n\
+         \x20 upgrade   Upgrade the binary and the harness plugins\n\
          \x20 smoke     Run system integrity checks\n\
          \x20 verify    Run the phase 3 verification end to end\n\
          \x20 version   Show current Forge Anything version\n\

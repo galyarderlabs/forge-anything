@@ -1964,3 +1964,43 @@ fn config_deploy_dry_run_reads_saved_keys() {
         "dry-run must never print a value: {text}"
     );
 }
+
+#[test]
+fn upgrade_help_lists_the_options() {
+    let out = run_forge(&["upgrade", "--help"]);
+    assert!(out.status.success(), "upgrade --help exits 0");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--version"), "help names --version: {text}");
+    assert!(text.contains("--check"), "help names --check: {text}");
+    assert!(text.contains("--plugins"), "help names --plugins: {text}");
+}
+
+#[test]
+fn upgrade_unknown_option_exits_1() {
+    let out = run_forge(&["upgrade", "--bogus"]);
+    assert_eq!(out.status.code(), Some(1), "unknown upgrade option exits 1");
+}
+
+#[test]
+fn upgrade_to_the_current_version_reports_up_to_date() {
+    let version = package_version();
+    let out = run_forge(&["upgrade", "--version", &version]);
+    assert!(
+        out.status.success(),
+        "upgrade to the current version exits 0"
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("up to date"), "reports up to date: {text}");
+}
+
+#[test]
+fn upgrade_check_to_the_current_version_reports_up_to_date() {
+    let version = package_version();
+    let out = run_forge(&["upgrade", "--check", "--version", &version]);
+    assert!(out.status.success(), "upgrade --check exits 0");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("up to date"),
+        "check reports up to date: {text}"
+    );
+}

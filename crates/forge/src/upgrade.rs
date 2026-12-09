@@ -1,0 +1,798 @@
+//! `forge-anything upgrade`: replace the installed binary with a newer
+//! release, and upgrade the harness plugins.
+//!
+//! The binary upgrade does what `install.sh` does, in Rust: it asks the
+//! GitHub API for the latest release, downloads the archive for this
+//! platform plus `SHA256SUMS`, verifies the checksum, extracts the new
+//! binary, and installs it by staging it inside the install directory
+//! and renaming it over the old one. The rename is what makes the
+//! install safe while the old binary is still running: a rename only
+//! swaps the directory entry, so the running process keeps the old
+//! inode, and on Unix the install never hits ETXTBSY. On Windows a
+//! running `.exe` cannot be replaced at all, so the deployed services
+//! are stopped first and started again after the swap. After the swap
+//! the deployed services that were running are restarted, so they pick
+//! up the new binary.
+//!
+//! The plugin upgrade runs each harness's own update command when that
+//! harness's CLI is on PATH, and reports per harness. Cursor has no
+//! CLI update path, so it is reported as a manual step instead of
+//! failing silently. Every harness needs a reload, a restart, or a new
+//! session to load the new plugin copy; the report says so.
+
+use crate::json;
+use crate::service::{self, ServiceState};
+use crate::version;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+const REPO: &str = "galyarderlabs/forge-anything";
+const API_LATEST: &str =
+    "https://api.github.com/repos/galyarderlabs/forge-anything/releases/latest";
+const MARKETPLACE: &str = "forge-anything-marketplace";
+const PLUGIN: &str = "forge-anything";
+const PLUGIN_AT_MARKETPLACE: &str = "forge-anything@forge-anything-marketplace";
+const PI_SPEC: &str = "git:github.com/galyarderlabs/forge-anything";
+const OPENCODE_SPEC: &str =
+    "forge-anything@git+https://github.com/galyarderlabs/forge-anything.git";
+const AGY_URL: &str = "https://github.com/galyarderlabs/forge-anything";
+
+const UPGRADE_HELP: &str = "forge-anything upgrade: replace the installed binary with a newer release, and upgrade the harness plugins.\n\
+\n\
+Usage:\n\
+\x20 forge-anything upgrade [--version <ver>] [--check] [--plugins] [--help]\n\
+\n\
+\x20 --version <ver>  Upgrade to a specific version instead of the latest\n\
+\x20 --check          Only report whether an upgrade is available, install nothing\n\
+\x20 --plugins        Also upgrade the installed harness plugins\n\
+\x20 --help           Show this help message\n\
+\n\
+The binary upgrade downloads the release archive for this platform,\n\
+verifies its SHA256 against SHA256SUMS, and installs it over the current\n\
+binary. Services that were running are restarted so they pick up the new\n\
+binary. The plugin upgrade runs each harness's own update command when\n\
+its CLI is on PATH (Claude, Pi, OMP, Codex, Antigravity, OpenCode, Copilot,\n\
+Hermes); Cursor has no CLI update path and is reported as a manual step.\n\
+Every harness needs a reload, a restart, or a new session to load the new\n\
+plugin copy.\n";
+
+/// `forge-anything upgrade [--version <ver>] [--check] [--plugins]`.
+pub fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
+    let mut target: Option<String> = None;
+    let mut check_only = false;
+    let mut plugins = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        match arg.as_str() {
+            "--help" | "-h" => {
+                print!("{UPGRADE_HELP}");
+                return Ok(ExitCode::from(0));
+            }
+            "--check" => check_only = true,
+            "--plugins" => plugins = true,
+            "--version" => {
+                i += 1;
+                target = Some(
+                    args.get(i)
+                        .cloned()
+                        .ok_or((1, "--version needs a value".to_string()))?,
+                );
+            }
+            _ if arg.starts_with("--version=") => {
+                target = Some(arg.trim_start_matches("--version=").to_string());
+            }
+            _ => {
+                return Err((1, format!("upgrade: unknown option '{arg}' (see --help)")));
+            }
+        }
+        i += 1;
+    }
+    let target = target.map(|v| strip_v(&v).to_string());
+
+    let mut failed = false;
+    let current = version::version();
+    match upgrade_binary(&current, target.as_deref(), check_only)? {
+        BinaryOutcome::UpToDate(v) => println!("forge-anything is up to date ({v})."),
+        BinaryOutcome::Upgraded(v) => println!("forge-anything upgraded to {v}."),
+        BinaryOutcome::Checked(v) => {
+            println!("forge-anything {current} -> {v} available.");
+        }
+    }
+    if check_only {
+        // --check never installs anything, including plugins.
+        return Ok(ExitCode::from(0));
+    }
+    if plugins {
+        failed = !upgrade_plugins();
+    }
+    Ok(ExitCode::from(u8::from(failed)))
+}
+
+/// What the binary upgrade did.
+enum BinaryOutcome {
+    /// The installed version is already the target.
+    UpToDate(String),
+    /// The binary was replaced with the target version.
+    Upgraded(String),
+    /// `--check`: a newer version exists, nothing was installed.
+    Checked(String),
+}
+
+/// Resolve the target version, download it, verify it, and install it
+/// over the current binary. Returns what happened.
+fn upgrade_binary(
+    current: &str,
+    target: Option<&str>,
+    check_only: bool,
+) -> Result<BinaryOutcome, (u8, String)> {
+    let wanted = match target {
+        Some(v) => v.to_string(),
+        None => latest_version().map_err(|e| (1, e))?,
+    };
+    if !is_newer(current, &wanted) {
+        return Ok(BinaryOutcome::UpToDate(current.to_string()));
+    }
+    if check_only {
+        return Ok(BinaryOutcome::Checked(wanted));
+    }
+    let target_triple = target_triple().map_err(|e| (1, e))?;
+    let archive = archive_name(&target_triple);
+    let base = release_base_url(&wanted);
+    let tmp = temp_dir().map_err(|e| (1, e))?;
+    let _guard = TempDirGuard { path: tmp.clone() };
+
+    let archive_path = tmp.join(&archive);
+    let sums_path = tmp.join("SHA256SUMS");
+    download(&format!("{base}/{archive}"), &archive_path).map_err(|e| (1, e))?;
+    download(&format!("{base}/SHA256SUMS"), &sums_path).map_err(|e| (1, e))?;
+    let sums =
+        fs::read_to_string(&sums_path).map_err(|e| (1, format!("cannot read SHA256SUMS: {e}")))?;
+    let expected = expected_sha256(&sums, &archive)
+        .ok_or((1, format!("no checksum for {archive} in SHA256SUMS")))?;
+    let actual = sha256_of(&archive_path).map_err(|e| (1, e))?;
+    if expected != actual {
+        return Err((
+            1,
+            format!("checksum mismatch for {archive} (download may be corrupt or tampered with)"),
+        ));
+    }
+    println!("checksum verified (sha256)");
+
+    let exe =
+        env::current_exe().map_err(|e| (1, format!("cannot find the current binary: {e}")))?;
+    let exe_dir = exe
+        .parent()
+        .ok_or((1, "the current binary has no parent directory".to_string()))?
+        .to_path_buf();
+    let binary_name = exe
+        .file_name()
+        .ok_or((1, "the current binary has no file name".to_string()))?
+        .to_string_lossy()
+        .to_string();
+    let extracted = extract(&archive_path, &tmp, &target_triple).map_err(|e| (1, e))?;
+    let installed = exe_dir.join(&binary_name);
+
+    let running = running_services();
+    let stopped = stop_for_replace(&running);
+    let replaced = install_binary(&extracted, &installed, &exe_dir);
+    if stopped {
+        // The services were stopped so the swap could happen; bring them
+        // back even when the swap failed, so the upgrade never leaves
+        // the deployment down.
+        start_services(&running);
+    }
+    replaced.map_err(|e| (1, e))?;
+
+    let installed_version = installed_version(&installed).map_err(|e| (1, e))?;
+    if strip_v(&installed_version) != wanted {
+        return Err((
+            1,
+            format!("installed binary reports {installed_version}, expected {wanted}"),
+        ));
+    }
+    if !stopped {
+        // Unix path: the rename swapped the binary under the running
+        // services, so restart the ones that were running to pick it up.
+        restart_services(&running);
+    }
+    Ok(BinaryOutcome::Upgraded(wanted))
+}
+
+/// The download base URL for a release version, mirroring install.sh.
+fn release_base_url(version: &str) -> String {
+    format!("https://github.com/{REPO}/releases/download/v{version}")
+}
+
+/// The latest release version, from the GitHub API. The tag is `vX.Y.Z`.
+fn latest_version() -> Result<String, String> {
+    let out = run_command(
+        "curl",
+        &["-fsSL", "-A", "forge-anything-upgrade", API_LATEST],
+    )?;
+    parse_latest_tag(&out)
+}
+
+/// The `tag_name` of a `releases/latest` API response, without the `v`.
+fn parse_latest_tag(api_json: &str) -> Result<String, String> {
+    let parsed =
+        json::parse(api_json).map_err(|e| format!("cannot parse the release API response: {e}"))?;
+    let tag = parsed
+        .get("tag_name")
+        .and_then(|t| t.as_str())
+        .ok_or("the release API response has no tag_name".to_string())?;
+    let version = strip_v(tag);
+    if version.is_empty() {
+        return Err("the release API response has an empty tag_name".to_string());
+    }
+    Ok(version.to_string())
+}
+
+/// The target triple for this platform, e.g. `x86_64-unknown-linux-gnu`.
+fn target_triple() -> Result<String, String> {
+    target_triple_for(env::consts::OS, env::consts::ARCH)
+}
+
+fn target_triple_for(os: &str, arch: &str) -> Result<String, String> {
+    let arch_id = match arch {
+        "x86_64" | "amd64" => "x86_64",
+        "aarch64" | "arm64" => "aarch64",
+        _ => return Err(format!("unsupported architecture: {arch}")),
+    };
+    let target = match os {
+        "linux" => format!("{arch_id}-unknown-linux-gnu"),
+        "macos" => format!("{arch_id}-apple-darwin"),
+        "windows" => "x86_64-pc-windows-msvc".to_string(),
+        _ => return Err(format!("unsupported OS: {os}")),
+    };
+    Ok(target)
+}
+
+/// The release archive file name for a target triple.
+fn archive_name(target: &str) -> String {
+    if target.ends_with("-pc-windows-msvc") {
+        format!("forge-anything-{target}.zip")
+    } else {
+        format!("forge-anything-{target}.tar.gz")
+    }
+}
+
+/// A version without its leading `v`, so `v4.14.0` and `4.14.0` match.
+fn strip_v(version: &str) -> &str {
+    version.strip_prefix('v').unwrap_or(version)
+}
+
+/// True when `target` is newer than `current`, comparing dot-separated
+/// numeric parts. A target equal to the current version is not newer.
+fn is_newer(current: &str, target: &str) -> bool {
+    let parse = |v: &str| -> Vec<u64> {
+        strip_v(v)
+            .split('.')
+            .map(|p| p.parse::<u64>().unwrap_or(0))
+            .collect()
+    };
+    let cur = parse(current);
+    let tgt = parse(target);
+    let len = cur.len().max(tgt.len());
+    for i in 0..len {
+        let c = cur.get(i).copied().unwrap_or(0);
+        let t = tgt.get(i).copied().unwrap_or(0);
+        if t != c {
+            return t > c;
+        }
+    }
+    false
+}
+
+/// The expected SHA256 for an archive, from the SHA256SUMS text.
+fn expected_sha256(sums: &str, archive: &str) -> Option<String> {
+    for line in sums.lines() {
+        let mut parts = line.split_whitespace();
+        let hash = parts.next()?;
+        let name = parts.next()?.trim_start_matches('*');
+        if name == archive && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// The SHA256 of a file, via `sha256sum` or `shasum -a 256`, like install.sh.
+fn sha256_of(path: &Path) -> Result<String, String> {
+    let path_str = path.to_string_lossy().to_string();
+    if command_exists("sha256sum") {
+        let out = run_command("sha256sum", &[&path_str])?;
+        return out
+            .split_whitespace()
+            .next()
+            .map(|h| h.to_ascii_lowercase())
+            .ok_or("sha256sum printed no hash".to_string());
+    }
+    if command_exists("shasum") {
+        let out = run_command("shasum", &["-a", "256", &path_str])?;
+        return out
+            .split_whitespace()
+            .next()
+            .map(|h| h.to_ascii_lowercase())
+            .ok_or("shasum printed no hash".to_string());
+    }
+    Err("sha256sum or shasum is required to verify the download".to_string())
+}
+
+/// Download a URL to a file with curl.
+fn download(url: &str, dest: &Path) -> Result<(), String> {
+    if !command_exists("curl") {
+        return Err("curl is required (https://curl.se)".to_string());
+    }
+    let dest_str = dest.to_string_lossy().to_string();
+    run_command("curl", &["-fsSL", "-o", &dest_str, url])?;
+    Ok(())
+}
+
+/// Extract the release archive into the temp dir, and return the path
+/// of the extracted binary.
+fn extract(archive: &Path, dir: &Path, target: &str) -> Result<PathBuf, String> {
+    let archive_str = archive.to_string_lossy().to_string();
+    let dir_str = dir.to_string_lossy().to_string();
+    let binary = if target.ends_with("-pc-windows-msvc") {
+        "forge-anything.exe"
+    } else {
+        "forge-anything"
+    };
+    if target.ends_with("-pc-windows-msvc") {
+        if !command_exists("unzip") {
+            return Err("unzip is required to install forge-anything on Windows".to_string());
+        }
+        run_command("unzip", &["-o", "-q", &archive_str, "-d", &dir_str])?;
+    } else {
+        if !command_exists("tar") {
+            return Err("tar is required to install forge-anything".to_string());
+        }
+        run_command("tar", &["-xzf", &archive_str, "-C", &dir_str])?;
+    }
+    let extracted = dir.join(binary);
+    if !extracted.is_file() {
+        return Err(format!("archive did not contain {binary}"));
+    }
+    Ok(extracted)
+}
+
+/// Install the extracted binary over the installed one: stage it inside
+/// the install directory and rename it over the old file, so a running
+/// process keeps the old inode and the install never hits ETXTBSY.
+fn install_binary(extracted: &Path, installed: &Path, dir: &Path) -> Result<(), String> {
+    let stage = dir.join(format!(".forge-anything.new.{}", std::process::id()));
+    fs::copy(extracted, &stage).map_err(|e| format!("cannot stage the new binary: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&stage, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("cannot mark the staged binary executable: {e}"))?;
+    }
+    fs::rename(&stage, installed).map_err(|e| {
+        let _ = fs::remove_file(&stage);
+        format!(
+            "cannot install the new binary over {installed}: {e}",
+            installed = installed.display()
+        )
+    })?;
+    Ok(())
+}
+
+/// The version the installed binary reports (`forge-anything --version`).
+fn installed_version(installed: &Path) -> Result<String, String> {
+    let out = run_command(&installed.to_string_lossy(), &["--version"])?;
+    // The output is `Forge Anything vX.Y.Z`.
+    let version = out
+        .trim()
+        .rsplit('v')
+        .next()
+        .ok_or("the installed binary printed no version".to_string())?;
+    Ok(version.trim().to_string())
+}
+
+/// A fresh temp dir for the download, removed when the upgrade finishes.
+fn temp_dir() -> Result<PathBuf, String> {
+    let dir = env::temp_dir().join(format!("forge-anything-upgrade-{}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create the temp dir: {e}"))?;
+    Ok(dir)
+}
+
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// True when a command is on PATH.
+fn command_exists(cmd: &str) -> bool {
+    if cfg!(target_os = "windows") {
+        Command::new("where")
+            .arg(cmd)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    } else {
+        Command::new("sh")
+            .arg("-c")
+            .arg(format!("command -v {cmd}"))
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+}
+
+/// Run a command and return its stdout, or a one-line error with the
+/// command's stderr when it fails.
+fn run_command(cmd: &str, args: &[&str]) -> Result<String, String> {
+    let output = Command::new(cmd)
+        .args(args)
+        .output()
+        .map_err(|e| format!("cannot run {cmd}: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        let detail = if detail.is_empty() {
+            format!("exit code {}", output.status)
+        } else {
+            detail.lines().next().unwrap_or(detail).to_string()
+        };
+        return Err(format!("{cmd} failed: {detail}"));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+// --- deployed services -----------------------------------------------------
+
+/// The deployed services that are currently running, as `(backend, name)`
+/// pairs, so the upgrade can restart exactly those after the swap.
+fn running_services() -> Vec<(service::Backend, String)> {
+    let Some(backend) = service::detect() else {
+        return Vec::new();
+    };
+    let name = deploy_name();
+    if !service::installed(backend, &name) {
+        return Vec::new();
+    }
+    service::status(backend, &name)
+        .into_iter()
+        .filter(|s| s.state == ServiceState::Running)
+        .map(|s| (backend, s.name))
+        .collect()
+}
+
+/// The deploy name the services were installed under.
+fn deploy_name() -> String {
+    "forge-anything-mcp".to_string()
+}
+
+/// Stop the running services so a Windows binary swap can happen.
+/// Returns true when anything was stopped. On Unix this is a no-op:
+/// the rename swap works under a running process.
+fn stop_for_replace(running: &[(service::Backend, String)]) -> bool {
+    if !cfg!(target_os = "windows") || running.is_empty() {
+        return false;
+    }
+    for (backend, name) in running {
+        let _ = service::stop(*backend, name);
+    }
+    true
+}
+
+/// Start the services that were stopped for the swap.
+fn start_services(running: &[(service::Backend, String)]) {
+    for (backend, name) in running {
+        if let Err(e) = service::start(*backend, name) {
+            eprintln!("warning: could not start {name} again after the upgrade: {e}");
+        }
+    }
+}
+
+/// Restart the services that were running, so they pick up the new binary.
+fn restart_services(running: &[(service::Backend, String)]) {
+    for (backend, name) in running {
+        if let Err(e) = service::restart(*backend, name) {
+            eprintln!("warning: could not restart {name} after the upgrade: {e}");
+        }
+    }
+}
+
+// --- harness plugins -------------------------------------------------------
+
+/// One harness's update step: the CLI binary to look for, the commands
+/// to run in order, and a manual note when there is no CLI path.
+struct PluginStep {
+    harness: &'static str,
+    cli: &'static str,
+    commands: Vec<Vec<String>>,
+    manual: Option<&'static str>,
+}
+
+/// The per-harness update steps. Cursor has no CLI update path, so it
+/// carries a manual note instead of commands.
+fn plugin_steps() -> Vec<PluginStep> {
+    vec![
+        PluginStep {
+            harness: "claude",
+            cli: "claude",
+            commands: vec![
+                vec![
+                    "plugin".into(),
+                    "marketplace".into(),
+                    "update".into(),
+                    MARKETPLACE.into(),
+                ],
+                vec![
+                    "plugin".into(),
+                    "update".into(),
+                    PLUGIN_AT_MARKETPLACE.into(),
+                ],
+            ],
+            manual: None,
+        },
+        PluginStep {
+            harness: "pi",
+            cli: "pi",
+            commands: vec![vec!["update".into(), PI_SPEC.into()]],
+            manual: None,
+        },
+        PluginStep {
+            harness: "omp",
+            cli: "omp",
+            commands: vec![
+                vec![
+                    "plugin".into(),
+                    "marketplace".into(),
+                    "update".into(),
+                    MARKETPLACE.into(),
+                ],
+                vec![
+                    "plugin".into(),
+                    "upgrade".into(),
+                    PLUGIN_AT_MARKETPLACE.into(),
+                ],
+            ],
+            manual: None,
+        },
+        PluginStep {
+            harness: "codex",
+            cli: "codex",
+            commands: vec![
+                vec![
+                    "plugin".into(),
+                    "marketplace".into(),
+                    "upgrade".into(),
+                    MARKETPLACE.into(),
+                ],
+                vec!["plugin".into(), "add".into(), PLUGIN_AT_MARKETPLACE.into()],
+            ],
+            manual: None,
+        },
+        PluginStep {
+            harness: "antigravity",
+            cli: "agy",
+            commands: vec![vec!["plugin".into(), "install".into(), AGY_URL.into()]],
+            manual: None,
+        },
+        PluginStep {
+            harness: "opencode",
+            cli: "opencode",
+            commands: vec![vec!["plugin".into(), "update".into(), OPENCODE_SPEC.into()]],
+            manual: None,
+        },
+        PluginStep {
+            harness: "copilot",
+            cli: "copilot",
+            commands: vec![
+                vec![
+                    "plugin".into(),
+                    "marketplace".into(),
+                    "update".into(),
+                    MARKETPLACE.into(),
+                ],
+                vec![
+                    "plugin".into(),
+                    "update".into(),
+                    PLUGIN_AT_MARKETPLACE.into(),
+                ],
+            ],
+            manual: None,
+        },
+        PluginStep {
+            harness: "hermes",
+            cli: "hermes",
+            commands: vec![vec![
+                "plugins".into(),
+                "update".into(),
+                PLUGIN.into(),
+                "--yes".into(),
+            ]],
+            manual: None,
+        },
+        PluginStep {
+            harness: "cursor",
+            cli: "cursor-agent",
+            commands: vec![],
+            manual: Some(
+                "no CLI update path: re-add the marketplace, then reinstall forge-anything from the /plugin UI and restart the agent",
+            ),
+        },
+    ]
+}
+
+/// Upgrade the harness plugins that have a CLI on this machine, and
+/// report each one. Returns true when every attempted upgrade worked
+/// (skipped harnesses do not count as failures).
+fn upgrade_plugins() -> bool {
+    let mut ok = true;
+    for step in plugin_steps() {
+        if step.commands.is_empty() {
+            println!(
+                "plugins: {}: skipped ({})",
+                step.harness,
+                step.manual.unwrap_or("no update command")
+            );
+            continue;
+        }
+        if !command_exists(step.cli) {
+            println!(
+                "plugins: {}: skipped ({} not installed)",
+                step.harness, step.cli
+            );
+            continue;
+        }
+        let mut step_ok = true;
+        for command in &step.commands {
+            let args: Vec<&str> = command.iter().map(|s| s.as_str()).collect();
+            if let Err(e) = run_command(step.cli, &args) {
+                eprintln!("plugins: {}: failed: {e}", step.harness);
+                step_ok = false;
+                break;
+            }
+        }
+        if step_ok {
+            println!("plugins: {}: updated", step.harness);
+        } else {
+            ok = false;
+        }
+    }
+    println!(
+        "plugins: reload, restart, or start a new session in each harness to load the new plugin copy."
+    );
+    ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn target_triple_for_linux_x86_64() {
+        assert_eq!(
+            target_triple_for("linux", "x86_64").unwrap(),
+            "x86_64-unknown-linux-gnu"
+        );
+    }
+
+    #[test]
+    fn target_triple_for_darwin_arm64() {
+        assert_eq!(
+            target_triple_for("macos", "arm64").unwrap(),
+            "aarch64-apple-darwin"
+        );
+    }
+
+    #[test]
+    fn target_triple_for_windows() {
+        assert_eq!(
+            target_triple_for("windows", "x86_64").unwrap(),
+            "x86_64-pc-windows-msvc"
+        );
+    }
+
+    #[test]
+    fn target_triple_rejects_unknown_os_and_arch() {
+        assert!(target_triple_for("plan9", "x86_64").is_err());
+        assert!(target_triple_for("linux", "riscv64").is_err());
+    }
+
+    #[test]
+    fn archive_name_is_tarball_except_windows() {
+        assert_eq!(
+            archive_name("x86_64-unknown-linux-gnu"),
+            "forge-anything-x86_64-unknown-linux-gnu.tar.gz"
+        );
+        assert_eq!(
+            archive_name("x86_64-pc-windows-msvc"),
+            "forge-anything-x86_64-pc-windows-msvc.zip"
+        );
+    }
+
+    #[test]
+    fn strip_v_handles_both_forms() {
+        assert_eq!(strip_v("v4.14.0"), "4.14.0");
+        assert_eq!(strip_v("4.14.0"), "4.14.0");
+    }
+
+    #[test]
+    fn is_newer_compares_numeric_parts() {
+        assert!(is_newer("4.14.0", "4.14.1"));
+        assert!(is_newer("4.14.0", "4.15.0"));
+        assert!(is_newer("4.14.0", "5.0.0"));
+        assert!(!is_newer("4.14.1", "4.14.1"));
+        assert!(!is_newer("4.14.1", "4.14.0"));
+        assert!(is_newer("v4.14.0", "v4.14.1"));
+    }
+
+    #[test]
+    fn parse_latest_tag_reads_tag_name() {
+        let api = r#"{"tag_name":"v4.14.1","name":"v4.14.1"}"#;
+        assert_eq!(parse_latest_tag(api).unwrap(), "4.14.1");
+    }
+
+    #[test]
+    fn parse_latest_tag_rejects_a_missing_tag() {
+        assert!(parse_latest_tag(r#"{"name":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn expected_sha256_finds_the_archive_line() {
+        let sums = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111  forge-anything-x86_64-unknown-linux-gnu.tar.gz\nbbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222  SHA256SUMS\n";
+        assert_eq!(
+            expected_sha256(sums, "forge-anything-x86_64-unknown-linux-gnu.tar.gz"),
+            Some("aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111".to_string())
+        );
+        assert_eq!(expected_sha256(sums, "forge-anything-other.tar.gz"), None);
+    }
+
+    #[test]
+    fn sha256_of_hashes_a_real_file() {
+        let dir = env::temp_dir().join(format!("forge-upgrade-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join("hello.txt");
+        let mut f = fs::File::create(&file).unwrap();
+        f.write_all(b"hello").unwrap();
+        drop(f);
+        // sha256("hello") = 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+        assert_eq!(
+            sha256_of(&file).unwrap(),
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plugin_steps_cover_every_harness() {
+        let steps = plugin_steps();
+        let names: Vec<&str> = steps.iter().map(|s| s.harness).collect();
+        for harness in [
+            "claude",
+            "pi",
+            "omp",
+            "codex",
+            "antigravity",
+            "opencode",
+            "copilot",
+            "hermes",
+            "cursor",
+        ] {
+            assert!(names.contains(&harness), "missing {harness}");
+        }
+        let cursor = steps.iter().find(|s| s.harness == "cursor").unwrap();
+        assert!(cursor.commands.is_empty());
+        assert!(cursor.manual.is_some());
+    }
+
+    #[test]
+    fn release_base_url_pins_the_version() {
+        assert_eq!(
+            release_base_url("4.14.1"),
+            "https://github.com/galyarderlabs/forge-anything/releases/download/v4.14.1"
+        );
+    }
+}

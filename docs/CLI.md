@@ -18,6 +18,7 @@ forge-anything <command> [options]
 | `stop` | Stop the deployed MCP server and tunnel |
 | `restart` | Restart the deployed MCP server and tunnel |
 | `status` | Show whether the deployed services are running |
+| `upgrade` | Upgrade the installed binary and the harness plugins |
 | `smoke` | Run system integrity checks |
 | `verify` | Run the verification end to end (stdio, or HTTP with `--http`) |
 | `version` | Show the installed version |
@@ -334,6 +335,45 @@ forge-anything status
 forge-anything-mcp (https://mcp.example.com/mcp)
   MCP server: running
   Tunnel: running
+```
+
+## upgrade
+
+Replace the installed binary with a newer release, and upgrade the
+harness plugins. This is the upgrade path: no curl, no install script.
+
+```bash
+forge-anything upgrade [--version <ver>] [--check] [--plugins]
+```
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--version <ver>` | latest release | Upgrade to a specific version instead of the latest |
+| `--check` | off | Only report whether an upgrade is available, install nothing |
+| `--plugins` | off | Also upgrade the installed harness plugins |
+
+The binary upgrade asks the GitHub API for the latest release,
+downloads the archive for this platform plus `SHA256SUMS`, verifies
+the checksum, and installs the new binary over the current one by
+staging it and renaming it, so a running binary is never overwritten
+in place. Services that were running are restarted so they pick up
+the new binary; on Windows they are stopped first, because a running
+`.exe` cannot be replaced.
+
+The plugin upgrade runs each harness's own update command when its
+CLI is on PATH: Claude (`plugin marketplace update` then `plugin
+update`), Pi (`update`), OMP (`plugin marketplace update` then
+`plugin upgrade`), Codex (`plugin marketplace upgrade` then `plugin
+add`), Antigravity (`plugin install` again), OpenCode (`plugin
+update`), Copilot (`plugin marketplace update` then `plugin update`),
+Hermes (`plugins update`). Cursor has no CLI update path, so it is
+reported as a manual step: re-add the marketplace, reinstall from
+the `/plugin` UI, and restart the agent. Every harness needs a
+reload, a restart, or a new session to load the new plugin copy.
+
+```bash
+forge-anything upgrade --check
+forge-anything upgrade --plugins
 ```
 
 ## smoke
