@@ -357,8 +357,9 @@ downloads the archive for this platform plus `SHA256SUMS`, verifies
 the checksum, and installs the new binary over the current one by
 staging it and renaming it, so a running binary is never overwritten
 in place. Services that were running are restarted so they pick up
-the new binary; on Windows they are stopped first, because a running
-`.exe` cannot be replaced.
+the new binary; on Windows a running `.exe` cannot be replaced, so
+the new binary is staged and a detached PowerShell helper swaps it
+in after the upgrade process exits, then restarts the services.
 
 The plugin upgrade runs each harness's own update command when its
 CLI is on PATH: Claude (`plugin marketplace update` then `plugin

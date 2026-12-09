@@ -9,10 +9,11 @@
 //! install safe while the old binary is still running: a rename only
 //! swaps the directory entry, so the running process keeps the old
 //! inode, and on Unix the install never hits ETXTBSY. On Windows a
-//! running `.exe` cannot be replaced at all, so the deployed services
-//! are stopped first and started again after the swap. After the swap
-//! the deployed services that were running are restarted, so they pick
-//! up the new binary.
+//! running `.exe` cannot be replaced at all, so the new binary is
+//! staged and a detached PowerShell helper swaps it in after this
+//! process exits, then restarts the services that were running. After
+//! the swap the deployed services that were running are restarted, so
+//! they pick up the new binary.
 //!
 //! The plugin upgrade runs each harness's own update command when that
 //! harness's CLI is on PATH, and reports per harness. Cursor has no
@@ -177,28 +178,38 @@ fn upgrade_binary(
 
     let running = running_services();
     let stopped = stop_for_replace(&running);
-    let replaced = install_binary(&extracted, &installed, &exe_dir);
-    if stopped {
-        // The services were stopped so the swap could happen; bring them
-        // back even when the swap failed, so the upgrade never leaves
-        // the deployment down.
-        start_services(&running);
+    match install_binary(&extracted, &installed, &exe_dir, &running) {
+        Ok(InstallOutcome::Installed) => {
+            let installed_version = installed_version(&installed).map_err(|e| (1, e))?;
+            if strip_v(&installed_version) != wanted {
+                return Err((
+                    1,
+                    format!("installed binary reports {installed_version}, expected {wanted}"),
+                ));
+            }
+            // The rename swapped the binary under the running services,
+            // so restart the ones that were running to pick it up.
+            restart_services(&running);
+            Ok(BinaryOutcome::Upgraded(wanted))
+        }
+        Ok(InstallOutcome::Deferred) => {
+            // Windows: the helper swaps the binary in after this process
+            // exits and restarts the services; nothing more to do here.
+            println!(
+                "upgrade: the new binary takes effect after this process exits; run `forge-anything --version` to confirm."
+            );
+            Ok(BinaryOutcome::Upgraded(wanted))
+        }
+        Err(e) => {
+            if stopped {
+                // The services were stopped so the swap could happen;
+                // bring them back even when the swap failed, so the
+                // upgrade never leaves the deployment down.
+                start_services(&running);
+            }
+            Err((1, e))
+        }
     }
-    replaced.map_err(|e| (1, e))?;
-
-    let installed_version = installed_version(&installed).map_err(|e| (1, e))?;
-    if strip_v(&installed_version) != wanted {
-        return Err((
-            1,
-            format!("installed binary reports {installed_version}, expected {wanted}"),
-        ));
-    }
-    if !stopped {
-        // Unix path: the rename swapped the binary under the running
-        // services, so restart the ones that were running to pick it up.
-        restart_services(&running);
-    }
-    Ok(BinaryOutcome::Upgraded(wanted))
 }
 
 /// The download base URL for a release version, mirroring install.sh.
@@ -210,7 +221,14 @@ fn release_base_url(version: &str) -> String {
 fn latest_version() -> Result<String, String> {
     let out = run_command(
         "curl",
-        &["-fsSL", "-A", "forge-anything-upgrade", API_LATEST],
+        &[
+            "-fsSL",
+            "--max-time",
+            "30",
+            "-A",
+            "forge-anything-upgrade",
+            API_LATEST,
+        ],
     )?;
     parse_latest_tag(&out)
 }
@@ -327,7 +345,10 @@ fn download(url: &str, dest: &Path) -> Result<(), String> {
         return Err("curl is required (https://curl.se)".to_string());
     }
     let dest_str = dest.to_string_lossy().to_string();
-    run_command("curl", &["-fsSL", "-o", &dest_str, url])?;
+    run_command(
+        "curl",
+        &["-fsSL", "--max-time", "600", "-o", &dest_str, url],
+    )?;
     Ok(())
 }
 
@@ -359,26 +380,127 @@ fn extract(archive: &Path, dir: &Path, target: &str) -> Result<PathBuf, String> 
     Ok(extracted)
 }
 
-/// Install the extracted binary over the installed one: stage it inside
-/// the install directory and rename it over the old file, so a running
-/// process keeps the old inode and the install never hits ETXTBSY.
-fn install_binary(extracted: &Path, installed: &Path, dir: &Path) -> Result<(), String> {
+/// What installing the new binary did.
+enum InstallOutcome {
+    /// The binary was swapped in place.
+    Installed,
+    /// A helper will swap the binary in after this process exits.
+    /// (Windows only; allowed as dead code elsewhere.)
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Deferred,
+}
+
+/// Install the extracted binary over the installed one. On Unix this
+/// stages it inside the install directory and renames it over the old
+/// file, so a running process keeps the old inode and the install
+/// never hits ETXTBSY. On Windows a running `.exe` cannot be replaced
+/// at all, so the new binary is staged and a detached PowerShell
+/// helper swaps it in after this process exits, then restarts the
+/// services that were running.
+fn install_binary(
+    extracted: &Path,
+    installed: &Path,
+    dir: &Path,
+    running: &[(service::Backend, String)],
+) -> Result<InstallOutcome, String> {
     let stage = dir.join(format!(".forge-anything.new.{}", std::process::id()));
     fs::copy(extracted, &stage).map_err(|e| format!("cannot stage the new binary: {e}"))?;
-    #[cfg(unix)]
+    #[cfg(windows)]
     {
+        return install_binary_windows(&stage, installed, dir, running);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = running;
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&stage, fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("cannot mark the staged binary executable: {e}"))?;
+        fs::rename(&stage, installed).map_err(|e| {
+            let _ = fs::remove_file(&stage);
+            format!(
+                "cannot install the new binary over {installed}: {e}",
+                installed = installed.display()
+            )
+        })?;
+        Ok(InstallOutcome::Installed)
     }
-    fs::rename(&stage, installed).map_err(|e| {
-        let _ = fs::remove_file(&stage);
+}
+
+/// Windows install: write a PowerShell helper that waits for this
+/// process to exit, moves the staged binary over the installed one,
+/// restarts the services that were running, and deletes itself. The
+/// helper is spawned detached, so this process can exit and let the
+/// swap happen.
+#[cfg(windows)]
+fn install_binary_windows(
+    stage: &Path,
+    installed: &Path,
+    dir: &Path,
+    running: &[(service::Backend, String)],
+) -> Result<InstallOutcome, String> {
+    use std::process::Stdio;
+    let script = dir.join(format!(
+        ".forge-anything-upgrade.{}.ps1",
+        std::process::id()
+    ));
+    let text = windows_helper_script(std::process::id(), stage, installed, running);
+    fs::write(&script, text).map_err(|e| format!("cannot write the upgrade helper: {e}"))?;
+    Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            &script.to_string_lossy(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| {
+            let _ = fs::remove_file(&script);
+            format!("cannot start the upgrade helper: {e}")
+        })?;
+    Ok(InstallOutcome::Deferred)
+}
+
+/// The PowerShell helper that swaps the staged binary in after the
+/// upgrading process exits, then restarts the services that were
+/// running, then deletes itself. `schtasks /run` is the same start
+/// the service layer uses on Windows. This is a pure string builder,
+/// so it is compiled and tested on every platform even though it only
+/// runs on Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_helper_script(
+    pid: u32,
+    stage: &Path,
+    installed: &Path,
+    running: &[(service::Backend, String)],
+) -> String {
+    let mut lines = vec![
+        format!("Wait-Process -Id {pid} -ErrorAction SilentlyContinue"),
         format!(
-            "cannot install the new binary over {installed}: {e}",
-            installed = installed.display()
-        )
-    })?;
-    Ok(())
+            "Move-Item -Force -LiteralPath '{}' -Destination '{}'",
+            ps_quote(stage),
+            ps_quote(installed)
+        ),
+    ];
+    for (_, name) in running {
+        lines.push(format!("schtasks /run /tn '{}'", name.replace('\'', "''")));
+    }
+    lines.push(
+        "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue"
+            .to_string(),
+    );
+    lines.join("\n") + "\n"
+}
+
+/// A path inside single quotes in PowerShell, with `'` doubled.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn ps_quote(path: &Path) -> String {
+    path.to_string_lossy().replace('\'', "''")
 }
 
 /// The version the installed binary reports (`forge-anything --version`).
@@ -786,6 +908,46 @@ mod tests {
         let cursor = steps.iter().find(|s| s.harness == "cursor").unwrap();
         assert!(cursor.commands.is_empty());
         assert!(cursor.manual.is_some());
+    }
+
+    #[test]
+    fn windows_helper_script_waits_then_moves_then_restarts() {
+        let running = vec![
+            (
+                service::Backend::ScheduledTask,
+                "forge-anything-mcp".to_string(),
+            ),
+            (
+                service::Backend::ScheduledTask,
+                "forge-anything-mcp-tunnel".to_string(),
+            ),
+        ];
+        let script = windows_helper_script(
+            1234,
+            Path::new("C:\\tools\\forge-anything\\.forge-anything.new.1234"),
+            Path::new("C:\\tools\\forge-anything\\forge-anything.exe"),
+            &running,
+        );
+        assert!(
+            script.contains("Wait-Process -Id 1234"),
+            "waits for the upgrader to exit: {script}"
+        );
+        assert!(
+            script.contains("Move-Item -Force -LiteralPath 'C:\\tools\\forge-anything\\.forge-anything.new.1234' -Destination 'C:\\tools\\forge-anything\\forge-anything.exe'"),
+            "moves the staged binary over the installed one: {script}"
+        );
+        assert!(
+            script.contains("schtasks /run /tn 'forge-anything-mcp'"),
+            "restarts the MCP service: {script}"
+        );
+        assert!(
+            script.contains("schtasks /run /tn 'forge-anything-mcp-tunnel'"),
+            "restarts the tunnel service: {script}"
+        );
+        assert!(
+            script.contains("Remove-Item -LiteralPath $MyInvocation.MyCommand.Path"),
+            "deletes itself: {script}"
+        );
     }
 
     #[test]
