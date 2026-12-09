@@ -468,6 +468,10 @@ forge-anything mcp --http --port 8931 \
   --video-api-key "<redacted>" --video-api-base "http://127.0.0.1:20128/v1" --video-model "your-video-model"
 ```
 
+A base you paste as the full endpoint (`https://host/v1/images/generations`)
+is accepted too: the tools strip the endpoint path they would otherwise
+append, so both forms reach the same URL.
+
 The model names above are placeholders — use whatever image/video
 model your endpoint actually serves. The same six settings also work
 as environment variables, which is how a harness plugin's server gets

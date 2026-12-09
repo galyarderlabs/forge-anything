@@ -1317,6 +1317,55 @@ fn mcp_image_generate_uses_configured_base_url() {
 }
 
 #[test]
+fn mcp_image_generate_accepts_a_base_that_is_the_full_endpoint() {
+    // People paste the endpoint the docs name rather than the base, so a
+    // base of `{base}/images/generations` must still post to the endpoint
+    // once — not to a doubled path, which 404s.
+    let work =
+        std::env::temp_dir().join(format!("forge-mcp-image-endpoint-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).expect("make temp dir");
+    let out = work.join("out.png");
+    let body = format!("{{\"data\":[{{\"b64_json\":\"{TINY_PNG_B64}\"}}]}}").into_bytes();
+    let (base, server) = fake_media_server(
+        vec![(
+            "POST",
+            "/v1/images/generations",
+            200,
+            body,
+            "application/json",
+        )],
+        1,
+    );
+    let pasted = format!("{base}/images/generations");
+    let args = format!(
+        "{{\"prompt\":\"a red circle\",\"output\":\"{}\"}}",
+        out.to_string_lossy().replace('\\', "\\\\")
+    );
+    let requests = [
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
+        tool_call(2, "image-generate", &args),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &repo_root(),
+        &[
+            ("FORGE_IMAGE_API_KEY", "test-key"),
+            ("FORGE_IMAGE_API_BASE", &pasted),
+        ],
+    );
+    assert!(
+        lines[1].contains("saved 68 bytes"),
+        "a full-endpoint base must not double the path: {}",
+        lines[1]
+    );
+    server.join().expect("fake server exits");
+    let _ = fs::remove_dir_all(&work);
+}
+
+#[test]
 fn mcp_video_generate_uses_configured_base_url() {
     // Same proof for video: create the job, poll until completed (the
     // tool sleeps 10s before the first poll, so this test takes ~10s),
