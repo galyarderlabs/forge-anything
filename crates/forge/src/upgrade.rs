@@ -177,7 +177,7 @@ fn upgrade_binary(
     let installed = exe_dir.join(&binary_name);
 
     let running = running_services();
-    let stopped = stop_for_replace(&running);
+    let stopped = stop_for_replace(&running).map_err(|e| (1, e))?;
     match install_binary(&extracted, &installed, &exe_dir, &running) {
         Ok(InstallOutcome::Installed) => {
             let installed_version = installed_version(&installed).map_err(|e| (1, e))?;
@@ -192,11 +192,13 @@ fn upgrade_binary(
             restart_services(&running);
             Ok(BinaryOutcome::Upgraded(wanted))
         }
-        Ok(InstallOutcome::Deferred) => {
+        Ok(InstallOutcome::Deferred { log }) => {
             // Windows: the helper swaps the binary in after this process
             // exits and restarts the services; nothing more to do here.
+            // A failure lands in the log instead of failing silently.
             println!(
-                "upgrade: the new binary takes effect after this process exits; run `forge-anything --version` to confirm."
+                "upgrade: the new binary takes effect after this process exits; run `forge-anything --version` to confirm. If the swap fails, the helper logs it to {}.",
+                log.display()
             );
             Ok(BinaryOutcome::Upgraded(wanted))
         }
@@ -339,7 +341,9 @@ fn sha256_of(path: &Path) -> Result<String, String> {
     Err("sha256sum or shasum is required to verify the download".to_string())
 }
 
-/// Download a URL to a file with curl.
+/// Download a URL to a file with curl. The 180s cap bounds a stuck
+/// download; the release archives are a few megabytes, so three
+/// minutes covers a slow link without hanging the upgrade.
 fn download(url: &str, dest: &Path) -> Result<(), String> {
     if !command_exists("curl") {
         return Err("curl is required (https://curl.se)".to_string());
@@ -347,7 +351,7 @@ fn download(url: &str, dest: &Path) -> Result<(), String> {
     let dest_str = dest.to_string_lossy().to_string();
     run_command(
         "curl",
-        &["-fsSL", "--max-time", "600", "-o", &dest_str, url],
+        &["-fsSL", "--max-time", "180", "-o", &dest_str, url],
     )?;
     Ok(())
 }
@@ -385,9 +389,10 @@ enum InstallOutcome {
     /// The binary was swapped in place.
     Installed,
     /// A helper will swap the binary in after this process exits.
+    /// The log path is where the helper records a failure.
     /// (Windows only; allowed as dead code elsewhere.)
     #[cfg_attr(not(windows), allow(dead_code))]
-    Deferred,
+    Deferred { log: PathBuf },
 }
 
 /// Install the extracted binary over the installed one. On Unix this
@@ -439,11 +444,10 @@ fn install_binary_windows(
     running: &[(service::Backend, String)],
 ) -> Result<InstallOutcome, String> {
     use std::process::Stdio;
-    let script = dir.join(format!(
-        ".forge-anything-upgrade.{}.ps1",
-        std::process::id()
-    ));
-    let text = windows_helper_script(std::process::id(), stage, installed, running);
+    let pid = std::process::id();
+    let script = dir.join(format!(".forge-anything-upgrade.{pid}.ps1"));
+    let log = dir.join(format!(".forge-anything-upgrade.{pid}.log"));
+    let text = windows_helper_script(pid, stage, installed, &log, running);
     fs::write(&script, text).map_err(|e| format!("cannot write the upgrade helper: {e}"))?;
     Command::new("powershell")
         .args([
@@ -461,39 +465,59 @@ fn install_binary_windows(
         .spawn()
         .map_err(|e| {
             let _ = fs::remove_file(&script);
+            let _ = fs::remove_file(stage);
             format!("cannot start the upgrade helper: {e}")
         })?;
-    Ok(InstallOutcome::Deferred)
+    Ok(InstallOutcome::Deferred { log })
 }
 
 /// The PowerShell helper that swaps the staged binary in after the
 /// upgrading process exits, then restarts the services that were
 /// running, then deletes itself. `schtasks /run` is the same start
-/// the service layer uses on Windows. This is a pure string builder,
-/// so it is compiled and tested on every platform even though it only
-/// runs on Windows.
+/// the service layer uses on Windows. Every failure is logged to the
+/// log file instead of failing silently: a failed move restarts the
+/// services on the old binary so the deployment is not left down, and
+/// a failed service start is recorded with its exit code. This is a
+/// pure string builder, so it is compiled and tested on every platform
+/// even though it only runs on Windows.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn windows_helper_script(
     pid: u32,
     stage: &Path,
     installed: &Path,
+    log: &Path,
     running: &[(service::Backend, String)],
 ) -> String {
-    let mut lines = vec![
-        format!("Wait-Process -Id {pid} -ErrorAction SilentlyContinue"),
+    let tasks: Vec<String> = running
+        .iter()
+        .map(|(_, name)| format!("'{}'", name.replace('\'', "''")))
+        .collect();
+    let tasks_list = tasks.join(", ");
+    let lines = vec![
+        "$ErrorActionPreference = 'Stop'".to_string(),
+        format!("$log = '{}'", ps_quote(log)),
+        "function Start-Task($task) {".to_string(),
+        "    schtasks /run /tn $task".to_string(),
+        "    if ($LASTEXITCODE -ne 0) {".to_string(),
+        "        \"upgrade helper: schtasks /run $task failed with exit code $LASTEXITCODE\" | Out-File -LiteralPath $log -Append".to_string(),
+        "    }".to_string(),
+        "}".to_string(),
+        "try {".to_string(),
+        format!("    Wait-Process -Id {pid} -ErrorAction SilentlyContinue"),
         format!(
-            "Move-Item -Force -LiteralPath '{}' -Destination '{}'",
+            "    Move-Item -Force -LiteralPath '{}' -Destination '{}'",
             ps_quote(stage),
             ps_quote(installed)
         ),
-    ];
-    for (_, name) in running {
-        lines.push(format!("schtasks /run /tn '{}'", name.replace('\'', "''")));
-    }
-    lines.push(
+        "} catch {".to_string(),
+        "    \"upgrade helper: Move-Item failed: $_\" | Out-File -LiteralPath $log -Append".to_string(),
+        format!("    foreach ($task in @({tasks_list})) {{ Start-Task $task }}"),
+        "    exit 1".to_string(),
+        "}".to_string(),
+        format!("foreach ($task in @({tasks_list})) {{ Start-Task $task }}"),
         "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue"
             .to_string(),
-    );
+    ];
     lines.join("\n") + "\n"
 }
 
@@ -593,16 +617,18 @@ fn deploy_name() -> String {
 }
 
 /// Stop the running services so a Windows binary swap can happen.
-/// Returns true when anything was stopped. On Unix this is a no-op:
-/// the rename swap works under a running process.
-fn stop_for_replace(running: &[(service::Backend, String)]) -> bool {
+/// Returns true when anything was stopped, and an error when a stop
+/// fails: a failed stop must not be read as a stopped service. On
+/// Unix this is a no-op: the rename swap works under a running process.
+fn stop_for_replace(running: &[(service::Backend, String)]) -> Result<bool, String> {
     if !cfg!(target_os = "windows") || running.is_empty() {
-        return false;
+        return Ok(false);
     }
     for (backend, name) in running {
-        let _ = service::stop(*backend, name);
+        service::stop(*backend, name)
+            .map_err(|e| format!("cannot stop {name} before the upgrade: {e}"))?;
     }
-    true
+    Ok(true)
 }
 
 /// Start the services that were stopped for the swap.
@@ -926,6 +952,7 @@ mod tests {
             1234,
             Path::new("C:\\tools\\forge-anything\\.forge-anything.new.1234"),
             Path::new("C:\\tools\\forge-anything\\forge-anything.exe"),
+            Path::new("C:\\tools\\forge-anything\\.forge-anything-upgrade.1234.log"),
             &running,
         );
         assert!(
@@ -937,12 +964,24 @@ mod tests {
             "moves the staged binary over the installed one: {script}"
         );
         assert!(
-            script.contains("schtasks /run /tn 'forge-anything-mcp'"),
-            "restarts the MCP service: {script}"
+            script.contains("schtasks /run /tn $task"),
+            "restarts the services through the helper: {script}"
         );
         assert!(
-            script.contains("schtasks /run /tn 'forge-anything-mcp-tunnel'"),
-            "restarts the tunnel service: {script}"
+            script.contains("forge-anything-mcp"),
+            "names the MCP service: {script}"
+        );
+        assert!(
+            script.contains("forge-anything-mcp-tunnel"),
+            "names the tunnel service: {script}"
+        );
+        assert!(
+            script.contains("$LASTEXITCODE -ne 0"),
+            "checks each service start and logs a failure: {script}"
+        );
+        assert!(
+            script.contains("Move-Item failed"),
+            "logs a failed move instead of continuing silently: {script}"
         );
         assert!(
             script.contains("Remove-Item -LiteralPath $MyInvocation.MyCommand.Path"),
