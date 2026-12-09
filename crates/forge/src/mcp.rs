@@ -432,10 +432,13 @@ impl MediaConfig {
     }
 
     pub(crate) fn image_base(&self) -> String {
-        self.value(
-            &self.image_base,
-            "FORGE_IMAGE_API_BASE",
-            "https://api.openai.com/v1",
+        strip_endpoint(
+            &self.value(
+                &self.image_base,
+                "FORGE_IMAGE_API_BASE",
+                "https://api.openai.com/v1",
+            ),
+            "images/generations",
         )
     }
 
@@ -453,10 +456,13 @@ impl MediaConfig {
     }
 
     pub(crate) fn video_base(&self) -> String {
-        self.value(
-            &self.video_base,
-            "FORGE_VIDEO_API_BASE",
-            "https://api.openai.com/v1",
+        strip_endpoint(
+            &self.value(
+                &self.video_base,
+                "FORGE_VIDEO_API_BASE",
+                "https://api.openai.com/v1",
+            ),
+            "videos",
         )
     }
 
@@ -1975,9 +1981,11 @@ impl Server {
             ("response_format", Json::Str("b64_json".to_string())),
         ])
         .to_string_compact();
-        let (resp, code) = run_curl_json(&base, "images/generations", &key, &body, 300)?;
+        let (resp, code, url) = run_curl_json(&base, "images/generations", &key, &body, 300)?;
         if code != 200 {
-            return Err(format!("image-generate failed (HTTP {code}): {resp}"));
+            return Err(format!(
+                "image-generate failed (HTTP {code}) from {url}: {resp}"
+            ));
         }
         let parsed =
             json::parse(&resp).map_err(|e| format!("image-generate: bad API response: {e}"))?;
@@ -2043,9 +2051,11 @@ impl Server {
             ("size", Json::Str(size)),
         ])
         .to_string_compact();
-        let (resp, code) = run_curl_json(&base, "videos", &key, &body, 60)?;
+        let (resp, code, url) = run_curl_json(&base, "videos", &key, &body, 60)?;
         if code != 200 {
-            return Err(format!("video-generate failed (HTTP {code}): {resp}"));
+            return Err(format!(
+                "video-generate failed (HTTP {code}) from {url}: {resp}"
+            ));
         }
         let parsed =
             json::parse(&resp).map_err(|e| format!("video-generate: bad API response: {e}"))?;
@@ -3870,16 +3880,30 @@ fn split_http_code(out: Vec<u8>) -> (Vec<u8>, i32) {
     }
 }
 
+/// A base URL pasted as the full endpoint (`{base}/images/generations`)
+/// already carries the path the tool appends, so the request would hit a
+/// doubled path and 404. Strip that suffix once, keeping a bare base
+/// untouched.
+fn strip_endpoint(base: &str, path: &str) -> String {
+    let trimmed = base.trim_end_matches('/');
+    match trimmed.strip_suffix(&format!("/{path}")) {
+        Some(head) if !head.is_empty() => head.to_string(),
+        _ => trimmed.to_string(),
+    }
+}
+
 /// POST a JSON body to `<base>/<path>` with a bearer key (through
-/// `curl`), returning (body, HTTP code). The body is written to a temp
-/// file so the shell never sees the prompt or the key.
+/// `curl`), returning (body, HTTP code, the URL called). The URL comes
+/// back so a failure can name the endpoint it actually reached. The body
+/// is written to a temp file so the shell never sees the prompt or the
+/// key.
 fn run_curl_json(
     base: &str,
     path: &str,
     key: &str,
     body: &str,
     max_time_secs: u64,
-) -> Result<(String, i32), String> {
+) -> Result<(String, i32, String), String> {
     let tmp = temp_file("forge-mcp-body", "json");
     fs::write(&tmp, body).map_err(|e| format!("cannot write temp body: {e}"))?;
     let url = format!("{}/{}", base.trim_end_matches('/'), path);
@@ -3903,7 +3927,7 @@ fn run_curl_json(
         .map_err(|e| format!("curl is not available: {e}"))?;
     let _ = fs::remove_file(&tmp);
     let (body, code) = split_http_code(out.stdout);
-    Ok((String::from_utf8_lossy(&body).into_owned(), code))
+    Ok((String::from_utf8_lossy(&body).into_owned(), code, url))
 }
 
 /// GET a URL with a bearer key (through `curl`), returning (body, HTTP code).
@@ -6207,6 +6231,36 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_a_base_pasted_as_the_full_endpoint() {
+        assert_eq!(
+            strip_endpoint("https://host/v1/images/generations", "images/generations"),
+            "https://host/v1"
+        );
+        assert_eq!(
+            strip_endpoint("https://host/v1/images/generations/", "images/generations"),
+            "https://host/v1"
+        );
+        assert_eq!(
+            strip_endpoint("https://host/v1/videos", "videos"),
+            "https://host/v1"
+        );
+        // A bare base, a base that only half-matches, and a base that is
+        // nothing but the endpoint path all survive unchanged.
+        assert_eq!(
+            strip_endpoint("https://host/v1/", "images/generations"),
+            "https://host/v1"
+        );
+        assert_eq!(
+            strip_endpoint("https://host/v1/videos/other", "videos"),
+            "https://host/v1/videos/other"
+        );
+        assert_eq!(
+            strip_endpoint("/images/generations", "images/generations"),
+            "/images/generations"
+        );
+    }
 
     #[test]
     fn parses_quoted_frontmatter() {
