@@ -2,6 +2,18 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.15.0] - 2026-12-09
+
+### Added
+
+- **`forge-anything upgrade` upgrades the binary and the harness plugins.** `upgrade` downloads the latest release, verifies its SHA256, and swaps the binary in place (staged and renamed on Unix; a detached PowerShell helper swaps it after the process exits on Windows, since a running `.exe` cannot be replaced). `--version <ver>` pins a version, `--check` reports whether an upgrade is available without installing anything, and `--plugins` also upgrades the installed harness plugins (Claude Code, Pi, OMP, Codex, Antigravity, OpenCode, Copilot CLI, Hermes; Cursor needs its UI, so it is reported as manual). Services that were running are restarted so they pick up the new binary.
+
+### Fixed
+
+- **Re-deploy restarts the services it installed.** `deploy` wrote the unit files and ran `enable --now`, which starts a stopped service but never restarts a running one, so a re-deploy left the old binary running and `/health` still reported the old version. Re-deploy now restarts the services it installed, and a new `forge-anything restart` command restarts them on demand. The live message is only printed after the services are running, and restart errors carry the underlying command output.
+- **A clean service exit brings the services back.** Both systemd units used `Restart=on-failure`, which does not restart a service after a clean exit, so the tunnel stayed down for 13.5 hours after it exited cleanly while the MCP kept running. Both units now use `Restart=always` with `RestartSec=5`.
+- **`image-generate` / `video-generate` no longer double the endpoint path.** A base set to the full endpoint URL got the path appended a second time and 404'd with an HTML body that never named the URL it called. The base now has the endpoint suffix stripped once, so a pasted full endpoint and a bare base reach the same URL, and a failure names the URL it called.
+
 ## [4.14.0] - 2026-12-08
 
 ### Breaking Changes
