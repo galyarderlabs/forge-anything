@@ -198,6 +198,16 @@ mcp_servers:
 
 Restart Hermes after both steps. The full MCP reference, with all 56 tools, is in [docs/MCP.md](MCP.md).
 
+## Update
+
+The binary and the harness plugins update together, with no curl and no install script:
+
+```bash
+forge-anything upgrade --plugins
+```
+
+`forge-anything upgrade` alone replaces the installed binary with the latest release (checksum-verified). `--plugins` also runs each harness's own update command, so the plugin copies match the new binary. Cursor has no CLI update path, so it is reported as a manual step: re-add the marketplace, reinstall from the `/plugin` UI, and restart the agent. Every harness needs a reload, a restart, or a new session to load the new plugin copy. The full reference, with every flag, is in [docs/CLI.md](CLI.md).
+
 ## Skills only (no harness plugin)
 
 If you only want the skills, without a harness plugin:

@@ -347,6 +347,16 @@ failure cases are in [docs/CHATBOT.md](CHATBOT.md).
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.
 
+## Updating
+
+New releases arrive through one command, no curl and no install script:
+
+```bash
+forge-anything upgrade
+```
+
+That replaces the installed binary with the latest release (checksum-verified) and restarts the deployed services so they pick up the new binary. Add `--plugins` to also upgrade the installed harness plugins. `forge-anything upgrade --check` only reports whether an upgrade is available, and `--version <ver>` upgrades to a specific version instead of the latest. The full reference is in [docs/CLI.md](CLI.md).
+
 ## Troubleshooting
 
 ### Commands not found

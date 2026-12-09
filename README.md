@@ -47,7 +47,7 @@ Three pieces do the work:
 Three pieces deliver it to the agent:
 
 - **Scaffold**: `forge-anything scaffold` drops a tidy repo into a folder, with the docs structure, the departments, and the empty `.agents/` layout for the project's own skills, agents, and commands. Start clean, not from a blank page.
-- **CLI**: `forge-anything` is the command line tool. It scaffolds a project, imports company packages ([docs/company-import.md](docs/company-import.md)), serves the MCP, and smoke-tests the repo.
+- **CLI**: `forge-anything` is the command line tool. It scaffolds a project, imports company packages ([docs/company-import.md](docs/company-import.md)), serves the MCP, smoke-tests the repo, and upgrades itself and the harness plugins (`forge-anything upgrade`).
 - **MCP**: `forge-anything mcp` is the MCP server. It gives any agent, or even a regular chatbot, the tools to do the work plus the workflow. Install the MCP, not the skills.
 
 The tools it carries, the ones that matter most:
