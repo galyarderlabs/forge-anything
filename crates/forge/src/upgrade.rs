@@ -437,7 +437,7 @@ fn install_binary(
     extracted: &Path,
     installed: &Path,
     dir: &Path,
-    running: &[(service::Backend, String)],
+    running: &[(service::Backend, &'static str, String)],
 ) -> Result<InstallOutcome, String> {
     let stage = dir.join(format!(".forge-anything.new.{}", std::process::id()));
     fs::copy(extracted, &stage).map_err(|e| format!("cannot stage the new binary: {e}"))?;
@@ -472,7 +472,7 @@ fn install_binary_windows(
     stage: &Path,
     installed: &Path,
     dir: &Path,
-    running: &[(service::Backend, String)],
+    running: &[(service::Backend, &'static str, String)],
 ) -> Result<InstallOutcome, String> {
     use std::process::Stdio;
     let pid = std::process::id();
@@ -517,11 +517,11 @@ fn windows_helper_script(
     stage: &Path,
     installed: &Path,
     log: &Path,
-    running: &[(service::Backend, String)],
+    running: &[(service::Backend, &'static str, String)],
 ) -> String {
     let tasks: Vec<String> = running
         .iter()
-        .map(|(_, name)| format!("'{}'", name.replace('\'', "''")))
+        .map(|(_, _, name)| format!("'{}'", name.replace('\'', "''")))
         .collect();
     let tasks_list = tasks.join(", ");
     let lines = vec![
@@ -625,9 +625,10 @@ fn run_command(cmd: &str, args: &[&str]) -> Result<String, String> {
 
 // --- deployed services -----------------------------------------------------
 
-/// The deployed services that are currently running, as `(backend, name)`
-/// pairs, so the upgrade can restart exactly those after the swap.
-fn running_services() -> Vec<(service::Backend, String)> {
+/// The deployed services that are currently running, as
+/// `(backend, role, full service name)` triples, so the upgrade can
+/// restart exactly those after the swap.
+fn running_services() -> Vec<(service::Backend, &'static str, String)> {
     let Some(backend) = service::detect() else {
         return Vec::new();
     };
@@ -635,10 +636,21 @@ fn running_services() -> Vec<(service::Backend, String)> {
     if !service::installed(backend, &name) {
         return Vec::new();
     }
-    service::status(backend, &name)
+    running_entries(backend, service::status(backend, &name))
+}
+
+/// The running entries from a status list. Kept separate so the
+/// mapping is unit-testable: the names here are already full service
+/// names and must reach the single-service calls verbatim, never
+/// through the pair functions that build names from a deploy name.
+fn running_entries(
+    backend: service::Backend,
+    status: Vec<service::ServiceStatus>,
+) -> Vec<(service::Backend, &'static str, String)> {
+    status
         .into_iter()
         .filter(|s| s.state == ServiceState::Running)
-        .map(|s| (backend, s.name))
+        .map(|s| (backend, s.role, s.name))
         .collect()
 }
 
@@ -651,30 +663,30 @@ fn deploy_name() -> String {
 /// Returns true when anything was stopped, and an error when a stop
 /// fails: a failed stop must not be read as a stopped service. On
 /// Unix this is a no-op: the rename swap works under a running process.
-fn stop_for_replace(running: &[(service::Backend, String)]) -> Result<bool, String> {
+fn stop_for_replace(running: &[(service::Backend, &'static str, String)]) -> Result<bool, String> {
     if !cfg!(target_os = "windows") || running.is_empty() {
         return Ok(false);
     }
-    for (backend, name) in running {
-        service::stop(*backend, name)
+    for (backend, role, name) in running {
+        service::stop_service(*backend, role, name)
             .map_err(|e| format!("cannot stop {name} before the upgrade: {e}"))?;
     }
     Ok(true)
 }
 
 /// Start the services that were stopped for the swap.
-fn start_services(running: &[(service::Backend, String)]) {
-    for (backend, name) in running {
-        if let Err(e) = service::start(*backend, name) {
+fn start_services(running: &[(service::Backend, &'static str, String)]) {
+    for (backend, role, name) in running {
+        if let Err(e) = service::start_service(*backend, role, name) {
             eprintln!("warning: could not start {name} again after the upgrade: {e}");
         }
     }
 }
 
 /// Restart the services that were running, so they pick up the new binary.
-fn restart_services(running: &[(service::Backend, String)]) {
-    for (backend, name) in running {
-        if let Err(e) = service::restart(*backend, name) {
+fn restart_services(running: &[(service::Backend, &'static str, String)]) {
+    for (backend, role, name) in running {
+        if let Err(e) = service::restart_service(*backend, role, name) {
             eprintln!("warning: could not restart {name} after the upgrade: {e}");
         }
     }
@@ -1078,6 +1090,46 @@ mod tests {
     }
 
     #[test]
+    fn running_entries_keep_full_names_and_roles() {
+        // Regression test for the upgrade double-restart: the entries
+        // must carry the full service names from status, so the
+        // single-service calls use them verbatim. A stopped entry is
+        // dropped, not restarted.
+        let status = vec![
+            service::ServiceStatus {
+                role: "MCP server",
+                name: "forge-anything-mcp".to_string(),
+                state: service::ServiceState::Running,
+            },
+            service::ServiceStatus {
+                role: "tunnel",
+                name: "forge-anything-mcp-tunnel".to_string(),
+                state: service::ServiceState::Running,
+            },
+            service::ServiceStatus {
+                role: "tunnel",
+                name: "forge-anything-mcp-tunnel".to_string(),
+                state: service::ServiceState::Stopped,
+            },
+        ];
+        assert_eq!(
+            running_entries(service::Backend::Systemd, status),
+            vec![
+                (
+                    service::Backend::Systemd,
+                    "MCP server",
+                    "forge-anything-mcp".to_string()
+                ),
+                (
+                    service::Backend::Systemd,
+                    "tunnel",
+                    "forge-anything-mcp-tunnel".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn plugin_steps_cover_every_harness() {
         let steps = plugin_steps();
         let names: Vec<&str> = steps.iter().map(|s| s.harness).collect();
@@ -1148,10 +1200,12 @@ mod tests {
         let running = vec![
             (
                 service::Backend::ScheduledTask,
+                "MCP server",
                 "forge-anything-mcp".to_string(),
             ),
             (
                 service::Backend::ScheduledTask,
+                "tunnel",
                 "forge-anything-mcp-tunnel".to_string(),
             ),
         ];
