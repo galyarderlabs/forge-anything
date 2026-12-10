@@ -15,6 +15,7 @@ forge-anything <command> [options]
 | `mcp` | Run the Forge Anything MCP server |
 | `deploy` | Put the MCP server on the internet |
 | `mcp-key` | Show, create, rotate, or delete the MCP bearer token |
+| `memory` | Add, patch, or remove one curated memory entry |
 | `start` | Start the deployed MCP server and tunnel |
 | `stop` | Stop the deployed MCP server and tunnel |
 | `restart` | Restart the deployed MCP server and tunnel |
@@ -142,7 +143,7 @@ forge-anything mcp [OPTIONS]
 | `--video-model <m>` | `FORGE_VIDEO_MODEL`, default `sora-2` | Model for video-generate |
 
 The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:
-`initialize`, `ping`, `tools/list`, `tools/call` (56 tools). With
+`initialize`, `ping`, `tools/list`, `tools/call` (57 tools). With
 `--http` the same JSON-RPC is served at POST `/mcp` (GET `/health`
 answers without a token). See [docs/MCP.md](MCP.md) for the tool
 list, the image and video settings, and the security model.
@@ -376,6 +377,43 @@ forge-anything mcp-key show
 forge-anything mcp-key rotate
 ```
 
+## memory
+
+Add, patch, or remove one curated memory entry: the project
+`MEMORY.md`, an agent's `MEMORY.md`, or the user-scope `USER.md`.
+The CLI mirror of the `memory` MCP tool, and the only write path
+for curated memory.
+
+```bash
+forge-anything memory <add|patch|remove> --target memory|user [--file project|<agent-slug>] [--old-text <span>] <content>
+```
+
+| Action | What it does |
+| --- | --- |
+| `add` | Append one plain bullet (`- content`) to the file |
+| `patch` | Replace only the `--old-text` span inside the one entry it matches |
+| `remove` | Remove the one entry `--old-text` matches |
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--target <memory\|user>` | `memory` | Where the entry lives. `memory`: the project `MEMORY.md`, or an agent's with `--file <slug>`. `user`: the user-scope `USER.md` (`~/.agents/USER.md`, created on first write) |
+| `--file <project\|slug>` | `project` | For target `memory`: the project `MEMORY.md` or an agent slug |
+| `--old-text <span>` | — | The substring identifying the entry to patch or remove. It must match exactly one entry |
+
+Add rejects an exact duplicate and errors when the file budget is
+exceeded (project 8,000 chars, agent 4,000, user 2,000): free room
+with `remove` or a shortening `patch` first, then add. A patch that
+would grow the file past the budget errors the same way. Every
+write is snapshotted first and written atomically. Never retain
+secrets in memory.
+
+```bash
+forge-anything memory add "the deploy uses the browser"
+forge-anything memory patch --old-text "uses the browser" "uses the browser, always"
+forge-anything memory remove --old-text "uses the browser"
+forge-anything memory add --target user "prefers the CLI over the GUI"
+```
+
 ## upgrade
 
 Replace the installed binary with a newer release, and upgrade the
@@ -462,7 +500,7 @@ minimal Lean Dev Shop example is written), `company-import` (1 agent,
 
 With `--http` (8 checks): `version`, `scaffold`, `gitkeep`,
 `http-health` (GET /health with no token), `http-tools-list` (POST
-/mcp `tools/list` returns 56 tools), `company-package`,
+/mcp `tools/list` returns 57 tools), `company-package`,
 `http-company-import` (POST /mcp `company_import` into a second
 project), `http-company-read` (`list_companies` and `read_company`
 over HTTP). The server starts on 127.0.0.1 with an ephemeral port
