@@ -253,6 +253,15 @@ pub fn start(backend: Backend, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Start one service by its full service name, as reported by
+/// `status`. The pair functions above take a deploy name and build
+/// both service names from it; feeding them a full service name
+/// would prefix it a second time. Callers that already hold a full
+/// name use this instead.
+pub fn start_service(backend: Backend, role: &str, service: &str) -> Result<(), String> {
+    start_one(backend, role, service)
+}
+
 /// Stop both services. Already-stopped services are left alone, so
 /// stopping twice is not an error.
 pub fn stop(backend: Backend, name: &str) -> Result<(), String> {
@@ -260,6 +269,13 @@ pub fn stop(backend: Backend, name: &str) -> Result<(), String> {
     stop_one(backend, "MCP server", &mcp)?;
     stop_one(backend, "tunnel", &tunnel)?;
     Ok(())
+}
+
+/// Stop one service by its full service name, as reported by
+/// `status`. See `start_service`: the pair functions take a deploy
+/// name, this one takes the name itself.
+pub fn stop_service(backend: Backend, role: &str, service: &str) -> Result<(), String> {
+    stop_one(backend, role, service)
 }
 
 /// Restart both services, so a re-deploy picks up the new binary
@@ -272,6 +288,13 @@ pub fn restart(backend: Backend, name: &str) -> Result<(), String> {
     restart_one(backend, "MCP server", &mcp)?;
     restart_one(backend, "tunnel", &tunnel)?;
     Ok(())
+}
+
+/// Restart one service by its full service name, as reported by
+/// `status`. See `start_service`: the pair functions take a deploy
+/// name, this one takes the name itself.
+pub fn restart_service(backend: Backend, role: &str, service: &str) -> Result<(), String> {
+    restart_one(backend, role, service)
 }
 
 fn restart_one(backend: Backend, role: &str, service: &str) -> Result<(), String> {
@@ -999,6 +1022,31 @@ mod tests {
             mcp_token: "mcp-secret".to_string(),
             tunnel_token: Some("tunnel-secret".to_string()),
         }
+    }
+
+    #[test]
+    fn single_service_calls_use_the_full_name_verbatim() {
+        // Regression test for the upgrade double-restart: feeding the
+        // full tunnel name to the pair `restart` (which builds names
+        // from a deploy name) produced
+        // `forge-anything-mcp-forge-anything-mcp-tunnel`. The
+        // single-service calls must use the name exactly as given.
+        // The unit does not exist here, so both calls fail; the error
+        // is what the test pins.
+        let err =
+            restart_service(Backend::Systemd, "tunnel", "forge-anything-mcp-tunnel").unwrap_err();
+        assert!(err.contains("forge-anything-mcp-tunnel"), "{err}");
+        assert!(
+            !err.contains("forge-anything-mcp-forge-anything-mcp-tunnel"),
+            "{err}"
+        );
+        let err =
+            start_service(Backend::Systemd, "tunnel", "forge-anything-mcp-tunnel").unwrap_err();
+        assert!(err.contains("forge-anything-mcp-tunnel"), "{err}");
+        assert!(
+            !err.contains("forge-anything-mcp-forge-anything-mcp-tunnel"),
+            "{err}"
+        );
     }
 
     #[test]
