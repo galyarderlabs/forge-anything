@@ -16,6 +16,7 @@ forge-anything <command> [options]
 | `deploy` | Put the MCP server on the internet |
 | `mcp-key` | Show, create, rotate, or delete the MCP bearer token |
 | `memory` | Add, patch, or remove one curated memory entry |
+| `policy` | Show or change the security policy file |
 | `start` | Start the deployed MCP server and tunnel |
 | `stop` | Stop the deployed MCP server and tunnel |
 | `restart` | Restart the deployed MCP server and tunnel |
@@ -412,6 +413,42 @@ forge-anything memory add "the deploy uses the browser"
 forge-anything memory patch --old-text "uses the browser" "uses the browser, always"
 forge-anything memory remove --old-text "uses the browser"
 forge-anything memory add --target user "prefers the CLI over the GUI"
+```
+
+## policy
+
+Show or change the security policy file, without hand-editing JSON.
+The file is the same one the MCP server reads at startup: `--policy`
+first, then `FORGE_MCP_POLICY`, then
+`~/.config/forge-anything/policy.json`. A change only takes effect
+when the server restarts (`forge-anything restart` for a deploy).
+
+```bash
+forge-anything policy <show|allow|ask|deny|remove|default> [args] [--policy <file>]
+```
+
+| Action | What it does |
+| --- | --- |
+| `show` | Print the stored file: the default and the per-tool overrides, or that no file exists |
+| `allow <tool>` | Set one per-tool override to `allow` |
+| `ask <tool>` | Set one per-tool override to `ask` |
+| `deny <tool>` | Set one per-tool override to `deny` |
+| `remove <tool>` | Remove one per-tool override; when the last rule goes, the file itself is removed |
+| `default <allow\|ask\|deny\|clear>` | Set or clear the file default |
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--policy <file>` | `FORGE_MCP_POLICY`, else `~/.config/forge-anything/policy.json` | Which policy file to read and write |
+
+The tool name must be an MCP tool (the browser tools can be
+pre-written the same way). A change never restarts the server
+itself: run `forge-anything restart` after setting a rule on a
+deploy, or start the server again.
+
+```bash
+forge-anything policy show
+forge-anything policy allow artcraft-open
+forge-anything policy default ask
 ```
 
 ## upgrade

@@ -11,6 +11,7 @@
 //! deploy    Put the MCP server on the internet via Cloudflare Tunnel
 //! config    Store settings once (image/video keys)
 //! memory    Add, patch, or remove one memory entry
+//! policy    Show or change the security policy file
 //! start     Start the deployed MCP server and tunnel
 //! stop      Stop the deployed MCP server and tunnel
 //! restart   Restart the deployed MCP server and tunnel
@@ -34,7 +35,10 @@
 //! nor an environment variable is given. `memory` adds, patches, or
 //! removes one curated memory entry (the project `MEMORY.md`, an
 //! agent's `MEMORY.md`, or the user-scope `USER.md`), the CLI mirror
-//! of the `memory` MCP tool. `start`, `stop`, `restart`,
+//! of the `memory` MCP tool. `policy` manages the security policy
+//! file the MCP server reads at startup: show it, or set per-tool
+//! allow/ask/deny rules and the file default, without hand-editing
+//! JSON. `start`, `stop`, `restart`,
 //! and `status` manage the services `deploy` installed, on the service backend
 //! for the OS. `smoke`
 //! still runs the repo's `scripts/smoke.sh` with the arguments passed
@@ -63,6 +67,7 @@ mod lifecycle;
 mod mcp;
 mod memory;
 mod oauth;
+mod policy;
 mod security;
 mod service;
 mod token;
@@ -114,6 +119,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "mcp-key" => deploy::run_key(&rest),
         "config" => config::run(&rest),
         "memory" => memory::run(&rest),
+        "policy" => policy::run(&rest),
         "start" | "stop" | "restart" | "status" => lifecycle::run(&command, &rest),
         "upgrade" => upgrade::run(&rest),
         "smoke" => run_script_command(&command, &rest),
@@ -247,6 +253,7 @@ fn help_text() -> String {
          \x20 mcp-key   Show, create, rotate, or delete the MCP bearer token\n\
          \x20 config    Store settings once (image/video keys)\n\
          \x20 memory    Add, patch, or remove one memory entry\n\
+         \x20 policy    Show or change the security policy file\n\
          \x20 start     Start the deployed MCP server and tunnel\n\
          \x20 stop      Stop the deployed MCP server and tunnel\n\
          \x20 restart   Restart the deployed MCP server and tunnel\n\
