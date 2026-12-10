@@ -248,16 +248,56 @@ pub(crate) fn run_key(args: &[String]) -> Result<ExitCode, (u8, String)> {
 /// Write a token into the deploy state and the env file the services
 /// read, so the two never disagree about which token guards the
 /// endpoint. An empty token removes it from both.
+///
+/// The env file goes first, because it is the file the running server
+/// reads: if the state write then fails, the live credential is the
+/// new one and the stale record is caught by the verification below.
+/// The verification re-reads both files and confirms they hold the
+/// token just written; a partial write is an error, not a silent
+/// mismatch, and the command can be re-run to reconcile the files.
 fn store_token(
     name: &str,
     state: &mut DeployState,
     state_path: &Path,
     token: &str,
 ) -> Result<(), String> {
+    let env = env_path(name)?;
+    write_env_file(&env, token, state.tunnel_token.as_deref())?;
     state.mcp_token = token.to_string();
     save_state(state_path, state)?;
-    let env = env_path(name)?;
-    write_env_file(&env, token, state.tunnel_token.as_deref())
+    verify_token_files(state_path, &env, token)
+}
+
+/// Re-read the deploy state and the env file and confirm both hold
+/// the token just written (or, for an empty token, that the state is
+/// empty and the env file carries no token line).
+fn verify_token_files(state_path: &Path, env_path: &Path, token: &str) -> Result<(), String> {
+    let saved = load_state(state_path)?;
+    if saved.mcp_token != token {
+        return Err("the token was written to one file but not the other (state file disagrees with the env file); run the command again to reconcile them"
+            .to_string());
+    }
+    let env_token = read_env_token(env_path)?;
+    let expected = if token.is_empty() { None } else { Some(token) };
+    if env_token.as_deref() != expected {
+        return Err("the token was written to one file but not the other (env file disagrees with the state file); run the command again to reconcile them"
+            .to_string());
+    }
+    Ok(())
+}
+
+/// The `FORGE_MCP_TOKEN` value in an env file, or None when the file
+/// has no token line (a deleted key).
+fn read_env_token(path: &Path) -> Result<Option<String>, String> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("FORGE_MCP_TOKEN=") {
+            let value = value.trim().to_string();
+            return Ok(if value.is_empty() { None } else { Some(value) });
+        }
+    }
+    Ok(None)
 }
 
 /// Restart the deployed services when they are installed here.
@@ -1390,6 +1430,94 @@ mod tests {
         save_state(&path, &state).expect("save state");
         let back = load_state(&path).expect("load state");
         assert_eq!(back.tunnel_token, None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn token_files_verify_when_they_agree() {
+        let dir =
+            std::env::temp_dir().join(format!("forge-deploy-test-verify-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        let state_path = dir.join("deploy-test.json");
+        let env_path = dir.join("deploy-test.env");
+        let state = DeployState {
+            tunnel_id: "tunnel-1".to_string(),
+            tunnel_name: "test".to_string(),
+            hostname: "mcp.example.com".to_string(),
+            port: 8931,
+            mcp_token: "mcp-secret".to_string(),
+            tunnel_token: None,
+            created_at: 1_700_000_000,
+        };
+        save_state(&state_path, &state).expect("save state");
+        write_env_file(&env_path, "mcp-secret", None).expect("write env");
+        assert!(verify_token_files(&state_path, &env_path, "mcp-secret").is_ok());
+        // An empty token verifies when both files carry none.
+        save_state(
+            &state_path,
+            &DeployState {
+                tunnel_id: "tunnel-1".to_string(),
+                tunnel_name: "test".to_string(),
+                hostname: "mcp.example.com".to_string(),
+                port: 8931,
+                mcp_token: String::new(),
+                tunnel_token: None,
+                created_at: 1_700_000_000,
+            },
+        )
+        .expect("save empty state");
+        write_env_file(&env_path, "", None).expect("write empty env");
+        assert!(verify_token_files(&state_path, &env_path, "").is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn token_files_fail_verification_when_they_disagree() {
+        let dir = std::env::temp_dir().join(format!(
+            "forge-deploy-test-verify-mismatch-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        let state_path = dir.join("deploy-test.json");
+        let env_path = dir.join("deploy-test.env");
+        let state = DeployState {
+            tunnel_id: "tunnel-1".to_string(),
+            tunnel_name: "test".to_string(),
+            hostname: "mcp.example.com".to_string(),
+            port: 8931,
+            mcp_token: "mcp-secret".to_string(),
+            tunnel_token: None,
+            created_at: 1_700_000_000,
+        };
+        save_state(&state_path, &state).expect("save state");
+        // Env file still holds the old token: the partial write Kilo
+        // flagged (state saved, env not yet written).
+        write_env_file(&env_path, "old-token", None).expect("write env");
+        let err = verify_token_files(&state_path, &env_path, "mcp-secret")
+            .expect_err("mismatched files must fail verification");
+        assert!(err.contains("one file but not the other"), "{err}");
+        assert!(err.contains("run the command again"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_env_token_finds_the_token_line() {
+        let dir = std::env::temp_dir().join(format!(
+            "forge-deploy-test-env-token-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        let path = dir.join("deploy-test.env");
+        fs::write(&path, "FORGE_MCP_TOKEN=abc123\nTUNNEL_TOKEN=xyz\n").expect("write env");
+        assert_eq!(
+            read_env_token(&path).expect("read token").as_deref(),
+            Some("abc123")
+        );
+        fs::write(&path, "TUNNEL_TOKEN=xyz\n").expect("write env without token");
+        assert_eq!(read_env_token(&path).expect("read token"), None);
         let _ = fs::remove_dir_all(&dir);
     }
 
