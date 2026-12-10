@@ -126,10 +126,16 @@ pub struct Policy {
 /// The stored policy file: the file default plus the per-tool
 /// overrides. This is the shape `Policy::load` reads and the `policy`
 /// CLI writes, so the two never drift apart.
+///
+/// `unknown` holds rules for tool names the server does not know.
+/// The server warns and ignores them, but they are kept verbatim:
+/// a mutating `policy` command must never silently delete a rule it
+/// does not understand when it rewrites the file.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PolicyFile {
     pub default: Option<Verdict>,
     pub tools: HashMap<String, Verdict>,
+    pub unknown: Vec<(String, Verdict)>,
 }
 
 /// Tools that do not exist on this branch yet but are a valid thing
@@ -224,6 +230,7 @@ pub(crate) fn read_policy_file(path: &Path) -> Result<(PolicyFile, Vec<String>),
                     "policy file '{}': unknown tool '{name}', rule ignored",
                     path.display()
                 ));
+                file.unknown.push((name.clone(), v));
                 continue;
             }
             file.tools.insert(name.clone(), v);
@@ -250,7 +257,7 @@ pub(crate) fn write_policy_file(path: &Path, file: &PolicyFile) -> Result<(), St
     }
     let mut names: Vec<&String> = file.tools.keys().collect();
     names.sort();
-    let tool_pairs: Vec<(String, Json)> = names
+    let mut tool_pairs: Vec<(String, Json)> = names
         .iter()
         .map(|name| {
             (
@@ -259,6 +266,12 @@ pub(crate) fn write_policy_file(path: &Path, file: &PolicyFile) -> Result<(), St
             )
         })
         .collect();
+    // Unknown rules round-trip verbatim, sorted in with the known
+    // ones, so a rewrite never drops a rule the server ignores.
+    for (name, verdict) in &file.unknown {
+        tool_pairs.push((name.clone(), Json::Str(verdict.as_str().to_string())));
+    }
+    tool_pairs.sort_by(|a, b| a.0.cmp(&b.0));
     pairs.push(("tools".to_string(), Json::Obj(tool_pairs)));
     let text = format!("{}\n", Json::Obj(pairs).to_string_compact());
     let tmp = path.with_extension(format!("tmp-{}", std::process::id()));

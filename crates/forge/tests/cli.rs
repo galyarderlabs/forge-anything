@@ -2428,6 +2428,11 @@ fn run_policy_cli(tmp: &PathBuf, args: &[&str]) -> std::process::Output {
         .current_dir(tmp)
         .env("HOME", tmp.join("home"))
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
+        // The policy path resolves from FORGE_MCP_POLICY first, so a
+        // stray variable in the operator's shell would point the test
+        // at the real policy file. Clear it: the test only ever uses
+        // the faked XDG dir or an explicit --policy path.
+        .env_remove("FORGE_MCP_POLICY")
         .output()
         .expect("run forge")
 }

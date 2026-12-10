@@ -184,8 +184,10 @@ fn load_or_default(path: &std::path::Path) -> Result<PolicyFile, (u8, String)> {
 }
 
 /// Write the file, or remove it when no rule is left in it.
+/// Unknown rules count as rules: a file holding only rules the
+/// server ignores is still a file worth keeping.
 fn save_or_delete(path: &std::path::Path, file: &PolicyFile) -> Result<bool, (u8, String)> {
-    if file.default.is_none() && file.tools.is_empty() {
+    if file.default.is_none() && file.tools.is_empty() && file.unknown.is_empty() {
         if path.is_file() {
             std::fs::remove_file(path)
                 .map_err(|e| (2, format!("cannot remove '{}': {e}", path.display())))?;
@@ -226,6 +228,14 @@ fn show(explicit: &Option<String>) -> Result<ExitCode, (u8, String)> {
         names.sort();
         for name in names {
             println!("  {name}: {}", file.tools[name].as_str());
+        }
+    }
+    if !file.unknown.is_empty() {
+        println!("unknown rules (kept, ignored by the server):");
+        let mut unknown = file.unknown.clone();
+        unknown.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, verdict) in unknown {
+            println!("  {name}: {}", verdict.as_str());
         }
     }
     Ok(ExitCode::from(0))
@@ -403,6 +413,53 @@ mod tests {
         ])
         .unwrap();
         assert!(!path.exists(), "clearing the only rule deletes the file");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn unknown_rules_survive_a_rewrite() {
+        let path = temp_file("unknown-keep");
+        fs::write(
+            &path,
+            r#"{"tools": {"read": "allow", "not-a-tool": "deny"}}"#,
+        )
+        .unwrap();
+        // Load strips the unknown rule from the effective set but keeps it.
+        let mut file = load_or_default(&path).unwrap();
+        assert_eq!(file.tools.get("read"), Some(&Verdict::Allow));
+        assert_eq!(
+            file.unknown,
+            vec![("not-a-tool".to_string(), Verdict::Deny)]
+        );
+        // A mutation rewrites the file; the unknown rule must survive it.
+        file.tools
+            .insert("artcraft-open".to_string(), Verdict::Allow);
+        crate::security::write_policy_file(&path, &file).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("\"not-a-tool\":\"deny\""),
+            "unknown rule survives the rewrite: {text}"
+        );
+        let (back, warnings) = crate::security::read_policy_file(&path).unwrap();
+        assert_eq!(warnings.len(), 1, "still warns: {warnings:?}");
+        assert_eq!(
+            back.unknown,
+            vec![("not-a-tool".to_string(), Verdict::Deny)],
+            "unknown rule still there after the round-trip"
+        );
+        assert_eq!(back.tools.get("artcraft-open"), Some(&Verdict::Allow));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn save_or_delete_keeps_the_file_when_only_unknown_rules_remain() {
+        let path = temp_file("unknown-only");
+        fs::write(&path, r#"{"tools": {"not-a-tool": "deny"}}"#).unwrap();
+        let file = load_or_default(&path).unwrap();
+        assert!(file.tools.is_empty());
+        let deleted = save_or_delete(&path, &file).unwrap();
+        assert!(!deleted, "a file of only unknown rules is not deleted");
+        assert!(path.exists(), "file is kept");
         let _ = fs::remove_file(&path);
     }
 }
