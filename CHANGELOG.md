@@ -2,6 +2,21 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.17.0] - 2026-12-10
+
+### Added
+
+- **`forge-anything policy` manages the MCP security policy from the CLI.** `policy show` prints the stored default and per-tool overrides, `policy allow|ask|deny <tool>` sets one override, `policy remove <tool>` deletes one, and `policy default allow|ask|deny|clear` sets or clears the file default. It resolves the file the same way the server does (explicit `--policy`, then `FORGE_MCP_POLICY`, then `~/.config/forge-anything/policy.json`), writes atomically, and reminds you to restart the server since policy is read once at startup. Tool names are validated against the known MCP tools, and rules for tools the server does not know are kept verbatim across rewrites instead of silently dropped.
+- **`forge-anything memory` and the `memory` MCP tool, Layer 1 of the memory system.** The bounded write path for curated memory: `memory add|patch|remove` with `--target memory|user`, project `MEMORY.md` capped at 8,000 characters, agent memory at 4,000, user `USER.md` at 2,000. Entries are single bullet lines, exact duplicates are rejected, every write is snapshotted and atomic, and a security scan blocks prompt-injection and exfiltration patterns and invisible Unicode. This is Layer 1 only: snapshot injection at session start, session search, and reflect ship in later layers.
+
+### Changed
+
+- **The MCP OAuth authorize page is in English.** The page body and hint, and the wrong-secret error, were Indonesian mixed into an otherwise English page; all three are now English, matching the README, docs, and CLI.
+
+### Fixed
+
+- **Claude Code `/plugins` no longer warns about the `agents` folder.** The plugin manifest listed the 54 agents under `.agents/agents/`, which made Claude Code load those paths and ignore the default root `agents/` folder with a warning. The manifest now lists `./agents/<slug>.md`, the same files OMP reads for plugin scope, so the warning is gone and both harnesses read one render. Verify on a fresh marketplace install: the Errors tab should be clear.
+
 ## [4.16.0] - 2026-12-10
 
 ### Added
