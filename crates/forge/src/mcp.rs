@@ -33,7 +33,7 @@
 //! and the workflow tools (`skill`, `subagent`, `todo`, `question`,
 //! `session-search`, `forge`, `mcp-events`, `mcp-resource`, `artifact`,
 //! `automation`, `machine`, `lsp`, `plan`, `execute`, `memory-search`,
-//! `memory-retain`, `binary-overview`, `list-strings`,
+//! `memory-retain`, `memory`, `binary-overview`, `list-strings`,
 //! `analyze-javascript-application`, `issue`, `skills-search`), plus `security`,
 //! the operator control plane for the security layer (approvals, undo,
 //! policy), and the ArtCraft bridge (`artcraft-open`, `artcraft-call`,
@@ -897,6 +897,7 @@ impl Server {
             "session-search" => self.tool_session_search(args),
             "memory-search" => self.tool_memory_search(args),
             "memory-retain" => self.tool_memory_retain(args),
+            "memory" => self.tool_memory(args),
             "binary-overview" => self.tool_binary_overview(args),
             "list-strings" => self.tool_list_strings(args),
             "analyze-javascript-application" => self.tool_analyze_javascript_application(args),
@@ -3080,6 +3081,50 @@ impl Server {
         Ok(format!("OK: retained in {}", target.display()))
     }
 
+    /// `memory`: the only write path for curated memory. One tool,
+    /// two targets (`memory`, `user`), three actions (`add`, `patch`,
+    /// `remove`). The work lives in `crate::memory`; this method
+    /// only parses the arguments and takes the snapshot first, so a
+    /// file is never rewritten without a way back.
+    fn tool_memory(&self, args: &Json) -> Result<String, String> {
+        let target = arg_str(args, "target")
+            .ok_or("memory needs a 'target' argument (\"memory\" or \"user\")")?;
+        let action = arg_str(args, "action")
+            .ok_or("memory needs an 'action' argument (\"add\", \"patch\", or \"remove\")")?;
+        let file = arg_str(args, "file");
+        let (path, budget) = crate::memory::resolve_memory_file(
+            &self.layers,
+            &self.project_dir(),
+            &target,
+            file.as_deref(),
+        )?;
+        match action.as_str() {
+            "add" => {
+                let content = arg_str(args, "content")
+                    .ok_or("memory add needs a 'content' argument (string)")?;
+                self.snapshot_before("memory", &path)?;
+                crate::memory::memory_add(&path, budget, &content)
+            }
+            "patch" => {
+                let old_text = arg_str(args, "old_text")
+                    .ok_or("memory patch needs an 'old_text' argument (string)")?;
+                let content = arg_str(args, "content")
+                    .ok_or("memory patch needs a 'content' argument (string)")?;
+                self.snapshot_before("memory", &path)?;
+                crate::memory::memory_patch(&path, budget, &old_text, &content)
+            }
+            "remove" => {
+                let old_text = arg_str(args, "old_text")
+                    .ok_or("memory remove needs an 'old_text' argument (string)")?;
+                self.snapshot_before("memory", &path)?;
+                crate::memory::memory_remove(&path, budget, &old_text)
+            }
+            _ => Err(format!(
+                "memory: unknown action '{action}' (expected add, patch, or remove)"
+            )),
+        }
+    }
+
     /// A binary file's bytes, read whole. Binaries over 256 MiB are
     /// refused: a whole-file read must not be unbounded.
     fn read_binary_bytes(&self, path: &Path) -> Result<Vec<u8>, String> {
@@ -4921,6 +4966,7 @@ const TOOL_NAMES: &[&str] = &[
     "session-search",
     "memory-search",
     "memory-retain",
+    "memory",
     "binary-overview",
     "list-strings",
     "analyze-javascript-application",
@@ -4947,7 +4993,7 @@ pub(crate) fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
-/// The `tools/list` payload: all 56 tools with their input schemas.
+/// The `tools/list` payload: all 57 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -5492,6 +5538,35 @@ fn tools_list() -> Json {
                 ),
             ],
             vec!["content"],
+        ),
+        tool(
+            "memory",
+            "The only write path for curated memory: add, patch, or remove one entry in the project MEMORY.md (target memory, default), an agent's MEMORY.md (target memory with file <slug>), or the user-scope USER.md (target user). An entry is one bullet line. Add rejects an exact duplicate and errors when the file budget is exceeded (project 8,000 chars, agent 4,000, user 2,000); patch and remove match one entry by a unique substring. Every write is snapshotted first and written atomically. Never retain secrets (tokens, passwords, keys, bearer <redacted>).",
+            vec![
+                (
+                    "target",
+                    str_prop(
+                        "Where the entry lives: \"memory\" (the project or an agent) or \"user\" (the user-scope USER.md).",
+                    ),
+                ),
+                (
+                    "action",
+                    str_prop("What to do: \"add\", \"patch\", or \"remove\"."),
+                ),
+                (
+                    "content",
+                    str_prop("The entry text for add, or the replacement text for patch."),
+                ),
+                (
+                    "old_text",
+                    str_prop("The substring identifying the entry for patch or remove."),
+                ),
+                (
+                    "file",
+                    str_prop("For target memory: \"project\" (default) or an agent slug."),
+                ),
+            ],
+            vec!["target", "action"],
         ),
         tool(
             "binary-overview",
@@ -6205,7 +6280,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 56 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 57 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
@@ -6214,7 +6289,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      browser-type, browser-read, browser-screenshot, browser-close, skill,\n\
      subagent, todo, question, session-search, forge, mcp-events, mcp-resource,\n\
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
-     memory-retain, binary-overview, list-strings,\n\
+     memory-retain, memory, binary-overview, list-strings,\n\
      analyze-javascript-application, issue, skills-search, security,\n\
      artcraft-open, artcraft-call, artcraft-list. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
@@ -6329,7 +6404,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 56);
+        assert_eq!(TOOL_NAMES.len(), 57);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();

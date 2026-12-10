@@ -97,7 +97,7 @@ fn classify(tool: &str) -> ToolClass {
         | "memory-search" | "forge" | "mcp-events" | "mcp-resource" | "machine" | "skill"
         | "subagent" | "lsp" | "question" | "websearch" | "browser-read" | "browser-screenshot"
         | "browser-close" | "artcraft-list" => ToolClass::Read,
-        "write" | "edit" | "patch" | "artifact" | "plan" | "memory-retain" | "todo"
+        "write" | "edit" | "patch" | "artifact" | "plan" | "memory-retain" | "memory" | "todo"
         | "scaffold" | "company_import" | "session-interrupt" => ToolClass::Mutate,
         // Explicit, not just the fall-through: `artcraft-open` spawns
         // a GUI process on the operator's screen and `artcraft-call`
@@ -1148,6 +1148,7 @@ mod tests {
         assert_eq!(p.verdict("browser-read"), Verdict::Allow);
         assert_eq!(p.verdict("write"), Verdict::Ask);
         assert_eq!(p.verdict("memory-retain"), Verdict::Ask);
+        assert_eq!(p.verdict("memory"), Verdict::Ask);
         assert_eq!(p.verdict("shell"), Verdict::Deny);
         assert_eq!(p.verdict("execute"), Verdict::Deny);
         assert_eq!(p.verdict("webfetch"), Verdict::Deny);

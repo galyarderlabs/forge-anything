@@ -10,6 +10,7 @@
 //! mcp       Run the Forge Anything MCP server (stdio, or HTTP with --http)
 //! deploy    Put the MCP server on the internet via Cloudflare Tunnel
 //! config    Store settings once (image/video keys)
+//! memory    Add, patch, or remove one memory entry
 //! start     Start the deployed MCP server and tunnel
 //! stop      Stop the deployed MCP server and tunnel
 //! restart   Restart the deployed MCP server and tunnel
@@ -30,7 +31,10 @@
 //! Tunnel for the user's own account, sets the hostname's DNS, and runs
 //! the MCP server plus the tunnel. `config` stores the image/video
 //! settings once, so `mcp` and `deploy` read them when neither a flag
-//! nor an environment variable is given. `start`, `stop`, `restart`,
+//! nor an environment variable is given. `memory` adds, patches, or
+//! removes one curated memory entry (the project `MEMORY.md`, an
+//! agent's `MEMORY.md`, or the user-scope `USER.md`), the CLI mirror
+//! of the `memory` MCP tool. `start`, `stop`, `restart`,
 //! and `status` manage the services `deploy` installed, on the service backend
 //! for the OS. `smoke`
 //! still runs the repo's `scripts/smoke.sh` with the arguments passed
@@ -57,6 +61,7 @@ mod js_inspect;
 mod json;
 mod lifecycle;
 mod mcp;
+mod memory;
 mod oauth;
 mod security;
 mod service;
@@ -108,6 +113,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "deploy" => Ok(deploy::run(&rest)),
         "mcp-key" => deploy::run_key(&rest),
         "config" => config::run(&rest),
+        "memory" => memory::run(&rest),
         "start" | "stop" | "restart" | "status" => lifecycle::run(&command, &rest),
         "upgrade" => upgrade::run(&rest),
         "smoke" => run_script_command(&command, &rest),
@@ -240,6 +246,7 @@ fn help_text() -> String {
          \x20 deploy    Put the MCP server on the internet\n\
          \x20 mcp-key   Show, create, rotate, or delete the MCP bearer token\n\
          \x20 config    Store settings once (image/video keys)\n\
+         \x20 memory    Add, patch, or remove one memory entry\n\
          \x20 start     Start the deployed MCP server and tunnel\n\
          \x20 stop      Stop the deployed MCP server and tunnel\n\
          \x20 restart   Restart the deployed MCP server and tunnel\n\

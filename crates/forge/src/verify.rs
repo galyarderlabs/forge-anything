@@ -34,7 +34,7 @@
 //! 3. `gitkeep`: the three `.agents/*/.gitkeep` files exist in it.
 //! 4. `http-health`: the spawned HTTP server answers GET /health with
 //!    no token (status ok, the binary's version).
-//! 5. `http-tools-list`: POST /mcp `tools/list` returns 56 tools.
+//! 5. `http-tools-list`: POST /mcp `tools/list` returns 57 tools.
 //! 6. `company-package`: the minimal Lean Dev Shop example is written.
 //! 7. `http-company-import`: POST /mcp `company_import` imports it
 //!    into a second project (1 agent, 0 teams, 0 projects, 0 tasks,
@@ -81,7 +81,7 @@ const EXPECTED_SCAFFOLD_FILES: usize = 43;
 
 /// The tool count `tools/list` returns. Pinned to the documented
 /// contract: the MCP tests assert the same number.
-const EXPECTED_HTTP_TOOLS: usize = 56;
+const EXPECTED_HTTP_TOOLS: usize = 57;
 
 /// The minimal Lean Dev Shop example, exactly as QUICK_START phase 3
 /// wrote it by hand before this command existed.
@@ -599,7 +599,7 @@ fn check_mcp_list_skills(project: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Step 5 (--http): POST /mcp `tools/list` returns 56 tools.
+/// Step 5 (--http): POST /mcp `tools/list` returns 57 tools.
 fn check_http_tools_list(server: &HttpServer) -> Result<(), String> {
     let result = server.mcp_call(2, "tools/list", "{}")?;
     let tools = result
@@ -743,7 +743,7 @@ const VERIFY_HELP: &str = "forge-anything verify: run the QUICK_START phase 3 ve
      \x20 3. gitkeep             the three .agents/*/.gitkeep files exist\n\
      \x20 4. http-health         GET /health answers with no token (status\n\
      \x20                        ok, the binary's version)\n\
-     \x20 5. http-tools-list     POST /mcp tools/list returns 56 tools\n\
+     \x20 5. http-tools-list     POST /mcp tools/list returns 57 tools\n\
      \x20 6. company-package     the minimal Lean Dev Shop example is\n\
      \x20                        written\n\
      \x20 7. http-company-import POST /mcp company_import imports the\n\
