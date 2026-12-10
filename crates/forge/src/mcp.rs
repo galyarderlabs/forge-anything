@@ -5541,7 +5541,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "memory",
-            "The only write path for curated memory: add, patch, or remove one entry in the project MEMORY.md (target memory, default), an agent's MEMORY.md (target memory with file <slug>), or the user-scope USER.md (target user). An entry is one bullet line. Add rejects an exact duplicate and errors when the file budget is exceeded (project 8,000 chars, agent 4,000, user 2,000); patch and remove match one entry by a unique substring. Every write is snapshotted first and written atomically. Never retain secrets (tokens, passwords, keys, bearer <redacted>).",
+            "The only write path for curated memory: add, patch, or remove one entry in the project MEMORY.md (target memory, default), an agent's MEMORY.md (target memory with file <slug>), or the user-scope USER.md (target user). An entry is one bullet line. Add rejects an exact duplicate and errors when the file budget is exceeded (project 8,000 chars, agent 4,000, user 2,000); patch and remove match one entry by a unique substring. Every write is snapshotted first and written atomically. Never retain secrets (tokens, passwords, keys, bearer values).",
             vec![
                 (
                     "target",
