@@ -2,6 +2,14 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.17.1] - 2026-12-10
+
+### Fixed
+
+- **`forge-anything upgrade` shows live download progress.** The upgrade printed nothing from the version check until the checksum line, so on a slow link the whole download looked hung. It now prints `downloading <file>...` with curl's live progress bar, and `checking for the latest release...` first.
+- **Upgrade no longer warns about a restart that already worked.** The upgrade restarted each running service by feeding its full name into a function that builds names from the deploy name, so the tunnel entry tried `forge-anything-mcp-forge-anything-mcp-tunnel` and failed with "Unit not found" while the first entry had already restarted both services. The restart now uses each service's full name verbatim, so the spurious warning is gone.
+- **The Hermes plugin step skips when no Hermes runs here.** The step only checked that the `hermes` CLI binary exists on PATH, so a leftover CLI with a dead install failed the step on a machine with no Hermes at all. It now checks that the `hermes-gateway` service is running (systemd user or system scope on Linux, launchd on macOS) and skips with `hermes-gateway service not running` when it is not.
+
 ## [4.17.0] - 2026-12-10
 
 ### Added
