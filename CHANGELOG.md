@@ -2,6 +2,16 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.16.0] - 2026-12-10
+
+### Added
+
+- **`forge-anything mcp-key` manages the MCP bearer token without redeploying.** `mcp-key show` prints the current token for pasting into a client, `create` generates a token for a deploy that has none, `rotate` generates a new token and restarts the services so the new token is live at once and the old one stops working, and `delete` removes the token and stops the services so the old token actually stops working. Every subcommand updates both files that must agree (the deploy state and the env file the services read), writes them atomically, and verifies they agree afterwards; a failed write is reported as a mismatch with a re-run as the recovery, not a silent disagreement.
+
+### Fixed
+
+- **`upgrade --plugins` recovers an OpenCode install set up per the docs.** A plugin added only under the `"plugins"` key in `opencode.json` is never registered by OpenCode 2.4.5, so `plugin update` failed with "Plugin is not configured" while `plugin add` refused it as "already configured". The upgrade step now falls back to remove + add on "not configured" and reports the fallback. The docs now say to install through `opencode plugin add`, not by editing the `"plugins"` array by hand.
+
 ## [4.15.0] - 2026-12-09
 
 ### Added
