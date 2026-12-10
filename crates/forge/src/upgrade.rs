@@ -698,13 +698,18 @@ fn restart_services(running: &[(service::Backend, &'static str, String)]) {
 /// to run in order, and a manual note when there is no CLI path. A step
 /// may also carry a fallback: commands to run when a command fails with
 /// an error containing `fallback.on`, so a stale install can be
-/// re-registered instead of failing outright.
+/// re-registered instead of failing outright. A step may also carry a
+/// service that must be running for the step to make sense: a CLI binary
+/// on PATH proves nothing about the harness actually running here, so a
+/// leftover CLI with a dead install would fail instead of skipping. The
+/// service is (systemd service name, launchd label).
 struct PluginStep {
     harness: &'static str,
     cli: &'static str,
     commands: Vec<Vec<String>>,
     fallback: Option<PluginFallback>,
     manual: Option<&'static str>,
+    service: Option<(&'static str, &'static str)>,
 }
 
 /// Commands to run when the main commands fail with a matching error.
@@ -744,6 +749,7 @@ fn plugin_steps() -> Vec<PluginStep> {
             ],
             fallback: None,
             manual: None,
+            service: None,
         },
         PluginStep {
             harness: "pi",
@@ -751,6 +757,7 @@ fn plugin_steps() -> Vec<PluginStep> {
             commands: vec![vec!["update".into(), PI_SPEC.into()]],
             fallback: None,
             manual: None,
+            service: None,
         },
         PluginStep {
             harness: "omp",
@@ -770,6 +777,7 @@ fn plugin_steps() -> Vec<PluginStep> {
             ],
             fallback: None,
             manual: None,
+            service: None,
         },
         PluginStep {
             harness: "codex",
@@ -785,6 +793,7 @@ fn plugin_steps() -> Vec<PluginStep> {
             ],
             fallback: None,
             manual: None,
+            service: None,
         },
         PluginStep {
             harness: "antigravity",
@@ -792,6 +801,7 @@ fn plugin_steps() -> Vec<PluginStep> {
             commands: vec![vec!["plugin".into(), "install".into(), AGY_URL.into()]],
             fallback: None,
             manual: None,
+            service: None,
         },
         PluginStep {
             harness: "opencode",
@@ -813,6 +823,7 @@ fn plugin_steps() -> Vec<PluginStep> {
                 note: "update reported not configured, reinstalled via remove + add",
             }),
             manual: None,
+            service: None,
         },
         PluginStep {
             harness: "copilot",
@@ -832,6 +843,7 @@ fn plugin_steps() -> Vec<PluginStep> {
             ],
             fallback: None,
             manual: None,
+            service: None,
         },
         PluginStep {
             harness: "hermes",
@@ -844,6 +856,11 @@ fn plugin_steps() -> Vec<PluginStep> {
             ]],
             fallback: None,
             manual: None,
+            // Hermes runs as a gateway service, and the laptop only
+            // carries its CLI as a remote client: no local gateway
+            // service means no local Hermes to update, so a leftover
+            // CLI must skip instead of failing on its dead install.
+            service: Some(("hermes-gateway", "ai.hermes.gateway")),
         },
         PluginStep {
             harness: "cursor",
@@ -853,6 +870,7 @@ fn plugin_steps() -> Vec<PluginStep> {
             manual: Some(
                 "no CLI update path: re-add the marketplace, then reinstall forge-anything from the /plugin UI and restart the agent",
             ),
+            service: None,
         },
     ]
 }
@@ -863,19 +881,8 @@ fn plugin_steps() -> Vec<PluginStep> {
 fn upgrade_plugins() -> bool {
     let mut ok = true;
     for step in plugin_steps() {
-        if step.commands.is_empty() {
-            println!(
-                "plugins: {}: skipped ({})",
-                step.harness,
-                step.manual.unwrap_or("no update command")
-            );
-            continue;
-        }
-        if !command_exists(step.cli) {
-            println!(
-                "plugins: {}: skipped ({} not installed)",
-                step.harness, step.cli
-            );
+        if let Some(reason) = plugin_skip_reason(&step) {
+            println!("plugins: {}: skipped ({})", step.harness, reason);
             continue;
         }
         if !upgrade_one_plugin(&step) {
@@ -886,6 +893,71 @@ fn upgrade_plugins() -> bool {
         "plugins: reload, restart, or start a new session in each harness to load the new plugin copy."
     );
     ok
+}
+
+/// Why this step should be skipped, if it should: no update command,
+/// CLI not installed, or its service not running. None means proceed.
+/// The service gate is what keeps a leftover CLI from failing: the
+/// hermes CLI can sit on PATH with a dead install while no Hermes
+/// runs on this machine at all.
+fn plugin_skip_reason(step: &PluginStep) -> Option<String> {
+    if step.commands.is_empty() {
+        return Some(step.manual.unwrap_or("no update command").to_string());
+    }
+    if !command_exists(step.cli) {
+        return Some(format!("{} not installed", step.cli));
+    }
+    if let Some((service, label)) = step.service {
+        if service_running(service, label) == Some(false) {
+            return Some(format!("{service} service not running"));
+        }
+    }
+    None
+}
+
+/// Whether a service is running, by the same definition the harness
+/// itself uses for its gateway: on Linux the systemd unit is active
+/// in the user scope or the system scope; on macOS the launchd job is
+/// loaded. Returns None where the platform has no such check, and the
+/// caller falls back to the CLI-existence check.
+fn service_running(service: &str, launchd_label: &str) -> Option<bool> {
+    if cfg!(target_os = "linux") {
+        if !command_exists("systemctl") {
+            return None;
+        }
+        Some(systemctl_active(true, service) || systemctl_active(false, service))
+    } else if cfg!(target_os = "macos") {
+        Some(
+            Command::new("launchctl")
+                .args(["list", launchd_label])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false),
+        )
+    } else {
+        None
+    }
+}
+
+/// Whether `systemctl is-active` reports the service active. A
+/// missing unit, a stopped service, and an unreachable bus all read
+/// as not active; only the literal word `active` counts.
+fn systemctl_active(user_scope: bool, service: &str) -> bool {
+    let mut cmd = Command::new("systemctl");
+    if user_scope {
+        cmd.arg("--user");
+    }
+    match cmd
+        .args(["is-active", service])
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).trim() == "active",
+        Err(_) => false,
+    }
 }
 
 /// Run one harness's update commands, recovering through its fallback
@@ -1126,6 +1198,79 @@ mod tests {
                     "forge-anything-mcp-tunnel".to_string()
                 ),
             ]
+        );
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn service_running_reports_a_missing_service_as_not_running() {
+        assert_eq!(
+            service_running("forge-anything-no-such-service", "ai.no.such.service"),
+            Some(false)
+        );
+    }
+
+    fn test_step(cli: &'static str, service: Option<(&'static str, &'static str)>) -> PluginStep {
+        PluginStep {
+            harness: "test",
+            cli,
+            commands: vec![vec!["--version".into()]],
+            fallback: None,
+            manual: None,
+            service,
+        }
+    }
+
+    #[test]
+    fn plugin_skip_reason_covers_each_gate() {
+        // No commands at all: the manual note.
+        let mut step = test_step("sh", None);
+        step.commands = Vec::new();
+        step.manual = Some("do it by hand");
+        assert_eq!(plugin_skip_reason(&step).as_deref(), Some("do it by hand"));
+        // CLI missing: not installed.
+        assert_eq!(
+            plugin_skip_reason(&test_step("definitely-not-a-real-cli", None)).as_deref(),
+            Some("definitely-not-a-real-cli not installed")
+        );
+    }
+
+    #[test]
+    #[cfg(not(target_os = "windows"))]
+    fn plugin_skip_reason_proceeds_when_cli_present_and_no_service() {
+        assert_eq!(plugin_skip_reason(&test_step("sh", None)), None);
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn plugin_skip_reason_skips_a_step_whose_service_is_not_running() {
+        let step = test_step(
+            "sh",
+            Some(("forge-anything-no-such-service", "ai.no.such.service")),
+        );
+        assert_eq!(
+            plugin_skip_reason(&step).as_deref(),
+            Some("forge-anything-no-such-service service not running")
+        );
+    }
+
+    #[test]
+    fn hermes_step_requires_its_gateway_service() {
+        let steps = plugin_steps();
+        let hermes = steps
+            .iter()
+            .find(|s| s.harness == "hermes")
+            .expect("hermes step");
+        assert_eq!(
+            hermes.service,
+            Some(("hermes-gateway", "ai.hermes.gateway"))
+        );
+        assert!(
+            steps
+                .iter()
+                .filter(|s| s.harness != "hermes")
+                .all(|s| s.service.is_none()),
+            "only hermes carries a service gate"
         );
     }
 
