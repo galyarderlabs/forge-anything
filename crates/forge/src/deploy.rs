@@ -66,6 +66,331 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
+/// `forge-anything mcp-key`: manage the bearer token for a deployed
+/// MCP server, without redeploying. The token is the credential that
+/// guards the MCP endpoint, and it lives in two files that must agree:
+/// the deploy state (`deploy-<name>.json`, `mcp_token`) and the env
+/// file the services read (`deploy-<name>.env`, `FORGE_MCP_TOKEN`).
+/// Every subcommand updates both, so the operator never has to find
+/// either path by hand.
+///
+/// - `show` prints the current token, so it can be pasted into a
+///   client. It prints the raw token on purpose: that is the command.
+/// - `create` generates a token for a deploy that has none (after a
+///   `delete`). It refuses when a token already exists; use `rotate`.
+/// - `rotate` generates a new token, stores it, and restarts the
+///   services so the new token is live at once. Clients on the old
+///   token stop working. This is the recovery when a token leaked.
+/// - `delete` removes the token from both files and stops the
+///   services, so the old token stops working and the server cannot
+///   silently pick up a different token. Bring the endpoint back with
+///   `mcp-key create` and `forge-anything start`.
+///
+/// Exit 0 when the command did what it says; exit 1 when there is no
+/// deploy by that name, no token to show or delete, a token already
+/// exists for `create`, or the services could not be restarted after
+/// a `rotate`.
+pub(crate) fn run_key(args: &[String]) -> Result<ExitCode, (u8, String)> {
+    let mut action: Option<String> = None;
+    let mut name = "forge-anything-mcp".to_string();
+    let mut help = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        match arg.as_str() {
+            "--help" | "-h" => help = true,
+            "--name" => {
+                i += 1;
+                name = args
+                    .get(i)
+                    .cloned()
+                    .ok_or_else(|| (1, "mcp-key: --name needs a value (see --help)".to_string()))?;
+            }
+            _ if arg.starts_with("--name=") => {
+                name = arg.trim_start_matches("--name=").to_string();
+            }
+            _ if arg.starts_with('-') => {
+                return Err((1, format!("mcp-key: unknown option '{arg}' (see --help)")));
+            }
+            _ if action.is_none() => action = Some(arg.clone()),
+            _ => {
+                return Err((
+                    1,
+                    format!("mcp-key: unexpected argument '{arg}' (see --help)"),
+                ));
+            }
+        }
+        i += 1;
+    }
+    if help || action.is_none() {
+        print!("{MCP_KEY_HELP}");
+        return Ok(ExitCode::from(0));
+    }
+    let action = action.expect("an action was given");
+    let state_path = state_path(&name).map_err(|e| (1, format!("mcp-key: {e}")))?;
+    let mut state = match load_deploy_state(&name).map_err(|e| (1, format!("mcp-key: {e}")))? {
+        Some(state) => state,
+        None => {
+            return Err((
+                1,
+                format!("mcp-key: no deploy named '{name}' (deploy it first)"),
+            ));
+        }
+    };
+    match action.as_str() {
+        "show" => {
+            if state.mcp_token.is_empty() {
+                return Err((
+                    1,
+                    format!(
+                        "mcp-key: deploy '{name}' has no token (create one with: forge-anything mcp-key create --name {name})"
+                    ),
+                ));
+            }
+            println!("{}", state.mcp_token);
+            Ok(ExitCode::from(0))
+        }
+        "create" => {
+            if !state.mcp_token.is_empty() {
+                return Err((
+                    1,
+                    format!(
+                        "mcp-key: deploy '{name}' already has a token (rotate it with: forge-anything mcp-key rotate --name {name})"
+                    ),
+                ));
+            }
+            let token = generate_token();
+            store_token(&name, &mut state, &state_path, &token)
+                .map_err(|e| (1, format!("mcp-key: {e}")))?;
+            println!("{token}");
+            println!(
+                "mcp-key: token created for deploy '{name}'. Start the endpoint with: forge-anything start --name {name}"
+            );
+            Ok(ExitCode::from(0))
+        }
+        "rotate" => {
+            if state.mcp_token.is_empty() {
+                return Err((
+                    1,
+                    format!(
+                        "mcp-key: deploy '{name}' has no token to rotate (create one with: forge-anything mcp-key create --name {name})"
+                    ),
+                ));
+            }
+            let token = generate_token();
+            store_token(&name, &mut state, &state_path, &token)
+                .map_err(|e| (1, format!("mcp-key: {e}")))?;
+            // The new token is saved; it only guards the endpoint
+            // once the running server restarts and reads it.
+            match restart_services(&name) {
+                Ok(true) => {
+                    println!("{token}");
+                    println!(
+                        "mcp-key: token rotated for deploy '{name}'; the services were restarted, so the new token is live and the old one no longer works."
+                    );
+                    Ok(ExitCode::from(0))
+                }
+                Ok(false) => {
+                    println!("{token}");
+                    println!(
+                        "mcp-key: token rotated for deploy '{name}', but no services are installed here; the new token takes effect the next time the server starts."
+                    );
+                    Ok(ExitCode::from(0))
+                }
+                Err(e) => Err((
+                    1,
+                    format!(
+                        "mcp-key: token saved, but the services could not be restarted ({e}); the old token is still live in the running server until it restarts. New token: {token}"
+                    ),
+                )),
+            }
+        }
+        "delete" => {
+            if state.mcp_token.is_empty() {
+                return Err((
+                    1,
+                    format!("mcp-key: deploy '{name}' has no token to delete"),
+                ));
+            }
+            store_token(&name, &mut state, &state_path, "")
+                .map_err(|e| (1, format!("mcp-key: {e}")))?;
+            // The old token stays valid in the running server's
+            // memory until the services stop, so stop them: a deleted
+            // key must actually stop working.
+            match stop_services(&name) {
+                Ok(true) => println!(
+                    "mcp-key: token deleted for deploy '{name}' and the services were stopped."
+                ),
+                Ok(false) => println!(
+                    "mcp-key: token deleted for deploy '{name}'; no services were running as a service here."
+                ),
+                Err(e) => {
+                    return Err((
+                        1,
+                        format!(
+                            "mcp-key: token deleted, but the services could not be stopped ({e}); the old token is still live in the running server until it stops."
+                        ),
+                    ));
+                }
+            }
+            println!(
+                "bring the endpoint back with: forge-anything mcp-key create --name {name} && forge-anything start --name {name}"
+            );
+            Ok(ExitCode::from(0))
+        }
+        _ => Err((
+            1,
+            format!("mcp-key: unknown action '{action}' (see --help)"),
+        )),
+    }
+}
+
+/// Write a file atomically: contents go to a sibling temp file, then
+/// the temp file is renamed over the destination. A failed write
+/// leaves the old file intact instead of a partial one, so a caller
+/// that writes two files can report exactly which one changed.
+fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = path.with_file_name(format!("{file_name}.tmp-{}", std::process::id()));
+    fs::write(&tmp, contents).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", path.display())
+    })?;
+    Ok(())
+}
+
+/// Write a token into the deploy state and the env file the services
+/// read, so the two never disagree about which token guards the
+/// endpoint. An empty token removes it from both.
+///
+/// The env file goes first, because it is the file the running server
+/// reads. Both writes are atomic, so a failed write leaves the old
+/// file intact. If the state write then fails, the error says plainly
+/// that the env file already holds the new token while the state file
+/// still holds the old one, instead of letting the save error hide
+/// the mismatch; the command can be re-run to reconcile the files.
+/// The verification re-reads both files and confirms they hold the
+/// token just written; a partial write is an error, not a silent
+/// mismatch.
+fn store_token(
+    name: &str,
+    state: &mut DeployState,
+    state_path: &Path,
+    token: &str,
+) -> Result<(), String> {
+    let env = env_path(name)?;
+    store_token_at(state_path, &env, state, token)
+}
+
+fn store_token_at(
+    state_path: &Path,
+    env_path: &Path,
+    state: &mut DeployState,
+    token: &str,
+) -> Result<(), String> {
+    write_env_file(env_path, token, state.tunnel_token.as_deref())?;
+    state.mcp_token = token.to_string();
+    if let Err(e) = save_state(state_path, state) {
+        return Err(format!(
+            "could not save the deploy state ({e}); the env file already holds the new token while the state file still holds the old one — run the command again to reconcile them"
+        ));
+    }
+    verify_token_files(state_path, env_path, token)
+}
+
+/// Re-read the deploy state and the env file and confirm both hold
+/// the token just written (or, for an empty token, that the state is
+/// empty and the env file carries no token line).
+fn verify_token_files(state_path: &Path, env_path: &Path, token: &str) -> Result<(), String> {
+    let saved = load_state(state_path)?;
+    if saved.mcp_token != token {
+        return Err("the token was written to one file but not the other (state file disagrees with the env file); run the command again to reconcile them"
+            .to_string());
+    }
+    let env_token = read_env_token(env_path)?;
+    let expected = if token.is_empty() { None } else { Some(token) };
+    if env_token.as_deref() != expected {
+        return Err("the token was written to one file but not the other (env file disagrees with the state file); run the command again to reconcile them"
+            .to_string());
+    }
+    Ok(())
+}
+
+/// The `FORGE_MCP_TOKEN` value in an env file, or None when the file
+/// has no token line (a deleted key).
+fn read_env_token(path: &Path) -> Result<Option<String>, String> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("FORGE_MCP_TOKEN=") {
+            let value = value.trim().to_string();
+            return Ok(if value.is_empty() { None } else { Some(value) });
+        }
+    }
+    Ok(None)
+}
+
+/// Restart the deployed services when they are installed here.
+/// Returns Ok(true) when they were restarted, Ok(false) when there is
+/// no service backend or nothing installed to restart.
+fn restart_services(name: &str) -> Result<bool, String> {
+    let Some(backend) = service::detect() else {
+        return Ok(false);
+    };
+    if !service::installed(backend, name) {
+        return Ok(false);
+    }
+    service::restart(backend, name)?;
+    Ok(true)
+}
+
+/// Stop the deployed services when they are installed here. Returns
+/// Ok(true) when they were stopped, Ok(false) when there is no service
+/// backend or nothing installed to stop.
+fn stop_services(name: &str) -> Result<bool, String> {
+    let Some(backend) = service::detect() else {
+        return Ok(false);
+    };
+    if !service::installed(backend, name) {
+        return Ok(false);
+    }
+    service::stop(backend, name)?;
+    Ok(true)
+}
+
+const MCP_KEY_HELP: &str = "forge-anything mcp-key: show, create, rotate, or delete the bearer token for a deployed MCP server.\\n\\
+\\n\\
+Usage:\\n\\
+\\x20 forge-anything mcp-key <show|create|rotate|delete> [--name <name>]\\n\\
+\\n\\
+\\x20 show    Print the current token, so it can be pasted into a client\\n\\
+\\x20 create  Generate a token for a deploy that has none (after a delete)\\n\\
+\\x20 rotate  Generate a new token and restart the services, so the new\\n\\
+\\x20         token is live at once and the old one stops working\\n\\
+\\x20 delete  Remove the token and stop the services, so the old token\\n\\
+\\x20         stops working\\n\\
+\\n\\
+\\x20 --name <name>  The deploy to manage (default: forge-anything-mcp)\\n\\
+\\n\\
+The token guards the MCP endpoint. `rotate` is the recovery when a\\n\\
+token leaked: it saves the new token and restarts the services, so\\n\\
+clients on the old token stop working at once. `deploy --force` does\\n\\
+the same rotation as part of a full redeploy; `mcp-key` does it\\n\\
+without touching the tunnel, the DNS, or the unit files.\\n";
+
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum ServiceMode {
     /// Install the services for this OS when possible, else run in
@@ -871,20 +1196,21 @@ fn write_env_file(path: &Path, mcp_token: &str, tunnel_token: Option<&str>) -> R
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
-    let mut text = format!("FORGE_MCP_TOKEN={mcp_token}\n");
+    // No token line at all when the token was deleted: an empty
+    // FORGE_MCP_TOKEN= would make the server fall through to a
+    // different saved token instead of having none.
+    let mut text = if mcp_token.is_empty() {
+        String::new()
+    } else {
+        format!("FORGE_MCP_TOKEN={mcp_token}\n")
+    };
     // The tunnel token only exists for a deploy made before the API
     // path was removed; a new deploy runs the tunnel from its
     // credentials file and writes no token here.
     if let Some(t) = tunnel_token {
         text.push_str(&format!("TUNNEL_TOKEN={t}\n"));
     }
-    fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    write_atomic(path, &text)
 }
 
 /// The service spec for this deploy: what the service backend
@@ -1011,14 +1337,7 @@ fn save_state(path: &Path, state: &DeployState) -> Result<(), String> {
     }
     pairs.push(("created_at", Json::Num(state.created_at as f64)));
     let doc = json::obj(pairs);
-    fs::write(path, doc.to_string_compact())
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    write_atomic(path, &doc.to_string_compact())
 }
 
 fn load_state(path: &Path) -> Result<DeployState, String> {
@@ -1141,6 +1460,133 @@ mod tests {
         save_state(&path, &state).expect("save state");
         let back = load_state(&path).expect("load state");
         assert_eq!(back.tunnel_token, None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn token_files_verify_when_they_agree() {
+        let dir =
+            std::env::temp_dir().join(format!("forge-deploy-test-verify-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        let state_path = dir.join("deploy-test.json");
+        let env_path = dir.join("deploy-test.env");
+        let state = DeployState {
+            tunnel_id: "tunnel-1".to_string(),
+            tunnel_name: "test".to_string(),
+            hostname: "mcp.example.com".to_string(),
+            port: 8931,
+            mcp_token: "mcp-secret".to_string(),
+            tunnel_token: None,
+            created_at: 1_700_000_000,
+        };
+        save_state(&state_path, &state).expect("save state");
+        write_env_file(&env_path, "mcp-secret", None).expect("write env");
+        assert!(verify_token_files(&state_path, &env_path, "mcp-secret").is_ok());
+        // An empty token verifies when both files carry none.
+        save_state(
+            &state_path,
+            &DeployState {
+                tunnel_id: "tunnel-1".to_string(),
+                tunnel_name: "test".to_string(),
+                hostname: "mcp.example.com".to_string(),
+                port: 8931,
+                mcp_token: String::new(),
+                tunnel_token: None,
+                created_at: 1_700_000_000,
+            },
+        )
+        .expect("save empty state");
+        write_env_file(&env_path, "", None).expect("write empty env");
+        assert!(verify_token_files(&state_path, &env_path, "").is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn token_files_fail_verification_when_they_disagree() {
+        let dir = std::env::temp_dir().join(format!(
+            "forge-deploy-test-verify-mismatch-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        let state_path = dir.join("deploy-test.json");
+        let env_path = dir.join("deploy-test.env");
+        let state = DeployState {
+            tunnel_id: "tunnel-1".to_string(),
+            tunnel_name: "test".to_string(),
+            hostname: "mcp.example.com".to_string(),
+            port: 8931,
+            mcp_token: "mcp-secret".to_string(),
+            tunnel_token: None,
+            created_at: 1_700_000_000,
+        };
+        save_state(&state_path, &state).expect("save state");
+        // Env file still holds the old token: the partial write Kilo
+        // flagged (state saved, env not yet written).
+        write_env_file(&env_path, "old-token", None).expect("write env");
+        let err = verify_token_files(&state_path, &env_path, "mcp-secret")
+            .expect_err("mismatched files must fail verification");
+        assert!(err.contains("one file but not the other"), "{err}");
+        assert!(err.contains("run the command again"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_state_write_names_the_mismatch_instead_of_hiding_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "forge-deploy-test-store-mismatch-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        // The state path is a directory, so the atomic rename fails
+        // and the state is never updated.
+        let state_path = dir.join("deploy-test.json");
+        fs::create_dir_all(&state_path).expect("make state a directory");
+        let env_path = dir.join("deploy-test.env");
+        let mut state = DeployState {
+            tunnel_id: "tunnel-1".to_string(),
+            tunnel_name: "test".to_string(),
+            hostname: "mcp.example.com".to_string(),
+            port: 8931,
+            mcp_token: "old-token".to_string(),
+            tunnel_token: None,
+            created_at: 1_700_000_000,
+        };
+        let err = store_token_at(&state_path, &env_path, &mut state, "new-token")
+            .expect_err("a failed state write must error");
+        assert!(
+            err.contains("env file already holds the new token"),
+            "{err}"
+        );
+        assert!(err.contains("state file still holds the old one"), "{err}");
+        assert!(err.contains("run the command again"), "{err}");
+        assert_eq!(
+            read_env_token(&env_path).expect("read env").as_deref(),
+            Some("new-token"),
+            "the env file holds the new token"
+        );
+        assert!(state_path.is_dir(), "the state path is untouched");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_env_token_finds_the_token_line() {
+        let dir = std::env::temp_dir().join(format!(
+            "forge-deploy-test-env-token-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        let path = dir.join("deploy-test.env");
+        fs::write(&path, "FORGE_MCP_TOKEN=abc123\nTUNNEL_TOKEN=xyz\n").expect("write env");
+        assert_eq!(
+            read_env_token(&path).expect("read token").as_deref(),
+            Some("abc123")
+        );
+        fs::write(&path, "TUNNEL_TOKEN=xyz\n").expect("write env without token");
+        assert_eq!(read_env_token(&path).expect("read token"), None);
         let _ = fs::remove_dir_all(&dir);
     }
 

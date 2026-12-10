@@ -14,6 +14,7 @@ forge-anything <command> [options]
 | `company` | Work with agent-company packages: import, list, read |
 | `mcp` | Run the Forge Anything MCP server |
 | `deploy` | Put the MCP server on the internet |
+| `mcp-key` | Show, create, rotate, or delete the MCP bearer token |
 | `start` | Start the deployed MCP server and tunnel |
 | `stop` | Stop the deployed MCP server and tunnel |
 | `restart` | Restart the deployed MCP server and tunnel |
@@ -337,6 +338,44 @@ forge-anything-mcp (https://mcp.example.com/mcp)
   Tunnel: running
 ```
 
+## mcp-key
+
+Manage the bearer token for a deployed MCP server, without
+redeploying. The token is the credential that guards the MCP
+endpoint, and it lives in two files that must agree: the deploy
+state (`deploy-<name>.json`) and the env file the services read
+(`deploy-<name>.env`). Every subcommand updates both, so the
+operator never has to find either path by hand.
+
+```bash
+forge-anything mcp-key <show|create|rotate|delete> [--name <name>]
+```
+
+| Action | What it does |
+| --- | --- |
+| `show` | Print the current token, so it can be pasted into a client |
+| `create` | Generate a token for a deploy that has none (after a `delete`) |
+| `rotate` | Generate a new token and restart the services, so the new token is live at once and the old one stops working |
+| `delete` | Remove the token and stop the services, so the old token stops working |
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--name <name>` | `forge-anything-mcp` | Deploy name |
+
+`show` prints the raw token on purpose: that is the command.
+`create` refuses when a token already exists (use `rotate`).
+`rotate` is the recovery when a token leaked. `delete` stops the
+services because the old token stays valid in the running server's
+memory until they stop; bring the endpoint back with `mcp-key
+create` and `forge-anything start`. `deploy --force` rotates the
+token too, as part of a full redeploy; `mcp-key` does it without
+touching the tunnel, the DNS, or the unit files.
+
+```bash
+forge-anything mcp-key show
+forge-anything mcp-key rotate
+```
+
 ## upgrade
 
 Replace the installed binary with a newer release, and upgrade the
@@ -371,6 +410,15 @@ Hermes (`plugins update`). Cursor has no CLI update path, so it is
 reported as a manual step: re-add the marketplace, reinstall from
 the `/plugin` UI, and restart the agent. Every harness needs a
 reload, a restart, or a new session to load the new plugin copy.
+
+OpenCode only registers a plugin installed through `plugin add`
+(which writes the deprecated `plugin` key in `opencode.json`); an
+install set up per docs under the current `plugins` key is invisible
+to `plugin list`, so `plugin update` fails with "not configured".
+When that happens the upgrade recovers by reinstalling (`plugin
+remove`, then `plugin add`) and reports it, so the user knows the
+config was rewritten. If the recovery itself fails, both errors are
+reported.
 
 ```bash
 forge-anything upgrade --check

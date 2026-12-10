@@ -18,8 +18,12 @@
 //! The plugin upgrade runs each harness's own update command when that
 //! harness's CLI is on PATH, and reports per harness. Cursor has no
 //! CLI update path, so it is reported as a manual step instead of
-//! failing silently. Every harness needs a reload, a restart, or a new
-//! session to load the new plugin copy; the report says so.
+//! failing silently. A step may carry a fallback for a known error: the
+//! OpenCode step reinstalls (remove, then add) when `plugin update`
+//! reports the plugin is not configured, because OpenCode 2.4.5 only
+//! registers a plugin installed through `plugin add`. Every harness
+//! needs a reload, a restart, or a new session to load the new plugin
+//! copy; the report says so.
 
 use crate::json;
 use crate::service::{self, ServiceState};
@@ -652,12 +656,31 @@ fn restart_services(running: &[(service::Backend, String)]) {
 // --- harness plugins -------------------------------------------------------
 
 /// One harness's update step: the CLI binary to look for, the commands
-/// to run in order, and a manual note when there is no CLI path.
+/// to run in order, and a manual note when there is no CLI path. A step
+/// may also carry a fallback: commands to run when a command fails with
+/// an error containing `fallback.on`, so a stale install can be
+/// re-registered instead of failing outright.
 struct PluginStep {
     harness: &'static str,
     cli: &'static str,
     commands: Vec<Vec<String>>,
+    fallback: Option<PluginFallback>,
     manual: Option<&'static str>,
+}
+
+/// Commands to run when the main commands fail with a matching error.
+struct PluginFallback {
+    /// The error text (case-insensitive) that triggers the fallback.
+    on: &'static str,
+    commands: Vec<Vec<String>>,
+    /// What to print when the fallback runs, so the user knows the
+    /// config was rewritten.
+    note: &'static str,
+}
+
+/// True when an error is the one a fallback recovers from.
+fn fallback_matches(error: &str, on: &str) -> bool {
+    error.to_lowercase().contains(&on.to_lowercase())
 }
 
 /// The per-harness update steps. Cursor has no CLI update path, so it
@@ -680,12 +703,14 @@ fn plugin_steps() -> Vec<PluginStep> {
                     PLUGIN_AT_MARKETPLACE.into(),
                 ],
             ],
+            fallback: None,
             manual: None,
         },
         PluginStep {
             harness: "pi",
             cli: "pi",
             commands: vec![vec!["update".into(), PI_SPEC.into()]],
+            fallback: None,
             manual: None,
         },
         PluginStep {
@@ -704,6 +729,7 @@ fn plugin_steps() -> Vec<PluginStep> {
                     PLUGIN_AT_MARKETPLACE.into(),
                 ],
             ],
+            fallback: None,
             manual: None,
         },
         PluginStep {
@@ -718,18 +744,35 @@ fn plugin_steps() -> Vec<PluginStep> {
                 ],
                 vec!["plugin".into(), "add".into(), PLUGIN_AT_MARKETPLACE.into()],
             ],
+            fallback: None,
             manual: None,
         },
         PluginStep {
             harness: "antigravity",
             cli: "agy",
             commands: vec![vec!["plugin".into(), "install".into(), AGY_URL.into()]],
+            fallback: None,
             manual: None,
         },
         PluginStep {
             harness: "opencode",
             cli: "opencode",
             commands: vec![vec!["plugin".into(), "update".into(), OPENCODE_SPEC.into()]],
+            // OpenCode 2.4.5 only registers a plugin installed through
+            // `plugin add` (which writes the deprecated `plugin` key);
+            // an install set up per docs under the current `plugins`
+            // key is invisible to `plugin list`, so `plugin update`
+            // fails with "not configured". Reinstalling (remove the
+            // stale entry, then add) registers it and installs the
+            // current build. See issue #261.
+            fallback: Some(PluginFallback {
+                on: "not configured",
+                commands: vec![
+                    vec!["plugin".into(), "remove".into(), OPENCODE_SPEC.into()],
+                    vec!["plugin".into(), "add".into(), OPENCODE_SPEC.into()],
+                ],
+                note: "update reported not configured, reinstalled via remove + add",
+            }),
             manual: None,
         },
         PluginStep {
@@ -748,6 +791,7 @@ fn plugin_steps() -> Vec<PluginStep> {
                     PLUGIN_AT_MARKETPLACE.into(),
                 ],
             ],
+            fallback: None,
             manual: None,
         },
         PluginStep {
@@ -759,12 +803,14 @@ fn plugin_steps() -> Vec<PluginStep> {
                 PLUGIN.into(),
                 "--yes".into(),
             ]],
+            fallback: None,
             manual: None,
         },
         PluginStep {
             harness: "cursor",
             cli: "cursor-agent",
             commands: vec![],
+            fallback: None,
             manual: Some(
                 "no CLI update path: re-add the marketplace, then reinstall forge-anything from the /plugin UI and restart the agent",
             ),
@@ -793,18 +839,7 @@ fn upgrade_plugins() -> bool {
             );
             continue;
         }
-        let mut step_ok = true;
-        for command in &step.commands {
-            let args: Vec<&str> = command.iter().map(|s| s.as_str()).collect();
-            if let Err(e) = run_command(step.cli, &args) {
-                eprintln!("plugins: {}: failed: {e}", step.harness);
-                step_ok = false;
-                break;
-            }
-        }
-        if step_ok {
-            println!("plugins: {}: updated", step.harness);
-        } else {
+        if !upgrade_one_plugin(&step) {
             ok = false;
         }
     }
@@ -812,6 +847,44 @@ fn upgrade_plugins() -> bool {
         "plugins: reload, restart, or start a new session in each harness to load the new plugin copy."
     );
     ok
+}
+
+/// Run one harness's update commands, recovering through its fallback
+/// when a command fails with the fallback's error. Returns true when
+/// the harness ends up updated.
+fn upgrade_one_plugin(step: &PluginStep) -> bool {
+    for command in &step.commands {
+        let args: Vec<&str> = command.iter().map(|s| s.as_str()).collect();
+        if let Err(e) = run_command(step.cli, &args) {
+            if let Some(fallback) = &step.fallback {
+                if fallback_matches(&e, fallback.on) {
+                    return run_plugin_fallback(step, fallback, &e);
+                }
+            }
+            eprintln!("plugins: {}: failed: {e}", step.harness);
+            return false;
+        }
+    }
+    println!("plugins: {}: updated", step.harness);
+    true
+}
+
+/// Run a step's fallback commands. On success the harness is updated
+/// and the note says the config was rewritten; on failure both errors
+/// are reported so the user can run the recovery by hand.
+fn run_plugin_fallback(step: &PluginStep, fallback: &PluginFallback, original: &str) -> bool {
+    for fallback_command in &fallback.commands {
+        let args: Vec<&str> = fallback_command.iter().map(|s| s.as_str()).collect();
+        if let Err(fe) = run_command(step.cli, &args) {
+            eprintln!(
+                "plugins: {}: failed: {original}; fallback failed: {fe}",
+                step.harness
+            );
+            return false;
+        }
+    }
+    println!("plugins: {}: updated ({})", step.harness, fallback.note);
+    true
 }
 
 #[cfg(test)]
@@ -934,6 +1007,50 @@ mod tests {
         let cursor = steps.iter().find(|s| s.harness == "cursor").unwrap();
         assert!(cursor.commands.is_empty());
         assert!(cursor.manual.is_some());
+    }
+
+    #[test]
+    fn fallback_matches_is_case_insensitive_and_specific() {
+        assert!(fallback_matches(
+            "opencode failed: Error: Plugin is not configured: forge-anything@git+https://example.com",
+            "not configured"
+        ));
+        assert!(fallback_matches("NOT CONFIGURED", "not configured"));
+        assert!(!fallback_matches(
+            "opencode failed: exit code 1",
+            "not configured"
+        ));
+        assert!(!fallback_matches(
+            "opencode failed: Error: network timeout",
+            "not configured"
+        ));
+    }
+
+    #[test]
+    fn opencode_step_falls_back_to_remove_then_add() {
+        let steps = plugin_steps();
+        let opencode = steps
+            .iter()
+            .find(|s| s.harness == "opencode")
+            .expect("opencode step");
+        let fallback = opencode.fallback.as_ref().expect("opencode fallback");
+        assert_eq!(fallback.on, "not configured");
+        assert_eq!(
+            fallback.commands,
+            vec![
+                vec![
+                    "plugin".to_string(),
+                    "remove".to_string(),
+                    OPENCODE_SPEC.to_string(),
+                ],
+                vec![
+                    "plugin".to_string(),
+                    "add".to_string(),
+                    OPENCODE_SPEC.to_string(),
+                ],
+            ]
+        );
+        assert!(fallback.note.contains("remove + add"));
     }
 
     #[test]

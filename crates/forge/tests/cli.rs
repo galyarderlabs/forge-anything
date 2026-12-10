@@ -2004,3 +2004,240 @@ fn upgrade_check_to_the_current_version_reports_up_to_date() {
         "check reports up to date: {text}"
     );
 }
+
+/// A fake `opencode` that models issue #261: `plugin update` fails
+/// because the plugin was set up per docs under the `plugins` key and
+/// is not registered, while `plugin remove` and `plugin add` succeed.
+fn write_fake_opencode(dir: &Path) {
+    write_file(
+        &dir.join("opencode"),
+        "#!/bin/bash\necho \"$@\" >> \"$FAKE_LOG\"\ncase \"$1\" in\nplugin)\n  case \"$2\" in\n  update) echo \"Error: Plugin is not configured: $3\" >&2; exit 1;;\n  remove) exit 0;;\n  add) exit 0;;\n  esac;;\nesac\nexit 0\n",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir.join("opencode"), fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// The env file for a saved deploy, matching `write_deploy_state`:
+/// the same `mcp-secret` token the services read.
+fn write_deploy_env(tmp: &Path) {
+    let dir = tmp.join("xdg").join("forge-anything");
+    fs::create_dir_all(&dir).expect("create config dir");
+    fs::write(
+        dir.join("deploy-forge-anything-mcp.env"),
+        "FORGE_MCP_TOKEN=mcp-secret\n",
+    )
+    .expect("write deploy env");
+}
+
+/// Fake unit files, so the saved deploy counts as installed as a
+/// service (mirrors the lifecycle tests).
+fn write_fake_units(tmp: &Path) {
+    let units = tmp.join("xdg").join("systemd").join("user");
+    fs::create_dir_all(&units).expect("create unit dir");
+    fs::write(units.join("forge-anything-mcp.service"), "").expect("write mcp unit");
+    fs::write(units.join("forge-anything-mcp-tunnel.service"), "").expect("write tunnel unit");
+}
+
+fn deploy_state_token(tmp: &Path) -> String {
+    let text = fs::read_to_string(
+        tmp.join("xdg")
+            .join("forge-anything")
+            .join("deploy-forge-anything-mcp.json"),
+    )
+    .expect("read deploy state");
+    let key = "\"mcp_token\":\"";
+    let at = text.find(key).expect("state has mcp_token");
+    let rest = &text[at + key.len()..];
+    let end = rest.find('"').expect("token closing quote");
+    rest[..end].to_string()
+}
+
+fn deploy_env_text(tmp: &Path) -> String {
+    fs::read_to_string(
+        tmp.join("xdg")
+            .join("forge-anything")
+            .join("deploy-forge-anything-mcp.env"),
+    )
+    .expect("read deploy env")
+}
+
+#[test]
+fn mcp_key_show_prints_the_saved_token() {
+    let tmp = lifecycle_tmp("mcp-key-show");
+    write_deploy_state(&tmp);
+    let out = run_forge_lifecycle(&tmp, &tmp, &[], &["mcp-key", "show"]);
+    assert!(out.status.success(), "show exits 0");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(text.trim(), "mcp-secret", "show prints the token: {text}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn mcp_key_show_without_a_deploy_says_so() {
+    let tmp = lifecycle_tmp("mcp-key-show-no-deploy");
+    let out = run_forge_lifecycle(&tmp, &tmp, &[], &["mcp-key", "show"]);
+    assert_eq!(out.status.code(), Some(1), "show without a deploy exits 1");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("no deploy named"),
+        "show says no deploy: {err}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn mcp_key_create_refuses_when_a_token_exists() {
+    let tmp = lifecycle_tmp("mcp-key-create-refuses");
+    write_deploy_state(&tmp);
+    let out = run_forge_lifecycle(&tmp, &tmp, &[], &["mcp-key", "create"]);
+    assert_eq!(out.status.code(), Some(1), "create with a token exits 1");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("already has a token"),
+        "create points at rotate: {err}"
+    );
+    assert!(err.contains("rotate"), "create names rotate: {err}");
+    assert_eq!(deploy_state_token(&tmp), "mcp-secret", "token untouched");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn mcp_key_rotate_replaces_the_token_and_restarts() {
+    let tmp = lifecycle_tmp("mcp-key-rotate");
+    let fakes = tmp.join("fakes");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_systemctl(&fakes);
+    write_deploy_state(&tmp);
+    write_deploy_env(&tmp);
+    write_fake_units(&tmp);
+    let log = fake_log(&tmp);
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[("FAKE_LOG", log.to_str().unwrap())],
+        &["mcp-key", "rotate"],
+    );
+    assert!(out.status.success(), "rotate exits 0");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let new_token = deploy_state_token(&tmp);
+    assert_ne!(new_token, "mcp-secret", "state has a new token");
+    assert_eq!(new_token.len(), 64, "new token is 64 hex chars");
+    assert!(
+        new_token.chars().all(|c| c.is_ascii_hexdigit()),
+        "new token is hex"
+    );
+    assert!(
+        text.contains(&new_token),
+        "rotate prints the new token: {text}"
+    );
+    assert!(
+        text.contains("new token is live"),
+        "rotate says the token is live: {text}"
+    );
+    assert_eq!(
+        deploy_env_text(&tmp),
+        format!("FORGE_MCP_TOKEN={new_token}\n"),
+        "env file has the new token"
+    );
+    let log_text = read_fake_log(&tmp);
+    assert!(
+        log_text.contains("--user restart forge-anything-mcp"),
+        "mcp service restarted: {log_text}"
+    );
+    assert!(
+        log_text.contains("--user restart forge-anything-mcp-tunnel"),
+        "tunnel service restarted: {log_text}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn mcp_key_delete_removes_the_token_and_stops() {
+    let tmp = lifecycle_tmp("mcp-key-delete");
+    let fakes = tmp.join("fakes");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_systemctl(&fakes);
+    write_deploy_state(&tmp);
+    write_deploy_env(&tmp);
+    write_fake_units(&tmp);
+    let log = fake_log(&tmp);
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[
+            ("FAKE_LOG", log.to_str().unwrap()),
+            ("FAKE_SYSTEMCTL_STATE", "active"),
+        ],
+        &["mcp-key", "delete"],
+    );
+    assert!(out.status.success(), "delete exits 0");
+    assert_eq!(deploy_state_token(&tmp), "", "state token is gone");
+    assert!(
+        !deploy_env_text(&tmp).contains("FORGE_MCP_TOKEN"),
+        "env file has no token line"
+    );
+    let log_text = read_fake_log(&tmp);
+    assert!(
+        log_text.contains("--user stop forge-anything-mcp"),
+        "mcp service stopped: {log_text}"
+    );
+    assert!(
+        log_text.contains("--user stop forge-anything-mcp-tunnel"),
+        "tunnel service stopped: {log_text}"
+    );
+    // And create puts a token back, so delete is reversible.
+    let out = run_forge_lifecycle(&tmp, &fakes, &[], &["mcp-key", "create"]);
+    assert!(out.status.success(), "create after delete exits 0");
+    let new_token = deploy_state_token(&tmp);
+    assert_eq!(new_token.len(), 64, "created token is 64 hex chars");
+    assert_eq!(
+        deploy_env_text(&tmp),
+        format!("FORGE_MCP_TOKEN={new_token}\n"),
+        "env file has the created token"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn upgrade_plugins_recovers_opencode_not_configured() {
+    let tmp = lifecycle_tmp("upgrade-opencode-fallback");
+    let fakes = tmp.join("fakes");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_opencode(&fakes);
+    let version = package_version();
+    // PATH is only the fakes dir plus the system dirs, so the other
+    // harness CLIs are skipped and only the fake opencode is found.
+    // --version <current> keeps the binary step from touching the
+    // network, so the run only exercises the plugin steps.
+    let out = Command::new(forge_bin())
+        .args(["upgrade", "--plugins", "--version", &version])
+        .current_dir(&tmp)
+        .env("HOME", tmp.join("home"))
+        .env("XDG_CONFIG_HOME", tmp.join("xdg"))
+        .env("PATH", format!("{}:/usr/bin:/bin", fakes.display()))
+        .env("FAKE_LOG", fake_log(&tmp))
+        .output()
+        .expect("run forge");
+    assert!(out.status.success(), "fallback run exits 0");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("plugins: opencode: updated (update reported not configured, reinstalled via remove + add)"),
+        "fallback is reported: {text}"
+    );
+    let log = read_fake_log(&tmp);
+    let spec = "forge-anything@git+https://github.com/galyarderlabs/forge-anything.git";
+    let update = log
+        .find(&format!("plugin update {spec}"))
+        .expect("update ran");
+    let remove = log
+        .find(&format!("plugin remove {spec}"))
+        .expect("remove ran");
+    let add = log.find(&format!("plugin add {spec}")).expect("add ran");
+    assert!(
+        update < remove && remove < add,
+        "fallback runs in order: {log}"
+    );
+}
