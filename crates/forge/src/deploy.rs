@@ -66,6 +66,248 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
+/// `forge-anything mcp-key`: manage the bearer token for a deployed
+/// MCP server, without redeploying. The token is the credential that
+/// guards the MCP endpoint, and it lives in two files that must agree:
+/// the deploy state (`deploy-<name>.json`, `mcp_token`) and the env
+/// file the services read (`deploy-<name>.env`, `FORGE_MCP_TOKEN`).
+/// Every subcommand updates both, so the operator never has to find
+/// either path by hand.
+///
+/// - `show` prints the current token, so it can be pasted into a
+///   client. It prints the raw token on purpose: that is the command.
+/// - `create` generates a token for a deploy that has none (after a
+///   `delete`). It refuses when a token already exists; use `rotate`.
+/// - `rotate` generates a new token, stores it, and restarts the
+///   services so the new token is live at once. Clients on the old
+///   token stop working. This is the recovery when a token leaked.
+/// - `delete` removes the token from both files and stops the
+///   services, so the old token stops working and the server cannot
+///   silently pick up a different token. Bring the endpoint back with
+///   `mcp-key create` and `forge-anything start`.
+///
+/// Exit 0 when the command did what it says; exit 1 when there is no
+/// deploy by that name, no token to show or delete, a token already
+/// exists for `create`, or the services could not be restarted after
+/// a `rotate`.
+pub(crate) fn run_key(args: &[String]) -> Result<ExitCode, (u8, String)> {
+    let mut action: Option<String> = None;
+    let mut name = "forge-anything-mcp".to_string();
+    let mut help = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        match arg.as_str() {
+            "--help" | "-h" => help = true,
+            "--name" => {
+                i += 1;
+                name = args
+                    .get(i)
+                    .cloned()
+                    .ok_or_else(|| (1, "mcp-key: --name needs a value (see --help)".to_string()))?;
+            }
+            _ if arg.starts_with("--name=") => {
+                name = arg.trim_start_matches("--name=").to_string();
+            }
+            _ if arg.starts_with('-') => {
+                return Err((1, format!("mcp-key: unknown option '{arg}' (see --help)")));
+            }
+            _ if action.is_none() => action = Some(arg.clone()),
+            _ => {
+                return Err((
+                    1,
+                    format!("mcp-key: unexpected argument '{arg}' (see --help)"),
+                ));
+            }
+        }
+        i += 1;
+    }
+    if help || action.is_none() {
+        print!("{MCP_KEY_HELP}");
+        return Ok(ExitCode::from(0));
+    }
+    let action = action.expect("an action was given");
+    let state_path = state_path(&name).map_err(|e| (1, format!("mcp-key: {e}")))?;
+    let mut state = match load_deploy_state(&name).map_err(|e| (1, format!("mcp-key: {e}")))? {
+        Some(state) => state,
+        None => {
+            return Err((
+                1,
+                format!("mcp-key: no deploy named '{name}' (deploy it first)"),
+            ));
+        }
+    };
+    match action.as_str() {
+        "show" => {
+            if state.mcp_token.is_empty() {
+                return Err((
+                    1,
+                    format!(
+                        "mcp-key: deploy '{name}' has no token (create one with: forge-anything mcp-key create --name {name})"
+                    ),
+                ));
+            }
+            println!("{}", state.mcp_token);
+            Ok(ExitCode::from(0))
+        }
+        "create" => {
+            if !state.mcp_token.is_empty() {
+                return Err((
+                    1,
+                    format!(
+                        "mcp-key: deploy '{name}' already has a token (rotate it with: forge-anything mcp-key rotate --name {name})"
+                    ),
+                ));
+            }
+            let token = generate_token();
+            store_token(&name, &mut state, &state_path, &token)
+                .map_err(|e| (1, format!("mcp-key: {e}")))?;
+            println!("{token}");
+            println!(
+                "mcp-key: token created for deploy '{name}'. Start the endpoint with: forge-anything start --name {name}"
+            );
+            Ok(ExitCode::from(0))
+        }
+        "rotate" => {
+            if state.mcp_token.is_empty() {
+                return Err((
+                    1,
+                    format!(
+                        "mcp-key: deploy '{name}' has no token to rotate (create one with: forge-anything mcp-key create --name {name})"
+                    ),
+                ));
+            }
+            let token = generate_token();
+            store_token(&name, &mut state, &state_path, &token)
+                .map_err(|e| (1, format!("mcp-key: {e}")))?;
+            // The new token is saved; it only guards the endpoint
+            // once the running server restarts and reads it.
+            match restart_services(&name) {
+                Ok(true) => {
+                    println!("{token}");
+                    println!(
+                        "mcp-key: token rotated for deploy '{name}'; the services were restarted, so the new token is live and the old one no longer works."
+                    );
+                    Ok(ExitCode::from(0))
+                }
+                Ok(false) => {
+                    println!("{token}");
+                    println!(
+                        "mcp-key: token rotated for deploy '{name}', but no services are installed here; the new token takes effect the next time the server starts."
+                    );
+                    Ok(ExitCode::from(0))
+                }
+                Err(e) => Err((
+                    1,
+                    format!(
+                        "mcp-key: token saved, but the services could not be restarted ({e}); the old token is still live in the running server until it restarts. New token: {token}"
+                    ),
+                )),
+            }
+        }
+        "delete" => {
+            if state.mcp_token.is_empty() {
+                return Err((
+                    1,
+                    format!("mcp-key: deploy '{name}' has no token to delete"),
+                ));
+            }
+            store_token(&name, &mut state, &state_path, "")
+                .map_err(|e| (1, format!("mcp-key: {e}")))?;
+            // The old token stays valid in the running server's
+            // memory until the services stop, so stop them: a deleted
+            // key must actually stop working.
+            match stop_services(&name) {
+                Ok(true) => println!(
+                    "mcp-key: token deleted for deploy '{name}' and the services were stopped."
+                ),
+                Ok(false) => println!(
+                    "mcp-key: token deleted for deploy '{name}'; no services were running as a service here."
+                ),
+                Err(e) => {
+                    return Err((
+                        1,
+                        format!(
+                            "mcp-key: token deleted, but the services could not be stopped ({e}); the old token is still live in the running server until it stops."
+                        ),
+                    ));
+                }
+            }
+            println!(
+                "bring the endpoint back with: forge-anything mcp-key create --name {name} && forge-anything start --name {name}"
+            );
+            Ok(ExitCode::from(0))
+        }
+        _ => Err((
+            1,
+            format!("mcp-key: unknown action '{action}' (see --help)"),
+        )),
+    }
+}
+
+/// Write a token into the deploy state and the env file the services
+/// read, so the two never disagree about which token guards the
+/// endpoint. An empty token removes it from both.
+fn store_token(
+    name: &str,
+    state: &mut DeployState,
+    state_path: &Path,
+    token: &str,
+) -> Result<(), String> {
+    state.mcp_token = token.to_string();
+    save_state(state_path, state)?;
+    let env = env_path(name)?;
+    write_env_file(&env, token, state.tunnel_token.as_deref())
+}
+
+/// Restart the deployed services when they are installed here.
+/// Returns Ok(true) when they were restarted, Ok(false) when there is
+/// no service backend or nothing installed to restart.
+fn restart_services(name: &str) -> Result<bool, String> {
+    let Some(backend) = service::detect() else {
+        return Ok(false);
+    };
+    if !service::installed(backend, name) {
+        return Ok(false);
+    }
+    service::restart(backend, name)?;
+    Ok(true)
+}
+
+/// Stop the deployed services when they are installed here. Returns
+/// Ok(true) when they were stopped, Ok(false) when there is no service
+/// backend or nothing installed to stop.
+fn stop_services(name: &str) -> Result<bool, String> {
+    let Some(backend) = service::detect() else {
+        return Ok(false);
+    };
+    if !service::installed(backend, name) {
+        return Ok(false);
+    }
+    service::stop(backend, name)?;
+    Ok(true)
+}
+
+const MCP_KEY_HELP: &str = "forge-anything mcp-key: show, create, rotate, or delete the bearer token for a deployed MCP server.\\n\\
+\\n\\
+Usage:\\n\\
+\\x20 forge-anything mcp-key <show|create|rotate|delete> [--name <name>]\\n\\
+\\n\\
+\\x20 show    Print the current token, so it can be pasted into a client\\n\\
+\\x20 create  Generate a token for a deploy that has none (after a delete)\\n\\
+\\x20 rotate  Generate a new token and restart the services, so the new\\n\\
+\\x20         token is live at once and the old one stops working\\n\\
+\\x20 delete  Remove the token and stop the services, so the old token\\n\\
+\\x20         stops working\\n\\
+\\n\\
+\\x20 --name <name>  The deploy to manage (default: forge-anything-mcp)\\n\\
+\\n\\
+The token guards the MCP endpoint. `rotate` is the recovery when a\\n\\
+token leaked: it saves the new token and restarts the services, so\\n\\
+clients on the old token stop working at once. `deploy --force` does\\n\\
+the same rotation as part of a full redeploy; `mcp-key` does it\\n\\
+without touching the tunnel, the DNS, or the unit files.\\n";
+
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum ServiceMode {
     /// Install the services for this OS when possible, else run in
@@ -871,7 +1113,14 @@ fn write_env_file(path: &Path, mcp_token: &str, tunnel_token: Option<&str>) -> R
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
-    let mut text = format!("FORGE_MCP_TOKEN={mcp_token}\n");
+    // No token line at all when the token was deleted: an empty
+    // FORGE_MCP_TOKEN= would make the server fall through to a
+    // different saved token instead of having none.
+    let mut text = if mcp_token.is_empty() {
+        String::new()
+    } else {
+        format!("FORGE_MCP_TOKEN={mcp_token}\n")
+    };
     // The tunnel token only exists for a deploy made before the API
     // path was removed; a new deploy runs the tunnel from its
     // credentials file and writes no token here.

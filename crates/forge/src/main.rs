@@ -106,6 +106,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "company" => company::run(&rest),
         "mcp" => Ok(mcp::run(&rest)),
         "deploy" => Ok(deploy::run(&rest)),
+        "mcp-key" => deploy::run_key(&rest),
         "config" => config::run(&rest),
         "start" | "stop" | "restart" | "status" => lifecycle::run(&command, &rest),
         "upgrade" => upgrade::run(&rest),
@@ -237,6 +238,7 @@ fn help_text() -> String {
          \x20 company   Import an agent-company package into a project\n\
          \x20 mcp       Run the Forge Anything MCP server\n\
          \x20 deploy    Put the MCP server on the internet\n\
+         \x20 mcp-key   Show, create, rotate, or delete the MCP bearer token\n\
          \x20 config    Store settings once (image/video keys)\n\
          \x20 start     Start the deployed MCP server and tunnel\n\
          \x20 stop      Stop the deployed MCP server and tunnel\n\

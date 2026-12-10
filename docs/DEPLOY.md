@@ -74,7 +74,9 @@ bearer token (printed once, saved in ~/.config/forge-anything/deploy-forge-anyth
 ```
 
 Save the token. Anyone with it can call the MCP, and the MCP can
-read and write files and run shell commands.
+read and write files and run shell commands. The token can be shown
+again any time with `forge-anything mcp-key show`; it never has to
+be hunted out of a file by hand.
 
 ## Manage the services
 
@@ -190,11 +192,17 @@ the old hostname.
 ## Rotate the bearer token
 
 ```bash
-forge-anything deploy --domain mcp.example.com --force
+forge-anything mcp-key rotate
 ```
 
-This generates a new token and overwrites the state file. Clients
-using the old token stop working at once.
+This generates a new token, saves it to the deploy state and the
+env file the services read, and restarts the services, so the new
+token is live at once. Clients using the old token stop working.
+This is the recovery when a token leaked. `forge-anything deploy
+--domain mcp.example.com --force` rotates the token too, as part of
+a full redeploy; `mcp-key` does it without touching the tunnel, the
+DNS, or the unit files. `mcp-key show`, `create`, and `delete`
+cover the rest of the key's lifecycle; see `docs/CLI.md`.
 
 ## Serve over HTTP without the tunnel
 
