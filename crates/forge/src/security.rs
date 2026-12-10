@@ -50,7 +50,7 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    fn parse(s: &str) -> Option<Verdict> {
+    pub(crate) fn parse(s: &str) -> Option<Verdict> {
         match s {
             "allow" => Some(Verdict::Allow),
             "ask" => Some(Verdict::Ask),
@@ -59,7 +59,7 @@ impl Verdict {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Verdict::Allow => "allow",
             Verdict::Ask => "ask",
@@ -121,6 +121,163 @@ pub struct Policy {
     overrides: HashMap<String, Verdict>,
     public: bool,
     source: String,
+}
+
+/// The stored policy file: the file default plus the per-tool
+/// overrides. This is the shape `Policy::load` reads and the `policy`
+/// CLI writes, so the two never drift apart.
+///
+/// `unknown` holds rules for tool names the server does not know.
+/// The server warns and ignores them, but they are kept verbatim:
+/// a mutating `policy` command must never silently delete a rule it
+/// does not understand when it rewrites the file.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PolicyFile {
+    pub default: Option<Verdict>,
+    pub tools: HashMap<String, Verdict>,
+    pub unknown: Vec<(String, Verdict)>,
+}
+
+/// Tools that do not exist on this branch yet but are a valid thing
+/// to pre-write rules for: the browser tools live on a separate
+/// `feat/browser-tools` branch.
+const FUTURE_TOOLS: &[&str] = &[
+    "browser-open",
+    "browser-click",
+    "browser-type",
+    "browser-read",
+    "browser-screenshot",
+    "browser-close",
+];
+
+/// A name the policy layer accepts: a known tool, or a future one.
+pub(crate) fn is_policy_tool(name: &str) -> bool {
+    crate::mcp::is_known_tool(name) || FUTURE_TOOLS.contains(&name)
+}
+
+/// Resolve which policy file applies: `--policy` first, then
+/// `FORGE_MCP_POLICY`, then the config-dir default (`policy.json`
+/// when it exists). Returns the path plus where it came from; `None`
+/// means no file, so the mode defaults apply.
+pub(crate) fn resolve_policy_path(explicit: Option<&Path>) -> (Option<PathBuf>, String) {
+    match explicit {
+        Some(p) => (Some(p.to_path_buf()), format!("--policy {}", p.display())),
+        None => match std::env::var("FORGE_MCP_POLICY") {
+            Ok(v) if !v.trim().is_empty() => {
+                (Some(PathBuf::from(&v)), format!("FORGE_MCP_POLICY={v}"))
+            }
+            _ => match crate::token::config_dir() {
+                Ok(dir) => {
+                    let p = dir.join("policy.json");
+                    if p.is_file() {
+                        (Some(p.clone()), format!("default {}", p.display()))
+                    } else {
+                        (None, "defaults (no policy file)".to_string())
+                    }
+                }
+                Err(_) => (None, "defaults (no config dir)".to_string()),
+            },
+        },
+    }
+}
+
+/// Read and validate one policy file. Unknown tool names are warned
+/// and ignored (the server keeps running); a bad verdict or shape
+/// is an error.
+pub(crate) fn read_policy_file(path: &Path) -> Result<(PolicyFile, Vec<String>), String> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("cannot read policy file '{}': {e}", path.display()))?;
+    let parsed = json::parse(&text)
+        .map_err(|e| format!("policy file '{}' is not valid JSON: {e}", path.display()))?;
+    let Json::Obj(_) = parsed else {
+        return Err(format!(
+            "policy file '{}' must hold a JSON object ({{\"default\": ..., \"tools\": ...}})",
+            path.display()
+        ));
+    };
+    let mut file = PolicyFile::default();
+    let mut warnings = Vec::new();
+    if let Some(Json::Str(d)) = parsed.get("default") {
+        file.default = Some(Verdict::parse(d).ok_or_else(|| {
+            format!(
+                "policy file '{}': default '{d}' is not allow, ask, or deny",
+                path.display()
+            )
+        })?);
+    } else if parsed.get("default").is_some() {
+        return Err(format!(
+            "policy file '{}': default must be a string (allow, ask, or deny)",
+            path.display()
+        ));
+    }
+    if let Some(tools) = parsed.get("tools") {
+        let Json::Obj(pairs) = tools else {
+            return Err(format!(
+                "policy file '{}': tools must be an object of tool names to allow, ask, or deny",
+                path.display()
+            ));
+        };
+        for (name, value) in pairs {
+            let Some(v) = value.as_str().and_then(Verdict::parse) else {
+                return Err(format!(
+                    "policy file '{}': tool '{name}' has verdict '{}', expected allow, ask, or deny",
+                    path.display(),
+                    value.as_str().unwrap_or("?")
+                ));
+            };
+            if !is_policy_tool(name) {
+                warnings.push(format!(
+                    "policy file '{}': unknown tool '{name}', rule ignored",
+                    path.display()
+                ));
+                file.unknown.push((name.clone(), v));
+                continue;
+            }
+            file.tools.insert(name.clone(), v);
+        }
+    }
+    Ok((file, warnings))
+}
+
+/// Write one policy file atomically (temp file plus rename, so a
+/// concurrent reader never sees a half-written file). Tools are
+/// written sorted, so the file is stable to read. The file holds no
+/// secrets, so no permission change.
+pub(crate) fn write_policy_file(path: &Path, file: &PolicyFile) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    let mut pairs: Vec<(String, Json)> = Vec::new();
+    if let Some(default) = file.default {
+        pairs.push((
+            "default".to_string(),
+            Json::Str(default.as_str().to_string()),
+        ));
+    }
+    let mut names: Vec<&String> = file.tools.keys().collect();
+    names.sort();
+    let mut tool_pairs: Vec<(String, Json)> = names
+        .iter()
+        .map(|name| {
+            (
+                (*name).clone(),
+                Json::Str(file.tools[*name].as_str().to_string()),
+            )
+        })
+        .collect();
+    // Unknown rules round-trip verbatim, sorted in with the known
+    // ones, so a rewrite never drops a rule the server ignores.
+    for (name, verdict) in &file.unknown {
+        tool_pairs.push((name.clone(), Json::Str(verdict.as_str().to_string())));
+    }
+    tool_pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    pairs.push(("tools".to_string(), Json::Obj(tool_pairs)));
+    let text = format!("{}\n", Json::Obj(pairs).to_string_compact());
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    fs::write(&tmp, &text).map_err(|e| format!("cannot write '{}': {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+    Ok(())
 }
 
 impl Policy {
@@ -220,25 +377,7 @@ impl Policy {
     /// and ignored, so rules can be pre-written for tools that do not
     /// exist yet — the browser tools, on a branch without them).
     pub fn load(explicit: Option<&Path>, public: bool) -> Result<(Policy, Vec<String>), String> {
-        let (path, source) = match explicit {
-            Some(p) => (Some(p.to_path_buf()), format!("--policy {}", p.display())),
-            None => match std::env::var("FORGE_MCP_POLICY") {
-                Ok(v) if !v.trim().is_empty() => {
-                    (Some(PathBuf::from(&v)), format!("FORGE_MCP_POLICY={v}"))
-                }
-                _ => match crate::token::config_dir() {
-                    Ok(dir) => {
-                        let p = dir.join("policy.json");
-                        if p.is_file() {
-                            (Some(p.clone()), format!("default {}", p.display()))
-                        } else {
-                            (None, "defaults (no policy file)".to_string())
-                        }
-                    }
-                    Err(_) => (None, "defaults (no config dir)".to_string()),
-                },
-            },
-        };
+        let (path, source) = resolve_policy_path(explicit);
         let Some(path) = path else {
             return Ok((
                 Policy {
@@ -256,73 +395,11 @@ impl Policy {
                 path.display()
             ));
         }
-        let text = fs::read_to_string(&path)
-            .map_err(|e| format!("cannot read policy file '{}': {e}", path.display()))?;
-        let parsed = json::parse(&text)
-            .map_err(|e| format!("policy file '{}' is not valid JSON: {e}", path.display()))?;
-        let Json::Obj(_) = parsed else {
-            return Err(format!(
-                "policy file '{}' must hold a JSON object ({{\"default\": ..., \"tools\": ...}})",
-                path.display()
-            ));
-        };
-        let mut default = None;
-        let mut overrides: HashMap<String, Verdict> = HashMap::new();
-        let mut warnings = Vec::new();
-        if let Some(Json::Str(d)) = parsed.get("default") {
-            default = Some(Verdict::parse(d).ok_or_else(|| {
-                format!(
-                    "policy file '{}': default '{d}' is not allow, ask, or deny",
-                    path.display()
-                )
-            })?);
-        } else if parsed.get("default").is_some() {
-            return Err(format!(
-                "policy file '{}': default must be a string (allow, ask, or deny)",
-                path.display()
-            ));
-        }
-        if let Some(tools) = parsed.get("tools") {
-            let Json::Obj(pairs) = tools else {
-                return Err(format!(
-                    "policy file '{}': tools must be an object of tool names to allow, ask, or deny",
-                    path.display()
-                ));
-            };
-            for (name, value) in pairs {
-                let Some(v) = value.as_str().and_then(Verdict::parse) else {
-                    return Err(format!(
-                        "policy file '{}': tool '{name}' has verdict '{}', expected allow, ask, or deny",
-                        path.display(),
-                        value.as_str().unwrap_or("?")
-                    ));
-                };
-                // Unknown names are warned and ignored — except the
-                // browser tools, which do not exist on this branch yet
-                // (separate `feat/browser-tools` branch) but are a
-                // valid thing to pre-write rules for.
-                const FUTURE_TOOLS: &[&str] = &[
-                    "browser-open",
-                    "browser-click",
-                    "browser-type",
-                    "browser-read",
-                    "browser-screenshot",
-                    "browser-close",
-                ];
-                if !crate::mcp::is_known_tool(name) && !FUTURE_TOOLS.contains(&name.as_str()) {
-                    warnings.push(format!(
-                        "policy file '{}': unknown tool '{name}', rule ignored",
-                        path.display()
-                    ));
-                    continue;
-                }
-                overrides.insert(name.clone(), v);
-            }
-        }
+        let (file, warnings) = read_policy_file(&path)?;
         Ok((
             Policy {
-                default,
-                overrides,
+                default: file.default,
+                overrides: file.tools,
                 public,
                 source,
             },

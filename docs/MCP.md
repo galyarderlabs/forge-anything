@@ -398,7 +398,9 @@ fails startup (fail closed). An unknown tool name is warned and
 ignored, so rules can be pre-written for tools that do not exist yet.
 The policy is read once at startup; restart the server to apply a
 change. The effective verdict is per-tool override, then the file's
-`default`, then the mode default.
+`default`, then the mode default. Manage the file with
+`forge-anything policy` instead of hand-editing it (see
+[docs/CLI.md](CLI.md)).
 
 **Approvals.** An `ask` call does not run: it is queued
 (`~/.config/forge-anything/approvals.json`, mode 0600) and the call

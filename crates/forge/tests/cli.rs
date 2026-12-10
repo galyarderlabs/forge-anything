@@ -2414,3 +2414,143 @@ fn memory_cli_errors() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+fn policy_tmp(name: &str) -> PathBuf {
+    let tmp = std::env::temp_dir().join(format!("forge-cli-policy-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("create tmp dir");
+    tmp
+}
+
+fn run_policy_cli(tmp: &PathBuf, args: &[&str]) -> std::process::Output {
+    Command::new(forge_bin())
+        .args(args)
+        .current_dir(tmp)
+        .env("HOME", tmp.join("home"))
+        .env("XDG_CONFIG_HOME", tmp.join("xdg"))
+        // The policy path resolves from FORGE_MCP_POLICY first, so a
+        // stray variable in the operator's shell would point the test
+        // at the real policy file. Clear it: the test only ever uses
+        // the faked XDG dir or an explicit --policy path.
+        .env_remove("FORGE_MCP_POLICY")
+        .output()
+        .expect("run forge")
+}
+
+#[test]
+fn policy_help_lists_the_actions() {
+    let tmp = policy_tmp("help");
+    let out = run_policy_cli(&tmp, &["policy", "--help"]);
+    assert!(out.status.success(), "policy --help exits 0");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("policy show"), "help lists show: {text}");
+    assert!(
+        text.contains("policy <allow|ask|deny>"),
+        "help lists allow/ask/deny: {text}"
+    );
+    assert!(text.contains("policy remove"), "help lists remove: {text}");
+    assert!(
+        text.contains("policy default"),
+        "help lists default: {text}"
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn policy_cli_round_trip_works() {
+    let tmp = policy_tmp("round-trip");
+    let default_file = tmp.join("xdg").join("forge-anything").join("policy.json");
+
+    // No file yet: show says so.
+    let out = run_policy_cli(&tmp, &["policy", "show"]);
+    assert!(out.status.success(), "policy show exits 0");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("no policy file"),
+        "show reports no file: {text}"
+    );
+
+    // Allow writes the default file (XDG_CONFIG_HOME is faked).
+    let out = run_policy_cli(&tmp, &["policy", "allow", "artcraft-open"]);
+    assert!(out.status.success(), "policy allow exits 0");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("OK: artcraft-open is now allow"),
+        "allow reports success: {text}"
+    );
+    let stored = fs::read_to_string(&default_file).expect("read default policy.json");
+    assert!(
+        stored.contains("\"artcraft-open\":\"allow\""),
+        "file holds the override: {stored}"
+    );
+
+    let out = run_policy_cli(&tmp, &["policy", "show"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("artcraft-open: allow"),
+        "show lists the override: {text}"
+    );
+
+    // Deny replaces the override in place.
+    let out = run_policy_cli(&tmp, &["policy", "deny", "artcraft-open"]);
+    assert!(out.status.success(), "policy deny exits 0");
+    let out = run_policy_cli(&tmp, &["policy", "show"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("artcraft-open: deny"),
+        "show lists the new verdict: {text}"
+    );
+
+    // Default set and clear round-trip; the tool rule survives clear.
+    let out = run_policy_cli(&tmp, &["policy", "default", "ask"]);
+    assert!(out.status.success(), "policy default exits 0");
+    let out = run_policy_cli(&tmp, &["policy", "show"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("default: ask"),
+        "show lists the default: {text}"
+    );
+    let out = run_policy_cli(&tmp, &["policy", "default", "clear"]);
+    assert!(out.status.success(), "policy default clear exits 0");
+    let out = run_policy_cli(&tmp, &["policy", "show"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("default: mode default"),
+        "clear drops the default: {text}"
+    );
+    assert!(
+        text.contains("artcraft-open: deny"),
+        "clear keeps the tool rule: {text}"
+    );
+
+    // Removing the last rule deletes the file.
+    let out = run_policy_cli(&tmp, &["policy", "remove", "artcraft-open"]);
+    assert!(out.status.success(), "policy remove exits 0");
+    assert!(!default_file.exists(), "file is gone after the last remove");
+
+    // Unknown tool and missing action fail; nothing is written.
+    let out = run_policy_cli(&tmp, &["policy", "allow", "not-a-tool"]);
+    assert!(!out.status.success(), "unknown tool exits non-zero");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("unknown tool"), "unknown tool error: {err}");
+    assert!(!default_file.exists(), "failed set writes nothing");
+    let out = run_policy_cli(&tmp, &["policy"]);
+    assert!(
+        !out.status.success(),
+        "policy without an action exits non-zero"
+    );
+
+    // An explicit --policy path writes there instead of the default.
+    let custom = tmp.join("custom.json");
+    let custom_arg = custom.to_string_lossy().to_string();
+    let out = run_policy_cli(&tmp, &["policy", "allow", "read", "--policy", &custom_arg]);
+    assert!(out.status.success(), "policy allow with --policy exits 0");
+    let stored = fs::read_to_string(&custom).expect("read custom policy.json");
+    assert!(
+        stored.contains("\"read\":\"allow\""),
+        "custom file holds it: {stored}"
+    );
+    assert!(!default_file.exists(), "default file untouched by --policy");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
