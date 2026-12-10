@@ -314,7 +314,7 @@ pub fn authorize_post(
         401,
         authorize_form(
             params,
-            "secret salah — cek bearer token-nya (yang diprint pas deploy)",
+            "Wrong secret — check the bearer token (printed at deploy time)",
         ),
     )
 }
@@ -397,7 +397,7 @@ fn authorize_form(params: &[(String, String)], err_msg: &str) -> String {
         )
     };
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Forge Anything MCP — Authorize</title>\n<style>body{{font-family:system-ui,sans-serif;max-width:520px;margin:40px auto;padding:24px;background:#fafaf9;color:#1c1917}}h1{{font-size:18px}}input[type=password]{{width:100%;padding:10px 12px;border:1px solid #d6d3d1;border-radius:8px;font-size:14px}}button{{margin-top:14px;width:100%;padding:11px;border:0;border-radius:8px;background:#0c0a09;color:#fff;font-weight:600;cursor:pointer}}button:hover{{background:#292524}}code{{background:#e7e5e4;padding:2px 6px;border-radius:4px;font-size:12px}}.hint{{margin-top:16px;font-size:13px;color:#57534e}}</style></head><body>\n<h1>Forge Anything MCP — Authorize</h1>\n<p style=\"font-size:14px;color:#444\">Masukkan secret (bearer token yang diprint pas deploy, atau <code>FORGE_OAUTH_SECRET</code> kalau diset) untuk menghubungkan client ini ke MCP.</p>\n{err_html}\n<form method=\"POST\" action=\"/authorize\">\n{hidden}<label style=\"font-size:13px;font-weight:600\">Secret</label>\n<input type=\"password\" name=\"secret\" placeholder=\"paste the bearer token\" required autofocus>\n<button type=\"submit\">Authorize</button>\n</form>\n<p class=\"hint\">Hanya yang tau secret yang bisa klik Authorize. Orang random yang coba add server ini akan mentok di sini.</p>\n<p class=\"hint\">redirect: <code>{}</code> · state: <code>{}</code></p>\n</body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Forge Anything MCP — Authorize</title>\n<style>body{{font-family:system-ui,sans-serif;max-width:520px;margin:40px auto;padding:24px;background:#fafaf9;color:#1c1917}}h1{{font-size:18px}}input[type=password]{{width:100%;padding:10px 12px;border:1px solid #d6d3d1;border-radius:8px;font-size:14px}}button{{margin-top:14px;width:100%;padding:11px;border:0;border-radius:8px;background:#0c0a09;color:#fff;font-weight:600;cursor:pointer}}button:hover{{background:#292524}}code{{background:#e7e5e4;padding:2px 6px;border-radius:4px;font-size:12px}}.hint{{margin-top:16px;font-size:13px;color:#57534e}}</style></head><body>\n<h1>Forge Anything MCP — Authorize</h1>\n<p style=\"font-size:14px;color:#444\">Enter the secret (the bearer token printed at deploy time, or <code>FORGE_OAUTH_SECRET</code> if set) to connect this client to the MCP.</p>\n{err_html}\n<form method=\"POST\" action=\"/authorize\">\n{hidden}<label style=\"font-size:13px;font-weight:600\">Secret</label>\n<input type=\"password\" name=\"secret\" placeholder=\"paste the bearer token\" required autofocus>\n<button type=\"submit\">Authorize</button>\n</form>\n<p class=\"hint\">Only someone who knows the secret can click Authorize. Anyone else trying to add this server stops here.</p>\n<p class=\"hint\">redirect: <code>{}</code> · state: <code>{}</code></p>\n</body></html>",
         html_escape(&redirect_uri[..redirect_uri.len().min(80)]),
         html_escape(&state_value[..state_value.len().min(24)])
     )
@@ -664,7 +664,7 @@ mod tests {
         ]);
         let res = authorize_post(&p, &state, TOKEN, BASE);
         assert_eq!(res.status, 401);
-        assert!(res.body.contains("secret salah"), "{}", res.body);
+        assert!(res.body.contains("Wrong secret"), "{}", res.body);
         assert!(res.location.is_none());
     }
 
