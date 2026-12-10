@@ -216,7 +216,7 @@ fn oauth_flow_end_to_end() {
         "secret=wrong",
     );
     assert!(out.contains("401"), "{out}");
-    assert!(out.contains("secret salah"), "{out}");
+    assert!(out.contains("Wrong secret"), "{out}");
     assert!(header(&out, "Location").is_none(), "{out}");
 
     // Right secret (the bearer token): 302 to the redirect_uri with
