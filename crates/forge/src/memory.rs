@@ -413,8 +413,10 @@ pub(crate) fn memory_add(path: &Path, budget: usize, content: &str) -> Result<St
 }
 
 /// `patch`: replace only the `old_text` substring span inside the
-/// one entry it matches. Over-budget patch is the same overflow
-/// error as an add. The entry's bullet shape and date prefix are
+/// one entry it matches. A patch that grows the file past the budget
+/// errors the same way an add does; a patch that shrinks (or keeps)
+/// the file is allowed even when the file is already over budget
+/// (grandfather rule). The entry's bullet shape and date prefix are
 /// kept unless the span covers them.
 pub(crate) fn memory_patch(
     path: &Path,
@@ -446,7 +448,11 @@ pub(crate) fn memory_patch(
     }
     let current = char_count(&text);
     let new_total = char_count(&new_text);
-    if new_total > budget {
+    // Only a patch that grows the file past the budget errors. A
+    // shrinking patch on an already over-budget file must stay allowed
+    // (grandfather rule); erroring on it would compute
+    // `new_total - current` on a smaller total and underflow.
+    if new_total > budget && new_total > current {
         return Err(budget_error(path, budget, current, new_total - current));
     }
     write_atomic(path, &new_text)?;
@@ -785,6 +791,36 @@ mod tests {
         assert!(
             read(&path).contains("- short\n"),
             "over-budget patch writes nothing"
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn patch_that_shrinks_an_over_budget_file_is_allowed() {
+        let path = temp_file("patch-shrink-over");
+        let over = format!("{}\n- the entry to shorten here\n", "z".repeat(9_000));
+        write(&path, &over);
+        let out = memory_patch(
+            &path,
+            PROJECT_MEMORY_BUDGET,
+            "entry to shorten here",
+            "short",
+        )
+        .unwrap();
+        assert!(
+            out.contains("OK: patched"),
+            "shrinking patch reports success: {out}"
+        );
+        let text = read(&path);
+        assert!(
+            text.contains("- the short\n"),
+            "patch shortens the entry: {text}"
+        );
+        assert!(
+            text.len() < over.len(),
+            "patch shrinks the file: {} < {}",
+            text.len(),
+            over.len()
         );
         let _ = fs::remove_file(&path);
     }
