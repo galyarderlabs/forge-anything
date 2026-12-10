@@ -245,16 +245,46 @@ pub(crate) fn run_key(args: &[String]) -> Result<ExitCode, (u8, String)> {
     }
 }
 
+/// Write a file atomically: contents go to a sibling temp file, then
+/// the temp file is renamed over the destination. A failed write
+/// leaves the old file intact instead of a partial one, so a caller
+/// that writes two files can report exactly which one changed.
+fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = path.with_file_name(format!("{file_name}.tmp-{}", std::process::id()));
+    fs::write(&tmp, contents).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", path.display())
+    })?;
+    Ok(())
+}
+
 /// Write a token into the deploy state and the env file the services
 /// read, so the two never disagree about which token guards the
 /// endpoint. An empty token removes it from both.
 ///
 /// The env file goes first, because it is the file the running server
-/// reads: if the state write then fails, the live credential is the
-/// new one and the stale record is caught by the verification below.
+/// reads. Both writes are atomic, so a failed write leaves the old
+/// file intact. If the state write then fails, the error says plainly
+/// that the env file already holds the new token while the state file
+/// still holds the old one, instead of letting the save error hide
+/// the mismatch; the command can be re-run to reconcile the files.
 /// The verification re-reads both files and confirms they hold the
 /// token just written; a partial write is an error, not a silent
-/// mismatch, and the command can be re-run to reconcile the files.
+/// mismatch.
 fn store_token(
     name: &str,
     state: &mut DeployState,
@@ -262,10 +292,23 @@ fn store_token(
     token: &str,
 ) -> Result<(), String> {
     let env = env_path(name)?;
-    write_env_file(&env, token, state.tunnel_token.as_deref())?;
+    store_token_at(state_path, &env, state, token)
+}
+
+fn store_token_at(
+    state_path: &Path,
+    env_path: &Path,
+    state: &mut DeployState,
+    token: &str,
+) -> Result<(), String> {
+    write_env_file(env_path, token, state.tunnel_token.as_deref())?;
     state.mcp_token = token.to_string();
-    save_state(state_path, state)?;
-    verify_token_files(state_path, &env, token)
+    if let Err(e) = save_state(state_path, state) {
+        return Err(format!(
+            "could not save the deploy state ({e}); the env file already holds the new token while the state file still holds the old one — run the command again to reconcile them"
+        ));
+    }
+    verify_token_files(state_path, env_path, token)
 }
 
 /// Re-read the deploy state and the env file and confirm both hold
@@ -1167,13 +1210,7 @@ fn write_env_file(path: &Path, mcp_token: &str, tunnel_token: Option<&str>) -> R
     if let Some(t) = tunnel_token {
         text.push_str(&format!("TUNNEL_TOKEN={t}\n"));
     }
-    fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    write_atomic(path, &text)
 }
 
 /// The service spec for this deploy: what the service backend
@@ -1300,14 +1337,7 @@ fn save_state(path: &Path, state: &DeployState) -> Result<(), String> {
     }
     pairs.push(("created_at", Json::Num(state.created_at as f64)));
     let doc = json::obj(pairs);
-    fs::write(path, doc.to_string_compact())
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    write_atomic(path, &doc.to_string_compact())
 }
 
 fn load_state(path: &Path) -> Result<DeployState, String> {
@@ -1499,6 +1529,45 @@ mod tests {
             .expect_err("mismatched files must fail verification");
         assert!(err.contains("one file but not the other"), "{err}");
         assert!(err.contains("run the command again"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_state_write_names_the_mismatch_instead_of_hiding_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "forge-deploy-test-store-mismatch-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("make temp dir");
+        // The state path is a directory, so the atomic rename fails
+        // and the state is never updated.
+        let state_path = dir.join("deploy-test.json");
+        fs::create_dir_all(&state_path).expect("make state a directory");
+        let env_path = dir.join("deploy-test.env");
+        let mut state = DeployState {
+            tunnel_id: "tunnel-1".to_string(),
+            tunnel_name: "test".to_string(),
+            hostname: "mcp.example.com".to_string(),
+            port: 8931,
+            mcp_token: "old-token".to_string(),
+            tunnel_token: None,
+            created_at: 1_700_000_000,
+        };
+        let err = store_token_at(&state_path, &env_path, &mut state, "new-token")
+            .expect_err("a failed state write must error");
+        assert!(
+            err.contains("env file already holds the new token"),
+            "{err}"
+        );
+        assert!(err.contains("state file still holds the old one"), "{err}");
+        assert!(err.contains("run the command again"), "{err}");
+        assert_eq!(
+            read_env_token(&env_path).expect("read env").as_deref(),
+            Some("new-token"),
+            "the env file holds the new token"
+        );
+        assert!(state_path.is_dir(), "the state path is untouched");
         let _ = fs::remove_dir_all(&dir);
     }
 
