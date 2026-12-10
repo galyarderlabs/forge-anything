@@ -31,7 +31,7 @@ use crate::version;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 const REPO: &str = "galyarderlabs/forge-anything";
 const API_LATEST: &str =
@@ -225,6 +225,7 @@ fn release_base_url(version: &str) -> String {
 
 /// The latest release version, from the GitHub API. The tag is `vX.Y.Z`.
 fn latest_version() -> Result<String, String> {
+    println!("checking for the latest release...");
     let out = run_command(
         "curl",
         &[
@@ -345,18 +346,44 @@ fn sha256_of(path: &Path) -> Result<String, String> {
     Err("sha256sum or shasum is required to verify the download".to_string())
 }
 
-/// Download a URL to a file with curl. The 180s cap bounds a stuck
-/// download; the release archives are a few megabytes, so three
-/// minutes covers a slow link without hanging the upgrade.
+/// Download a URL to a file with curl, showing a live progress bar.
+/// The 180s cap bounds a stuck download; the release archives are a
+/// few megabytes, so three minutes covers a slow link without hanging
+/// the upgrade. curl's bar writes to stderr, so stderr is inherited:
+/// capturing it would swallow the bar and the upgrade would look hung
+/// for the whole download. On failure stderr already showed curl's own
+/// error, so the returned error only needs the exit code.
 fn download(url: &str, dest: &Path) -> Result<(), String> {
     if !command_exists("curl") {
         return Err("curl is required (https://curl.se)".to_string());
     }
+    let name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| url.to_string());
+    println!("downloading {name}...");
     let dest_str = dest.to_string_lossy().to_string();
-    run_command(
-        "curl",
-        &["-fsSL", "--max-time", "180", "-o", &dest_str, url],
-    )?;
+    let status = Command::new("curl")
+        .args([
+            "-fSL",
+            "--progress-bar",
+            "--max-time",
+            "180",
+            "-o",
+            &dest_str,
+            url,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .status()
+        .map_err(|e| format!("cannot run curl: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "curl failed downloading {name} (exit code {})",
+            status.code().unwrap_or(-1)
+        ));
+    }
     Ok(())
 }
 
@@ -984,6 +1011,34 @@ mod tests {
             sha256_of(&file).unwrap(),
             "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn download_writes_a_local_file() {
+        let dir = env::temp_dir().join(format!("forge-upgrade-download-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let src = dir.join("source.txt");
+        let mut f = fs::File::create(&src).unwrap();
+        f.write_all(b"upgrade download test").unwrap();
+        drop(f);
+        let dest = dir.join("dest.txt");
+        let url = format!("file://{}", src.display());
+        download(&url, &dest).unwrap();
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "upgrade download test");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn download_of_a_missing_file_fails() {
+        let dir = env::temp_dir().join(format!(
+            "forge-upgrade-download-missing-{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let dest = dir.join("dest.txt");
+        let url = format!("file://{}/no-such-file.txt", dir.display());
+        assert!(download(&url, &dest).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
