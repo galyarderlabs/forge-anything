@@ -9,17 +9,35 @@ The source is .agents/agents/<slug>/SOUL.md, the agent's judgment standard, plus
 .agents/agents/<slug>/README.md for the short Purpose line. Every harness gets its
 own native agent form from that one source:
 
-  .agents/agents/<slug>.md             Claude Code (frontmatter name/description/
-                                 skills; the flat renders live next to the
-                                 agent folders in .agents/agents/, and the
-                                 manifest lists all 54 explicitly under
-                                 "agents": the explicit list replaces the
-                                 folder scan, so the agent folders' SOUL.md /
-                                 README.md / MEMORY.md files are never
-                                 registered as subagents, and because
-                                 the list covers the folder's files,
-                                 /plugins shows no ignored-folder
-                                 warning)
+  agents/<slug>.md              Claude Code AND OMP plugin scope, one file
+                                 serving both: frontmatter name/description/
+                                 skills (the Claude render). The manifest
+                                 lists all 54 explicitly under "agents" as
+                                 ./agents/<slug>.md: the explicit list
+                                 replaces the folder scan, so the agent
+                                 folders' SOUL.md / README.md / MEMORY.md
+                                 files are never registered as subagents,
+                                 and because every listed path sits inside
+                                 the default agents/ folder, /plugins shows
+                                 no ignored-folder warning (Claude Code
+                                 manifest reference: "To avoid the warning,
+                                 set the key to a path inside that folder";
+                                 issue #265: the old ./.agents/agents/*.md
+                                 list sat outside the default folder, so
+                                 4.16.0 warned). OMP scans agents/<slug>.md
+                                 inside the plugin, so a plugin install
+                                 lists all 54 in /agents with no project
+                                 scaffold (OMP does not scan
+                                 .agents/agents/ or .omp/agents/ inside the
+                                 plugin). OMP ignores the `skills` key: its
+                                 agent parser builds the agent from a fixed
+                                 pick-list of known fields (verified against
+                                 the installed omp 19.4.4 binary's
+                                 parseAgentFields), so an unknown key is
+                                 skipped, not an error. The flat
+                                 .agents/agents/<slug>.md renders are gone
+                                 (deleted with the #265 fix); .agents/agents/
+                                 now holds only the 54 agent subfolders.
   .cursor/agents/<slug>.md      Cursor (project subagents)
   .opencode/agents/<slug>.md    OpenCode (mode: all; a subagent never
                                  appears in the Agents list or the Tab
@@ -36,12 +54,8 @@ own native agent form from that one source:
                                  path; the model reads the soul from here)
   .omp/agents/<slug>.md         Pi / OMP core (native project agents: Pi
                                  discovers them itself and spawns them with
-                                 the built-in `task` tool by name)
-  agents/<slug>.md              OMP plugin scope (OMP scans agents/<slug>.md
-                                 inside the plugin; same OMP-native content
-                                 as the .omp/agents/ renders, so a plugin
-                                 install ships the agents without a project
-                                 scaffold)
+                                 the built-in `task` tool by name; same
+                                 file as agents/<slug>.md, byte-identical)
   .github/agents/<slug>.agent.md Copilot CLI (project agents)
   .agents/agents/<slug>/agent.md Antigravity (workspace agents, one
                                  directory per agent, the layout
@@ -65,17 +79,16 @@ at the same server (the `forge-anything` CLI, stdio, local only):
   .cursor/mcp.json               Cursor project MCP config
   .codex/config.toml             Codex project MCP config
   .claude-plugin/plugin.json     lists all 54 renders explicitly under
-                                 "agents" (./.agents/agents/<slug>.md). The
-                                 explicit list replaces Claude's folder
+                                 "agents" (./agents/<slug>.md, inside the
+                                 default agents/ folder, so /plugins shows
+                                 no ignored-folder warning — issue #265).
+                                 The explicit list replaces Claude's folder
                                  scan: without it the recursive scan
                                  registers every agent folder's SOUL.md,
                                  README.md and MEMORY.md as phantom
                                  subagents (162 of them, proven by
                                  `claude plugin validate` on 4.8.1,
-                                 which shipped the renders with no key);
-                                 with the list covering the folder's
-                                 files, /plugins shows no ignored-folder
-                                 warning either
+                                 which shipped the renders with no key).
   .cursor-plugin/plugin.json     the Cursor plugin manifest (generated)
 
 --check also verifies the MCP entries already declared elsewhere
@@ -206,7 +219,14 @@ def render_pi(agent: dict) -> str:
 
 
 def render_omp(agent: dict) -> str:
-    return render_cursor(agent)
+    # Same file as the Claude render: name/description/skills. OMP's agent
+    # parser builds the agent from a fixed pick-list of known fields
+    # (verified against the installed omp 19.4.4 binary's parseAgentFields),
+    # so the `skills` key is ignored by OMP, not an error. Sharing the
+    # render lets the Claude manifest list ./agents/<slug>.md — paths
+    # inside the default agents/ folder — so /plugins shows no
+    # ignored-folder warning (issue #265).
+    return render_claude(agent)
 
 
 def render_copilot(agent: dict) -> str:
@@ -289,7 +309,6 @@ def build_outputs(agents: list[dict]) -> dict[Path, str]:
     outputs: dict[Path, str] = {}
     for agent in agents:
         slug = agent["slug"]
-        outputs[CLAUDE_DIR / f"{slug}.md"] = render_claude(agent)
         outputs[CURSOR_DIR / f"{slug}.md"] = render_cursor(agent)
         outputs[OPENCODE_DIR / f"{slug}.md"] = render_opencode(agent)
         outputs[CODEX_DIR / f"{slug}.toml"] = render_codex(agent)
@@ -313,10 +332,14 @@ def claude_manifest_agents(agents: list[dict]) -> list[str]:
     The explicit list replaces Claude's recursive folder scan. Without it
     the scan registers every agent folder's SOUL.md, README.md and
     MEMORY.md as phantom subagents (162 of them: `claude plugin validate`
-    on 4.8.1 proved it). With the list covering the folder's files,
-    /plugins shows no ignored-folder warning either.
+    on 4.8.1 proved it). The list points inside the default `agents/`
+    folder, so /plugins shows no ignored-folder warning (issue #265: the
+    old ./.agents/agents/*.md list sat outside the default folder, and
+    4.16.0 warned; Claude Code's manifest reference gives this exact
+    escape: "To avoid the warning, set the key to a path inside that
+    folder").
     """
-    return [f"./.agents/agents/{agent['slug']}.md" for agent in agents]
+    return [f"./agents/{agent['slug']}.md" for agent in agents]
 
 
 def check_claude_manifest(agents: list[dict]) -> list[str]:
@@ -326,7 +349,7 @@ def check_claude_manifest(agents: list[dict]) -> list[str]:
     if manifest.get("agents") != wanted:
         return [
             ".claude-plugin/plugin.json: agents list does not match "
-            ".agents/agents/*.md (run `python3 scripts/sync-agents.py`)"
+            "agents/*.md (run `python3 scripts/sync-agents.py`)"
         ]
     return []
 
@@ -438,8 +461,9 @@ def main() -> None:
         )
     print(
         f"agents: rendered {len(agents)} agents to {len(outputs)} files "
-        f"(.agents/agents/*.md, .cursor/agents, .opencode/agents, .codex/agents, "
-        f".pi/agents, .omp/agents, agents/ (OMP plugin scope), .github/agents, "
+        f"(agents/ (Claude Code + OMP plugin scope), .cursor/agents, "
+        f".opencode/agents, .codex/agents, "
+        f".pi/agents, .omp/agents, .github/agents, "
         f".agents/agents, plus MCP configs and the Cursor manifest)"
     )
 
