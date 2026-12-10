@@ -1014,6 +1014,41 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Build a `file://` URL for a local path that curl accepts on every OS.
+    /// `Path::display()` is not portable: on Windows it yields `C:\...`,
+    /// which makes `file://C:\...` — curl needs `file:///C:/...` instead.
+    /// Unix absolute paths already start with `/`, so `file://` + `/tmp/...`
+    /// is `file:///tmp/...` and needs no extra slash.
+    fn file_url_from_str(path: &str) -> String {
+        let forward = path.replace('\\', "/");
+        let is_drive_path = forward.len() >= 2 && forward.as_bytes()[1] == b':';
+        if is_drive_path {
+            format!("file:///{forward}")
+        } else {
+            format!("file://{forward}")
+        }
+    }
+
+    fn file_url(path: &Path) -> String {
+        file_url_from_str(&path.to_string_lossy())
+    }
+
+    #[test]
+    fn file_url_handles_windows_drive_paths() {
+        assert_eq!(
+            file_url_from_str("/tmp/x/source.txt"),
+            "file:///tmp/x/source.txt"
+        );
+        assert_eq!(
+            file_url_from_str(r"C:\Users\x\source.txt"),
+            "file:///C:/Users/x/source.txt"
+        );
+        assert_eq!(
+            file_url_from_str("C:/Users/x/source.txt"),
+            "file:///C:/Users/x/source.txt"
+        );
+    }
+
     #[test]
     fn download_writes_a_local_file() {
         let dir = env::temp_dir().join(format!("forge-upgrade-download-{}", std::process::id()));
@@ -1023,7 +1058,7 @@ mod tests {
         f.write_all(b"upgrade download test").unwrap();
         drop(f);
         let dest = dir.join("dest.txt");
-        let url = format!("file://{}", src.display());
+        let url = file_url(&src);
         download(&url, &dest).unwrap();
         assert_eq!(fs::read_to_string(&dest).unwrap(), "upgrade download test");
         let _ = fs::remove_dir_all(&dir);
@@ -1037,7 +1072,7 @@ mod tests {
         ));
         let _ = fs::create_dir_all(&dir);
         let dest = dir.join("dest.txt");
-        let url = format!("file://{}/no-such-file.txt", dir.display());
+        let url = file_url(&dir.join("no-such-file.txt"));
         assert!(download(&url, &dest).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
