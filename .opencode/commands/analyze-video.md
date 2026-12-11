@@ -1,4 +1,5 @@
 ---
+name: analyze-video
 description: "Break down an existing video shot by shot for a remake, with per-shot classification, evidence, and a remake plan."
 ---
 

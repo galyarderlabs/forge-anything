@@ -1,4 +1,5 @@
 ---
+name: cro
 description: "Conversion Rate Optimization specialist. Optimizes onboarding, paywalls, and signup flows."
 ---
 

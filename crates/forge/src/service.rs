@@ -1059,8 +1059,8 @@ mod tests {
                 "/home/u/.config/forge-anything/cloudflared-forge-anything-mcp.yml",
             ),
             env_path: PathBuf::from("/home/u/.config/forge-anything/deploy-forge-anything-mcp.env"),
-            mcp_token: "mcp-secret".to_string(),
-            tunnel_token: Some("tunnel-secret".to_string()),
+            mcp_token: "test-mcp-value".to_string(),
+            tunnel_token: Some("test-tunnel-value".to_string()),
         }
     }
 
@@ -1238,8 +1238,8 @@ mod tests {
             "{text}"
         );
         // No secret in the wrapper: the tokens come from the env file.
-        assert!(!text.contains("mcp-secret"), "{text}");
-        assert!(!text.contains("tunnel-secret"), "{text}");
+        assert!(!text.contains("test-mcp-value"), "{text}");
+        assert!(!text.contains("test-tunnel-value"), "{text}");
     }
 
     #[test]

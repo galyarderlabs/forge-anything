@@ -1,4 +1,5 @@
 ---
+name: research
 description: "Research a topic across the live web and turn it into a grounded summary with citations, or a structured dataset from search."
 ---
 

@@ -1,4 +1,5 @@
 ---
+name: docs
 description: "Documentation and codemap specialist. Generates codemaps, updates READMEs, and syncs documentation with the source code."
 ---
 

@@ -1,4 +1,5 @@
 ---
+name: coo
 description: "Assume the role of Forge COO (Chief Operating Officer). Operations guardian. Enforce delivery, uptime, and the compliance gate before any feature handling user data runs."
 ---
 

@@ -1,4 +1,5 @@
 ---
+name: cybersecurity
 description: "Perform an advanced offensive security audit and attack simulation on the current features."
 ---
 

@@ -1,4 +1,5 @@
 ---
+name: triage
 description: "Triage a bug or issue. Explore the codebase to find root cause, then create a fix plan."
 ---
 

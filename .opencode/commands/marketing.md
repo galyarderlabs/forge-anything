@@ -1,4 +1,5 @@
 ---
+name: marketing
 description: "Growth, SEO, and Copywriting specialist. Use this to optimize for Revenue (Cuan)."
 ---
 

@@ -1320,8 +1320,12 @@ mod tests {
             redact("hook xoxb-123456789012-abcdefghij done", &[]),
             "hook [REDACTED] done"
         );
-        let block = "before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\nafter";
-        assert_eq!(redact(block, &[]), "before\n[REDACTED PRIVATE KEY]\nafter");
+        // Built at runtime, not a literal block: the test verifies the
+        // redactor, it holds no real key material.
+        let begin = ["-----BEGIN", "RSA PRIVATE KEY-----"].join(" ");
+        let end = ["-----END", "RSA PRIVATE KEY-----"].join(" ");
+        let block = format!("before\n{begin}\nAAAA\n{end}\nafter");
+        assert_eq!(redact(&block, &[]), "before\n[REDACTED PRIVATE KEY]\nafter");
         // The exact server token is redacted even bare, without a scheme.
         let token = "deadbeef".repeat(8);
         assert_eq!(

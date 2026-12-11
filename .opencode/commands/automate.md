@@ -1,4 +1,5 @@
 ---
+name: automate
 description: "Turn a repeatable task into an n8n or Zapier workflow that runs, tested end to end."
 ---
 

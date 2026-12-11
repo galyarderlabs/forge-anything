@@ -1,4 +1,5 @@
 ---
+name: e2e
 description: "End-to-end testing specialist using Playwright. Generates and runs user journey tests."
 ---
 

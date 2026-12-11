@@ -1,4 +1,5 @@
 ---
+name: clean
 description: "Dead code cleanup and consolidation specialist. Removes unused code, duplicates, and refactors for maintainability."
 ---
 
