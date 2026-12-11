@@ -102,6 +102,17 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 /// passes); without it the base is derived from each request's Host
 /// header. `--source <dir>` pins the source checkout; `--help` prints
 /// usage.
+/// The directory the server runs from when no project scope was
+/// found: the Forge workdir. `None` when a repo scope exists (the
+/// server keeps the project directory) or the home dir cannot be
+/// resolved (the server keeps its launch directory).
+fn workdir_fallback(repo: &Option<PathBuf>) -> Option<PathBuf> {
+    if repo.is_some() {
+        return None;
+    }
+    crate::service::workdir().ok()
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     let mut source_arg: Option<PathBuf> = None;
     let mut http = false;
@@ -268,6 +279,19 @@ pub fn run(args: &[String]) -> ExitCode {
     // and the copy built into the binary, and tools report a missing
     // item as an error instead.
     let layers = rs_source::resolve_layers(source_arg.as_deref());
+
+    // No project scope found — the home directory is never a repo
+    // scope, so a server started from $HOME would otherwise run every
+    // working-directory tool (company import, glob, grep, execute,
+    // memory, plan, artcraft) loose in the home root. Run from the
+    // Forge workdir instead, so the whole server works under
+    // ~/forge-anything. A found repo keeps its own directory, and an
+    // explicit --source wins by the same rule.
+    if let Some(dir) = workdir_fallback(&layers.repo) {
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let _ = std::env::set_current_dir(&dir);
+        }
+    }
 
     // Public mode decides the policy defaults (reads allow, mutations
     // ask, dangerous deny). It is `--public`, or a public URL being
@@ -6531,6 +6555,21 @@ mod tests {
         assert!(root.ends_with("forge-anything"), "{root}");
         assert!(Path::new(&root).is_dir(), "{root}");
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn workdir_fallback_only_when_no_repo_scope() {
+        // No repo: the server moves to ~/forge-anything instead of
+        // running loose in the launch directory.
+        assert_eq!(
+            workdir_fallback(&None),
+            Some(crate::service::workdir().unwrap())
+        );
+        // A found repo keeps its own directory.
+        assert_eq!(
+            workdir_fallback(&Some(PathBuf::from("/work/project"))),
+            None
+        );
     }
 
     #[test]

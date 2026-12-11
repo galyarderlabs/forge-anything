@@ -54,7 +54,13 @@ and commands from `.agents/` in three layers, in priority order:
    skills, agents, and commands win over the same names anywhere else.
    A scaffolded project carries the empty layout (`.agents/skills/`,
    `.agents/agents/`, `.agents/commands/`), so it counts as a repo
-   scope as soon as it has its own content.
+   scope as soon as it has its own content. When no repo scope is
+   found — the home directory itself never counts as one — the server
+   moves its working directory to `~/forge-anything` (created on first
+   use), so every tool that defaults to the working directory
+   (company import, `glob`, `grep`, `execute`, `memory`, `plan`,
+   `artcraft-call`) works under that folder instead of loose in
+   `$HOME`. A found repo keeps its own directory.
 2. **User scope** — `~/.agents`. Skills installed with
    `npx skills add` land here, and every harness reads them from here.
    This is the global library on the machine.
