@@ -102,6 +102,25 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 /// passes); without it the base is derived from each request's Host
 /// header. `--source <dir>` pins the source checkout; `--help` prints
 /// usage.
+/// The directory the server runs from when no project scope was
+/// found: the Forge workdir. `Ok(None)` when a repo scope exists (the
+/// server keeps the project directory); `Err` when the home dir
+/// cannot be resolved (the caller reports it and the server keeps its
+/// launch directory).
+fn workdir_fallback(repo: &Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+    Ok(workdir_fallback_for(repo, &crate::service::workdir()?))
+}
+
+/// The move decision for an explicit workdir: `Some(workdir)` when no
+/// repo scope was found, `None` when a repo exists. Split out so
+/// tests can pass a scratch dir instead of reading the real `$HOME`.
+fn workdir_fallback_for(repo: &Option<PathBuf>, workdir: &Path) -> Option<PathBuf> {
+    if repo.is_some() {
+        return None;
+    }
+    Some(workdir.to_path_buf())
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     let mut source_arg: Option<PathBuf> = None;
     let mut http = false;
@@ -268,6 +287,40 @@ pub fn run(args: &[String]) -> ExitCode {
     // and the copy built into the binary, and tools report a missing
     // item as an error instead.
     let layers = rs_source::resolve_layers(source_arg.as_deref());
+
+    // No project scope found — the home directory is never a repo
+    // scope, so a server started from $HOME would otherwise run every
+    // working-directory tool (company import, glob, grep, execute,
+    // memory, plan, artcraft) loose in the home root. Run from the
+    // Forge workdir instead, so the whole server works under
+    // ~/forge-anything. A found repo keeps its own directory, and an
+    // explicit --source wins by the same rule. A failure to resolve,
+    // create, or enter the workdir is reported loudly and the server
+    // stays in its launch directory rather than failing to start.
+    match workdir_fallback(&layers.repo) {
+        Ok(Some(dir)) => match std::fs::create_dir_all(&dir) {
+            Ok(()) => {
+                if let Err(e) = std::env::set_current_dir(&dir) {
+                    eprintln!(
+                        "forge-anything mcp: cannot move to the workdir {}: {e}; staying in the launch directory",
+                        dir.display()
+                    );
+                }
+            }
+            Err(e) => {
+                eprintln!(
+                    "forge-anything mcp: cannot create the workdir {}: {e}; staying in the launch directory",
+                    dir.display()
+                );
+            }
+        },
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!(
+                "forge-anything mcp: cannot resolve the workdir: {e}; staying in the launch directory"
+            );
+        }
+    }
 
     // Public mode decides the policy defaults (reads allow, mutations
     // ask, dangerous deny). It is `--public`, or a public URL being
@@ -2677,12 +2730,7 @@ impl Server {
         }
         let attach = arg_bool(args, "attach").unwrap_or(false);
         let timeout = arg_i64(args, "timeout").unwrap_or(30).clamp(1, 60) as u64;
-        let root = arg_str(args, "root").unwrap_or_else(|| {
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .to_string_lossy()
-                .into_owned()
-        });
+        let root = arg_str(args, "root").unwrap_or_else(default_artcraft_root);
         // The attach check comes before CLI resolution, so it errors
         // the same way whether or not the app is installed.
         if attach && entry.attach_args.is_none() {
@@ -4343,6 +4391,29 @@ fn artcraft_slugs() -> String {
 
 /// Confinement flags for a headless server: the directory the agent
 /// works in, in the form this app takes.
+/// The default ArtCraft headless root: the Forge workdir
+/// (`~/forge-anything`), created on first use. Falls back to the
+/// server's working directory when the home dir cannot be resolved —
+/// the old behaviour, and how files ended up loose in `$HOME` on a
+/// deployed server whose unit sets no WorkingDirectory.
+fn default_artcraft_root() -> String {
+    match crate::service::workdir() {
+        Ok(dir) => default_artcraft_root_for(&dir),
+        Err(_) => std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .to_string_lossy()
+            .into_owned(),
+    }
+}
+
+/// The default root for an explicit workdir: creates the folder on
+/// first use and returns it. Split out so tests can pass a scratch
+/// dir instead of touching the real `$HOME`.
+fn default_artcraft_root_for(dir: &Path) -> String {
+    let _ = std::fs::create_dir_all(dir);
+    dir.to_string_lossy().into_owned()
+}
+
 fn artcraft_root_argv(entry: &ArtcraftApp, root: &str) -> Vec<String> {
     match entry.root {
         ArtcraftRoot::None => vec![],
@@ -5800,7 +5871,7 @@ fn tools_list() -> Json {
                 (
                     "root",
                     str_prop(
-                        "The directory the headless agent works in (optional, default: the server's working directory).",
+                        "The directory the headless agent works in (optional, default: ~/forge-anything, the Forge workdir).",
                     ),
                 ),
                 (
@@ -6487,6 +6558,47 @@ mod tests {
         let filmcraft = artcraft_app("filmcraft").unwrap();
         assert!(filmcraft.attach_args.is_none());
         assert!(artcraft_root_argv(filmcraft, "/work").is_empty());
+        // FigCraft confines through the automation roots: this is the
+        // exact argv the FigCraft export that landed in $HOME ran with.
+        let figcraft = artcraft_app("figcraft").unwrap();
+        assert_eq!(
+            artcraft_root_argv(figcraft, "/work/fig"),
+            vec![
+                "--automation-read-root",
+                "/work/fig",
+                "--automation-write-root",
+                "/work/fig",
+            ]
+        );
+    }
+
+    #[test]
+    fn default_artcraft_root_is_the_forge_workdir() {
+        // The production default reads $HOME, so the test drives the
+        // split-out helper with a scratch dir instead of touching the
+        // real home.
+        let scratch =
+            std::env::temp_dir().join(format!("forge-artcraft-root-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let root = default_artcraft_root_for(&scratch.join("forge-anything"));
+        assert!(root.ends_with("forge-anything"), "{root}");
+        assert!(Path::new(&root).is_dir(), "{root}");
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn workdir_fallback_only_when_no_repo_scope() {
+        // No repo: the server moves to the workdir instead of running
+        // loose in the launch directory. The decision is tested
+        // through the split-out helper with a scratch dir, so the test
+        // never reads the real $HOME.
+        let scratch = PathBuf::from("/work/forge-anything");
+        assert_eq!(workdir_fallback_for(&None, &scratch), Some(scratch.clone()));
+        // A found repo keeps its own directory.
+        assert_eq!(
+            workdir_fallback_for(&Some(PathBuf::from("/work/project")), &scratch),
+            None
+        );
     }
 
     #[test]

@@ -54,7 +54,13 @@ and commands from `.agents/` in three layers, in priority order:
    skills, agents, and commands win over the same names anywhere else.
    A scaffolded project carries the empty layout (`.agents/skills/`,
    `.agents/agents/`, `.agents/commands/`), so it counts as a repo
-   scope as soon as it has its own content.
+   scope as soon as it has its own content. When no repo scope is
+   found — the home directory itself never counts as one — the server
+   moves its working directory to `~/forge-anything` (created on first
+   use), so every tool that defaults to the working directory
+   (company import, `glob`, `grep`, `execute`, `memory`, `plan`,
+   `artcraft-call`) works under that folder instead of loose in
+   `$HOME`. A found repo keeps its own directory.
 2. **User scope** — `~/.agents`. Skills installed with
    `npx skills add` land here, and every harness reads them from here.
    This is the global library on the machine.
@@ -308,8 +314,8 @@ the agent opens the app itself and designs visibly in it.
   attach address; DesignCraft and GridCraft attach with bare `mcp`
   while the Launcher's AI-agents switch is on. The other twelve apps
   have no attach mode and work headless only.
-- A headless call is confined to a directory (`root`, default: the
-  server's working directory) through the app's own flags
+- A headless call is confined to a directory (`root`, default:
+  `~/forge-anything`, the Forge workdir) through the app's own flags
   (`--automation-read-root` / `--automation-write-root`,
   `--read-root` / `--write-root`, `--root`, or a positional path,
   per app). In attach mode there is no confinement: the open app
