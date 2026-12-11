@@ -80,3 +80,16 @@ install from the marketplace (commit `305def7f`). Restructuring the
 repository layout to satisfy the scanner would break the real install
 path, so the marketplace section stays below full marks. The overall
 score clears the listing threshold without it.
+
+### The redactor flags itself
+
+`crates/forge/src/security.rs` is the redaction engine: it holds the
+secret-detection pattern table as string literals, because listing the
+patterns is the job. The scanner matches those very literals and flags
+the file. The same holds for the token plumbing in `mcp.rs`,
+`deploy.rs`, `service.rs`, and `tests/mcp.rs`: flag names, env-var
+names, and test fixtures that move tokens around. None of the five
+files holds a real credential; obscuring the pattern table or the
+plumbing to please a substring match would make the security code
+harder to read for no safety gain, so these findings are documented,
+not refactored.

@@ -26,7 +26,7 @@
             "./docs/assets/social-preview.png"
         ],
         "shortDescription": "Essential skills and workflows for AI agents: goal, plan, build, verify, ship.",
-        "websiteUrl": "https://galyarderlabs.com"
+        "websiteURL": "https://galyarderlabs.com"
     },
     "keywords": [
         "forge-anything",
