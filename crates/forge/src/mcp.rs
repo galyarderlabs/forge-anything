@@ -6524,10 +6524,8 @@ mod tests {
         // The production default reads $HOME, so the test drives the
         // split-out helper with a scratch dir instead of touching the
         // real home.
-        let scratch = std::env::temp_dir().join(format!(
-            "forge-artcraft-root-test-{}",
-            std::process::id()
-        ));
+        let scratch =
+            std::env::temp_dir().join(format!("forge-artcraft-root-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
         let root = default_artcraft_root_for(&scratch.join("forge-anything"));
         assert!(root.ends_with("forge-anything"), "{root}");
