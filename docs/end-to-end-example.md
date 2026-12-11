@@ -292,7 +292,7 @@ reached as a subagent or by naming it.
 
 ## Verification: every name in this page
 
-Checked against the repo on 2 Dec 2026. Commands live in `.agents/commands/`,
+Checked against the repo on 11 Dec 2026. Commands live in `.agents/commands/`,
 agents in `.agents/agents/<name>/` (each with `SOUL.md`, `MEMORY.md`, `README.md`),
 skills in `.agents/skills/<name>/SKILL.md`.
 

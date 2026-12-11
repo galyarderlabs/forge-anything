@@ -109,6 +109,7 @@ Step by step, including local install and other tools, is in [docs/QUICK_START.m
 - [Deploy](docs/DEPLOY.md): put the MCP server on the internet through Cloudflare Tunnel
 - [How it works](docs/how-it-works.md): the pieces and the flow, start to finish
 - [Workflow](WORKFLOW.md): the five phases, in full
+- [End-to-end example](docs/end-to-end-example.md): one mission run start to finish, goal to release
 - [Comparison](docs/comparison.md): how it compares with Superpowers, Agent Skills, and Matt Pocock's skills
 - [Integration](docs/INTEGRATION.md): the tools it plugs into
 - [Departments](docs/departments/): the departments and what each owns
