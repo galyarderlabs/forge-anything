@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.17.2] - 2026-12-11
+
+### Fixed
+
+- **The MCP server no longer runs loose in the home directory.** A server started from `$HOME` had no project scope, so every tool that defaults to the working directory (company import, glob, grep, execute, memory, plan, artcraft) worked directly in the home root — an ArtCraft export landed in home instead of the Forge workdir. The server now moves to `~/forge-anything` when no project scope is found, so the whole server works under that folder; a found project keeps its own directory, an explicit `--source` wins, and `artcraft-call` without an explicit root defaults to `~/forge-anything`. The systemd unit and macOS launchd service also start in `~/forge-anything`. A failure to resolve, create, or enter the workdir is reported loudly instead of silently ignored.
+
 ## [4.17.1] - 2026-12-10
 
 ### Fixed
