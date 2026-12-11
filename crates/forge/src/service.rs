@@ -137,6 +137,19 @@ pub(crate) fn home_dir() -> Result<PathBuf, String> {
         .map_err(|_| "HOME is not set".to_string())
 }
 
+/// The Forge workdir: a dedicated `forge-anything` folder directly
+/// under the user's home. Server-side output that used to land loose
+/// in `$HOME` (notably the ArtCraft headless root) lives here
+/// instead, so the home root stays clean.
+pub(crate) fn workdir() -> Result<PathBuf, String> {
+    Ok(workdir_for(&home_dir()?))
+}
+
+/// The workdir for an explicit home dir (pure, for tests).
+fn workdir_for(home: &Path) -> PathBuf {
+    home.join("forge-anything")
+}
+
 /// The MCP service name: `forge-anything-mcp` for the default deploy,
 /// `forge-anything-mcp-<name>` for any other.
 pub(crate) fn mcp_service_name(name: &str) -> String {
@@ -591,12 +604,18 @@ fn systemd_unit_dir() -> Result<PathBuf, String> {
 /// The MCP service: runs the server on loopback, reads its token from
 /// the env file, restarts on failure.
 fn mcp_unit(spec: &ServiceSpec) -> String {
+    // No WorkingDirectory when HOME cannot be resolved: the unit
+    // then behaves as before (systemd defaults to $HOME).
+    let workdir = workdir()
+        .map(|d| format!("         WorkingDirectory={}\n", d.display()))
+        .unwrap_or_default();
     format!(
         "[Unit]\n\
          Description=Forge Anything MCP server ({})\n\
          \n\
          [Service]\n\
          ExecStart={} mcp --http --host {} --port {} --public-url https://{}\n\
+         {workdir}\
          EnvironmentFile={}\n\
          Restart=always\n\
          RestartSec=5\n\
@@ -608,7 +627,8 @@ fn mcp_unit(spec: &ServiceSpec) -> String {
         spec.host,
         spec.port,
         spec.domain,
-        spec.env_path.display()
+        spec.env_path.display(),
+        workdir = workdir,
     )
 }
 
@@ -654,6 +674,10 @@ fn install_systemd(spec: &ServiceSpec) -> Result<bool, String> {
     }
     let dir = systemd_unit_dir()?;
     fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    // The unit's WorkingDirectory must exist or systemd refuses to
+    // start the service.
+    let wd = workdir()?;
+    fs::create_dir_all(&wd).map_err(|e| format!("cannot create {}: {e}", wd.display()))?;
     let mcp = mcp_service_name(&spec.name);
     let tunnel = tunnel_service_name(&spec.name);
     let mcp_path = dir.join(format!("{mcp}.service"));
@@ -750,6 +774,16 @@ fn launchd_plist(
             xml_escape(v)
         ));
     }
+    // No WorkingDirectory when HOME cannot be resolved: launchd
+    // then defaults to the user's home, as before.
+    let workdir = workdir()
+        .map(|d| {
+            format!(
+                "         \x20 <key>WorkingDirectory</key>\n         \x20 <string>{}</string>\n",
+                xml_escape(&d.display().to_string())
+            )
+        })
+        .unwrap_or_default();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -765,6 +799,7 @@ fn launchd_plist(
          \x20 <dict>\n\
          {vars}\
          \x20 </dict>\n\
+         {workdir}\
          \x20 <key>RunAtLoad</key>\n\
          \x20 <true/>\n\
          \x20 <key>KeepAlive</key>\n\
@@ -776,6 +811,7 @@ fn launchd_plist(
          </dict>\n\
          </plist>\n",
         log = xml_escape(&log_path.display().to_string()),
+        workdir = workdir,
     )
 }
 
@@ -800,6 +836,10 @@ fn install_launchd(spec: &ServiceSpec) -> Result<bool, String> {
     let uid = user_id()?;
     let dir = launchd_agent_dir()?;
     fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    // The agent's WorkingDirectory must exist or launchd refuses to
+    // start it.
+    let wd = workdir()?;
+    fs::create_dir_all(&wd).map_err(|e| format!("cannot create {}: {e}", wd.display()))?;
     let mcp = mcp_label(&spec.name);
     let tunnel = tunnel_label(&spec.name);
     let mcp_log = launchd_log_path(&mcp)?;
@@ -1079,6 +1119,18 @@ mod tests {
     }
 
     #[test]
+    fn workdir_is_a_forge_anything_folder_under_home() {
+        assert_eq!(
+            workdir_for(Path::new("/home/u")),
+            PathBuf::from("/home/u/forge-anything")
+        );
+        assert_eq!(
+            workdir().unwrap(),
+            home_dir().unwrap().join("forge-anything")
+        );
+    }
+
+    #[test]
     fn units_carry_the_right_commands_and_files() {
         let s = spec();
         let mcp = mcp_unit(&s);
@@ -1094,6 +1146,15 @@ mod tests {
         );
         assert!(mcp.contains("Restart=always"), "{mcp}");
         assert!(mcp.contains("RestartSec=5"), "{mcp}");
+        // The server runs in the Forge workdir, not loose in $HOME:
+        // that is also what artcraft-call defaults its root to.
+        assert!(
+            mcp.contains(&format!(
+                "WorkingDirectory={}/forge-anything",
+                home_dir().unwrap().display()
+            )),
+            "{mcp}"
+        );
         assert!(!mcp.contains("--auth-token"), "{mcp}");
         let tunnel = tunnel_unit(&s);
         assert!(
@@ -1138,6 +1199,15 @@ mod tests {
         assert!(plist.contains("tok&amp;&lt;en&gt;"), "{plist}");
         assert!(plist.contains("<key>RunAtLoad</key>"), "{plist}");
         assert!(plist.contains("<key>KeepAlive</key>"), "{plist}");
+        // The agent runs in the Forge workdir, not loose in $HOME.
+        assert!(plist.contains("<key>WorkingDirectory</key>"), "{plist}");
+        assert!(
+            plist.contains(&format!(
+                "<string>{}/forge-anything</string>",
+                home_dir().unwrap().display()
+            )),
+            "{plist}"
+        );
         assert!(plist.contains("<key>StandardOutPath</key>"), "{plist}");
         assert!(plist.contains("<key>StandardErrorPath</key>"), "{plist}");
         assert!(

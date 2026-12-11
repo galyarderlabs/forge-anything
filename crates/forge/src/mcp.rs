@@ -2677,12 +2677,7 @@ impl Server {
         }
         let attach = arg_bool(args, "attach").unwrap_or(false);
         let timeout = arg_i64(args, "timeout").unwrap_or(30).clamp(1, 60) as u64;
-        let root = arg_str(args, "root").unwrap_or_else(|| {
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .to_string_lossy()
-                .into_owned()
-        });
+        let root = arg_str(args, "root").unwrap_or_else(default_artcraft_root);
         // The attach check comes before CLI resolution, so it errors
         // the same way whether or not the app is installed.
         if attach && entry.attach_args.is_none() {
@@ -4343,6 +4338,24 @@ fn artcraft_slugs() -> String {
 
 /// Confinement flags for a headless server: the directory the agent
 /// works in, in the form this app takes.
+/// The default ArtCraft headless root: the Forge workdir
+/// (`~/forge-anything`), created on first use. Falls back to the
+/// server's working directory when the home dir cannot be resolved —
+/// the old behaviour, and how files ended up loose in `$HOME` on a
+/// deployed server whose unit sets no WorkingDirectory.
+fn default_artcraft_root() -> String {
+    match crate::service::workdir() {
+        Ok(dir) => {
+            let _ = std::fs::create_dir_all(&dir);
+            dir.to_string_lossy().into_owned()
+        }
+        Err(_) => std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .to_string_lossy()
+            .into_owned(),
+    }
+}
+
 fn artcraft_root_argv(entry: &ArtcraftApp, root: &str) -> Vec<String> {
     match entry.root {
         ArtcraftRoot::None => vec![],
@@ -5800,7 +5813,7 @@ fn tools_list() -> Json {
                 (
                     "root",
                     str_prop(
-                        "The directory the headless agent works in (optional, default: the server's working directory).",
+                        "The directory the headless agent works in (optional, default: ~/forge-anything, the Forge workdir).",
                     ),
                 ),
                 (
@@ -6487,6 +6500,28 @@ mod tests {
         let filmcraft = artcraft_app("filmcraft").unwrap();
         assert!(filmcraft.attach_args.is_none());
         assert!(artcraft_root_argv(filmcraft, "/work").is_empty());
+        // FigCraft confines through the automation roots: this is the
+        // exact argv the FigCraft export that landed in $HOME ran with.
+        let figcraft = artcraft_app("figcraft").unwrap();
+        assert_eq!(
+            artcraft_root_argv(figcraft, "/work/fig"),
+            vec![
+                "--automation-read-root",
+                "/work/fig",
+                "--automation-write-root",
+                "/work/fig",
+            ]
+        );
+    }
+
+    #[test]
+    fn default_artcraft_root_is_the_forge_workdir() {
+        // No explicit `root`: the headless app works in
+        // ~/forge-anything, never loose in $HOME. The call creates
+        // the folder on first use.
+        let root = default_artcraft_root();
+        assert!(root.ends_with("forge-anything"), "{root}");
+        assert!(Path::new(&root).is_dir(), "{root}");
     }
 
     #[test]

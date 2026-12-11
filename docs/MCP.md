@@ -308,8 +308,8 @@ the agent opens the app itself and designs visibly in it.
   attach address; DesignCraft and GridCraft attach with bare `mcp`
   while the Launcher's AI-agents switch is on. The other twelve apps
   have no attach mode and work headless only.
-- A headless call is confined to a directory (`root`, default: the
-  server's working directory) through the app's own flags
+- A headless call is confined to a directory (`root`, default:
+  `~/forge-anything`, the Forge workdir) through the app's own flags
   (`--automation-read-root` / `--automation-write-root`,
   `--read-root` / `--write-root`, `--root`, or a positional path,
   per app). In attach mode there is no confinement: the open app
