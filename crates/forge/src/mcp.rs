@@ -4345,15 +4345,20 @@ fn artcraft_slugs() -> String {
 /// deployed server whose unit sets no WorkingDirectory.
 fn default_artcraft_root() -> String {
     match crate::service::workdir() {
-        Ok(dir) => {
-            let _ = std::fs::create_dir_all(&dir);
-            dir.to_string_lossy().into_owned()
-        }
+        Ok(dir) => default_artcraft_root_for(&dir),
         Err(_) => std::env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
             .to_string_lossy()
             .into_owned(),
     }
+}
+
+/// The default root for an explicit workdir: creates the folder on
+/// first use and returns it. Split out so tests can pass a scratch
+/// dir instead of touching the real `$HOME`.
+fn default_artcraft_root_for(dir: &Path) -> String {
+    let _ = std::fs::create_dir_all(dir);
+    dir.to_string_lossy().into_owned()
 }
 
 fn artcraft_root_argv(entry: &ArtcraftApp, root: &str) -> Vec<String> {
@@ -6516,12 +6521,18 @@ mod tests {
 
     #[test]
     fn default_artcraft_root_is_the_forge_workdir() {
-        // No explicit `root`: the headless app works in
-        // ~/forge-anything, never loose in $HOME. The call creates
-        // the folder on first use.
-        let root = default_artcraft_root();
+        // The production default reads $HOME, so the test drives the
+        // split-out helper with a scratch dir instead of touching the
+        // real home.
+        let scratch = std::env::temp_dir().join(format!(
+            "forge-artcraft-root-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let root = default_artcraft_root_for(&scratch.join("forge-anything"));
         assert!(root.ends_with("forge-anything"), "{root}");
         assert!(Path::new(&root).is_dir(), "{root}");
+        let _ = std::fs::remove_dir_all(&scratch);
     }
 
     #[test]
