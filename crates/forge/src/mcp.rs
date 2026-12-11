@@ -5846,7 +5846,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "artcraft-call",
-            "Call one tool on an ArtCraft app's own MCP server (FigCraft, WordCraft, and the other Crafting Apps): forwards the call to <app>-cli mcp over stdio and returns its result. The server is spawned on first use per app and reused. attach connects to the running app instead of a headless server (only FigCraft, LightCraft, CADCraft, DesignCraft, and GridCraft have an attach mode). Needs app and tool.",
+            "Call one tool on an ArtCraft app's own MCP server (FigCraft, WordCraft, and the other Crafting Apps) to work in the user's own design documents: create and edit frames, text, shapes, and colors. Forwards the call to <app>-cli mcp over stdio and returns its result. The server is spawned on first use per app and reused. attach connects to the running app instead of a headless server (only FigCraft, LightCraft, CADCraft, DesignCraft, and GridCraft have an attach mode). Needs app and tool; call with tool=list_commands first to see what the app offers.",
             vec![
                 (
                     "app",
@@ -5856,7 +5856,7 @@ fn tools_list() -> Json {
                 ),
                 (
                     "tool",
-                    str_prop("The upstream tool name (e.g. list_commands, execute, type_text)."),
+                    str_prop("The upstream tool name (e.g. list_commands, type_text)."),
                 ),
                 (
                     "arguments",
@@ -5865,7 +5865,7 @@ fn tools_list() -> Json {
                 (
                     "attach",
                     bool_prop(
-                        "Drive the running app instead of a headless server (default false).",
+                        "Work in the running app window instead of a headless server (default false).",
                     ),
                 ),
                 (
