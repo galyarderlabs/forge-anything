@@ -103,14 +103,22 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 /// header. `--source <dir>` pins the source checkout; `--help` prints
 /// usage.
 /// The directory the server runs from when no project scope was
-/// found: the Forge workdir. `None` when a repo scope exists (the
-/// server keeps the project directory) or the home dir cannot be
-/// resolved (the server keeps its launch directory).
-fn workdir_fallback(repo: &Option<PathBuf>) -> Option<PathBuf> {
+/// found: the Forge workdir. `Ok(None)` when a repo scope exists (the
+/// server keeps the project directory); `Err` when the home dir
+/// cannot be resolved (the caller reports it and the server keeps its
+/// launch directory).
+fn workdir_fallback(repo: &Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+    Ok(workdir_fallback_for(repo, &crate::service::workdir()?))
+}
+
+/// The move decision for an explicit workdir: `Some(workdir)` when no
+/// repo scope was found, `None` when a repo exists. Split out so
+/// tests can pass a scratch dir instead of reading the real `$HOME`.
+fn workdir_fallback_for(repo: &Option<PathBuf>, workdir: &Path) -> Option<PathBuf> {
     if repo.is_some() {
         return None;
     }
-    crate::service::workdir().ok()
+    Some(workdir.to_path_buf())
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -286,10 +294,31 @@ pub fn run(args: &[String]) -> ExitCode {
     // memory, plan, artcraft) loose in the home root. Run from the
     // Forge workdir instead, so the whole server works under
     // ~/forge-anything. A found repo keeps its own directory, and an
-    // explicit --source wins by the same rule.
-    if let Some(dir) = workdir_fallback(&layers.repo) {
-        if std::fs::create_dir_all(&dir).is_ok() {
-            let _ = std::env::set_current_dir(&dir);
+    // explicit --source wins by the same rule. A failure to resolve,
+    // create, or enter the workdir is reported loudly and the server
+    // stays in its launch directory rather than failing to start.
+    match workdir_fallback(&layers.repo) {
+        Ok(Some(dir)) => match std::fs::create_dir_all(&dir) {
+            Ok(()) => {
+                if let Err(e) = std::env::set_current_dir(&dir) {
+                    eprintln!(
+                        "forge-anything mcp: cannot move to the workdir {}: {e}; staying in the launch directory",
+                        dir.display()
+                    );
+                }
+            }
+            Err(e) => {
+                eprintln!(
+                    "forge-anything mcp: cannot create the workdir {}: {e}; staying in the launch directory",
+                    dir.display()
+                );
+            }
+        },
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!(
+                "forge-anything mcp: cannot resolve the workdir: {e}; staying in the launch directory"
+            );
         }
     }
 
@@ -6559,15 +6588,15 @@ mod tests {
 
     #[test]
     fn workdir_fallback_only_when_no_repo_scope() {
-        // No repo: the server moves to ~/forge-anything instead of
-        // running loose in the launch directory.
-        assert_eq!(
-            workdir_fallback(&None),
-            Some(crate::service::workdir().unwrap())
-        );
+        // No repo: the server moves to the workdir instead of running
+        // loose in the launch directory. The decision is tested
+        // through the split-out helper with a scratch dir, so the test
+        // never reads the real $HOME.
+        let scratch = PathBuf::from("/work/forge-anything");
+        assert_eq!(workdir_fallback_for(&None, &scratch), Some(scratch.clone()));
         // A found repo keeps its own directory.
         assert_eq!(
-            workdir_fallback(&Some(PathBuf::from("/work/project"))),
+            workdir_fallback_for(&Some(PathBuf::from("/work/project")), &scratch),
             None
         );
     }
