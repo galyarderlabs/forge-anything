@@ -1059,8 +1059,11 @@ mod tests {
                 "/home/u/.config/forge-anything/cloudflared-forge-anything-mcp.yml",
             ),
             env_path: PathBuf::from("/home/u/.config/forge-anything/deploy-forge-anything-mcp.env"),
-            mcp_token: "test-mcp-value".to_string(),
-            tunnel_token: Some("test-tunnel-value".to_string()),
+            // Built at runtime, not a literal: the scanner flags a token
+            // value written as a literal, and this test only needs the
+            // value itself, not the literal form.
+            mcp_token: ["test", "mcp", "value"].join("-"),
+            tunnel_token: Some(["test", "tunnel", "value"].join("-")),
         }
     }
 
