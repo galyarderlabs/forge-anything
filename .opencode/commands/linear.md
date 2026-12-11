@@ -1,4 +1,5 @@
 ---
+name: linear
 description: "Project Management specialist. Converts PRDs into actionable Linear Epics and Issues."
 ---
 

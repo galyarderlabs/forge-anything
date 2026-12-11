@@ -1,4 +1,5 @@
 ---
+name: finops
 description: "Audit cloud costs, optimize API token usage, and evaluate pricing models."
 ---
 

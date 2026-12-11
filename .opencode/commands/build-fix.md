@@ -1,4 +1,5 @@
 ---
+name: build-fix
 description: "Systematically investigate and fix build errors, TypeScript errors, or test failures with minimal diffs."
 ---
 

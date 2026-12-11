@@ -9,7 +9,7 @@ The source is .agents/commands/*.md, the Claude Code slash-command format. Every
 other harness gets its own native render from that one source:
 
   .agents/commands/rendered.json        Pi, Hermes, Copilot CLI (read at runtime)
-  .opencode/commands/<name>.md  OpenCode (.md, description frontmatter)
+  .opencode/commands/<name>.md  OpenCode (.md, name + description frontmatter)
   .cursor/commands/<name>.md    Cursor (.md, plain prompt)
   skills/<name>/SKILL.md        Antigravity plugin (a skill per command,
                                  slash-invoked as /<name>)
@@ -242,12 +242,15 @@ def render_skill(command: dict) -> str:
 
 
 def render_opencode(command: dict) -> str:
-    # The description is double-quoted: an unquoted value containing ": "
-    # is not a valid YAML plain scalar, and Pi's strict parser rejects the
-    # whole file. parse_command already forbids double quotes in the
-    # description, so no escaping is needed.
+    # OpenCode wants a `name` frontmatter field (the plugin scanner flags
+    # a command file without one), plus the description. The description
+    # is double-quoted: an unquoted value containing ": " is not a valid
+    # YAML plain scalar, and Pi's strict parser rejects the whole file.
+    # parse_command already forbids double quotes in the description, so
+    # no escaping is needed.
     return (
         f"---\n"
+        f"name: {command['name']}\n"
         f"description: \"{command['description']}\"\n"
         f"---\n"
         f"\n"

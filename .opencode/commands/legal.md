@@ -1,4 +1,5 @@
 ---
+name: legal
 description: "Generate TOS/Privacy policies, audit GDPR compliance, and review licenses."
 ---
 

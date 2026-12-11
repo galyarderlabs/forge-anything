@@ -1,4 +1,5 @@
 ---
+name: design
 description: "Build design and motion as code, with animations, diagrams, and visual themes that render and can be tested."
 ---
 

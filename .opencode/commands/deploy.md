@@ -1,4 +1,5 @@
 ---
+name: deploy
 description: "Infrastructure and CI/CD specialist. Automates deployments to Vercel, Docker, or AWS."
 ---
 

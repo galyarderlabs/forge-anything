@@ -1,4 +1,5 @@
 ---
+name: review
 description: "Perform a principal-level code review of the current changes against the PRD and Design System."
 ---
 

@@ -1,4 +1,5 @@
 ---
+name: video
 description: "Programmatic video generation specialist using React and Remotion."
 ---
 

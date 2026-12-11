@@ -1,4 +1,5 @@
 ---
+name: release
 description: "Orchestrate the launch process, bump versions, and generate changelogs."
 ---
 
