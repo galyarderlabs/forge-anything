@@ -2,6 +2,16 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.17.6] - 2026-12-12
+
+### Added
+
+- **Web endpoint models.** Gateways route web search and fetch by model, and the providers usually differ, so the web endpoint config gains `web-search-model` and `web-fetch-model` (`forge-anything config set`, `--web-search-model`/`--web-fetch-model`, `FORGE_WEB_SEARCH_MODEL`/`FORGE_WEB_FETCH_MODEL`). When set, the request bodies carry the model field; search also sends `max_results`, fetch asks for `format: markdown`, and the fetch parser reads the wrapped `{content: {format, text}}` response shape.
+
+### Fixed
+
+- **`config` help lists the web settings.** It still named only the image and video settings after the web pair landed.
+
 ## [4.17.5] - 2026-12-12
 
 ### Added

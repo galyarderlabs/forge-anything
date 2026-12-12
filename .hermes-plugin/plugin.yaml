@@ -1,5 +1,5 @@
 name: forge-anything
-version: 4.17.5
+version: 4.17.6
 description: Forge Anything skills and workflow bootstrap for Hermes Agent
 author: galyarderlabs
 provides_hooks:
