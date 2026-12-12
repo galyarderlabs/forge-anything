@@ -135,7 +135,7 @@ forge-anything mcp [OPTIONS]
 | `--auth-token <t>` | `FORGE_MCP_TOKEN`, else the saved file `~/.config/forge-anything/mcp-token` (generated and saved when there is none) | Bearer token for HTTP mode |
 | `--public-url <u>` | derived from each request | Base URL the OAuth metadata advertises |
 | `--policy <f>` | `FORGE_MCP_POLICY`, else `~/.config/forge-anything/policy.json` when it exists, else the mode defaults | Policy file for the security layer |
-| `--public` | off | Force public-mode policy defaults (reads allow, mutations ask, dangerous deny), even over stdio |
+| `--public` | off | Mark the server public (reported by the `security` tool; policy defaults allow everything either way) |
 | `--image-api-key <k>` | `FORGE_IMAGE_API_KEY` | API key for image-generate |
 | `--image-api-base <u>` | `FORGE_IMAGE_API_BASE`, default `https://api.openai.com/v1` | Base URL for image-generate |
 | `--image-model <m>` | `FORGE_IMAGE_MODEL`, default `dall-e-3` | Model for image-generate |

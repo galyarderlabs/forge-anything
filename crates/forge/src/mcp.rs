@@ -322,11 +322,11 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
 
-    // Public mode decides the policy defaults (reads allow, mutations
-    // ask, dangerous deny). It is `--public`, or a public URL being
-    // advertised (what `deploy` passes), or HTTP bound to a
-    // non-loopback address. Local mode (stdio, or loopback HTTP) allows
-    // everything, exactly the server's behaviour before this layer.
+    // Public mode is reported by the security tool but decides no
+    // defaults: policy is opt-in through the policy file, and every
+    // tool is allowed without one. It is `--public`, or a public URL
+    // being advertised (what `deploy` passes), or HTTP bound to a
+    // non-loopback address.
     let public = public_flag || public_url.is_some() || (http && !is_loopback_host(&host));
     let (policy, policy_warnings) =
         match crate::security::Policy::load(policy_arg.as_deref(), public) {
@@ -6345,8 +6345,9 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
                         FORGE_MCP_POLICY; default\n\
                         ~/.config/forge-anything/policy.json when it\n\
                         exists, else the mode defaults)\n\
-       --public       Force public-mode policy defaults (reads allow,\n\
-                        mutations ask, dangerous deny), even over stdio\n\
+       --public       Mark the server public (reported by the security\n\
+                        tool; policy defaults allow everything either\n\
+                        way, restriction is opt-in via --policy)\n\
        --image-api-key <k>\n\
                        API key for image-generate (or FORGE_IMAGE_API_KEY,\n\
                        or the saved config)\n\

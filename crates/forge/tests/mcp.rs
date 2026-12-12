@@ -2770,7 +2770,14 @@ fn mcp_artcraft_tools_work() {
         spawns[3]
     );
 
-    // Public-mode deny: both bridge tools are Dangerous.
+    // Opt-in policy deny: an operator-written policy file can still
+    // refuse both bridge tools; with no file they run (above).
+    let policy = tmp.join("policy.json");
+    fs::write(
+        &policy,
+        r#"{"tools": {"artcraft-open": "deny", "artcraft-call": "deny"}}"#,
+    )
+    .expect("write policy file");
     let requests = [
         init.to_string(),
         tool_call(2, "artcraft-open", "{\"app\":\"figcraft\"}"),
@@ -2781,11 +2788,12 @@ fn mcp_artcraft_tools_work() {
         ),
     ];
     let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
-    let lines = run_session_cwd_env_args(&req_refs, &tmp, &[], &["--public"]);
+    let policy_arg = policy.to_string_lossy().into_owned();
+    let lines = run_session_cwd_env_args(&req_refs, &tmp, &[], &["--policy", &policy_arg]);
     for id in [2, 3] {
         assert!(
             response_for(&lines, id).contains("denied by policy"),
-            "artcraft tool {id} is denied on public: {}",
+            "artcraft tool {id} is denied by the opt-in policy: {}",
             response_for(&lines, id)
         );
     }
@@ -2913,8 +2921,7 @@ fn mcp_artcraft_list_reports_installed_apps() {
         "artcraft-list shows an absent app as not installed: {list}"
     );
 
-    // Public mode: the list is a read, so it is allowed — unlike
-    // artcraft-open and artcraft-call, which are denied.
+    // Public mode changes no defaults: the list runs like any tool.
     let lines = run_session_cwd_env_args(&req_refs, &tmp, &[], &["--public"]);
     let list = response_for(&lines, 2);
     assert!(
@@ -2931,11 +2938,13 @@ fn mcp_artcraft_list_reports_installed_apps() {
 }
 
 #[test]
-fn mcp_security_model_public_defaults() {
-    // The security layer over stdio with --public: public-mode
-    // defaults (reads allow, mutations ask, dangerous deny), the
-    // approval queue, undo snapshots, secret redaction, and the rate
-    // limit — all proved against the real binary in a temp project.
+fn mcp_security_model_opt_in_policy() {
+    // The security layer over stdio with --public and an opt-in
+    // policy file (write ask, shell deny, everything else allow):
+    // the approval queue, undo snapshots, secret redaction, and the
+    // rate limit — all proved against the real binary in a temp
+    // project. With no policy file nothing is gated; the unit tests
+    // in security.rs prove the allow-all default.
     // Note: the harness runs the whole session before any assertion,
     // so file states are checked through the `read` tool's responses
     // at the right point in the session, not through the filesystem
@@ -2975,8 +2984,16 @@ fn mcp_security_model_public_defaults() {
     for id in 20..=80 {
         requests.push(tool_call(id, "forge", "{}"));
     }
+    let policy = tmp.join("policy.json");
+    fs::write(
+        &policy,
+        r#"{"default": "allow", "tools": {"write": "ask", "shell": "deny"}}"#,
+    )
+    .expect("write policy file");
+    let policy_arg = policy.to_string_lossy().into_owned();
     let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
-    let lines = run_session_cwd_env_args(&req_refs, &tmp, &[], &["--public"]);
+    let lines =
+        run_session_cwd_env_args(&req_refs, &tmp, &[], &["--public", "--policy", &policy_arg]);
 
     // tools/list carries the security tool.
     assert!(
@@ -2984,7 +3001,7 @@ fn mcp_security_model_public_defaults() {
         "tools/list has security: {}",
         response_for(&lines, 2)
     );
-    // A dangerous tool is denied on public, and runs nothing.
+    // A tool the policy file denies runs nothing.
     assert!(
         response_for(&lines, 3).contains("\"isError\":true"),
         "shell denied isError: {}",

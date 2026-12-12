@@ -16,8 +16,14 @@
 //! result passes through), and snapshots are taken in the
 //! file-mutation tools just before they write. Shell commands cannot
 //! be snapshotted — no snapshot can undo arbitrary side effects — so
-//! they get no snapshot and no undo; that is exactly why they are
-//! `deny` by default on a public deploy.
+//! they get no snapshot and no undo.
+//!
+//! Policy is opt-in. Every tool is allowed by default, local or
+//! public: permission prompts belong to the client (the harness or
+//! chatbot app owns its read/write settings), and the bearer token
+//! gates who can call at all. The policy file exists for an operator
+//! who deliberately wants a server-side restriction on top of that;
+//! with no file, nothing is queued and nothing is denied.
 
 use crate::json::{self, Json};
 use std::collections::HashMap;
@@ -68,53 +74,9 @@ impl Verdict {
     }
 }
 
-/// What a tool does, which is what its public default follows. A tool
-/// added later gets its class from what it does, not from its name —
-/// including the browser tools, which slot in here with no second
-/// classification site.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ToolClass {
-    /// Reads only: skills, files, the web (one fixed endpoint), server
-    /// state that is only reported.
-    Read,
-    /// Changes files or server state.
-    Mutate,
-    /// Runs arbitrary code, spends money, fetches arbitrary URLs, or
-    /// drives a browser that can act as the operator.
-    Dangerous,
-    /// The `security` tool itself: the control plane.
-    Control,
-}
-
-/// The class of one tool by name. Anything not listed is Dangerous:
-/// a future tool fails closed on a public deploy until it is
-/// classified, instead of silently running.
-fn classify(tool: &str) -> ToolClass {
-    match tool {
-        "security" => ToolClass::Control,
-        "list_skills" | "read_skill" | "read_command" | "list_companies" | "read_company"
-        | "read" | "glob" | "grep" | "file-diff" | "task-status" | "session-search"
-        | "memory-search" | "forge" | "mcp-events" | "mcp-resource" | "machine" | "skill"
-        | "subagent" | "lsp" | "question" | "websearch" | "browser-read" | "browser-screenshot"
-        | "browser-close" | "artcraft-list" => ToolClass::Read,
-        "write" | "edit" | "patch" | "artifact" | "plan" | "memory-retain" | "memory" | "todo"
-        | "scaffold" | "company_import" | "session-interrupt" => ToolClass::Mutate,
-        // Explicit, not just the fall-through: `artcraft-open` spawns
-        // a GUI process on the operator's screen and `artcraft-call`
-        // forwards arbitrary upstream tools, including mutations, to
-        // a local app — both are denied on a public deploy.
-        // `artcraft-list` is NOT in that group: it only probes the
-        // filesystem for the app binaries and spawns nothing — no GUI,
-        // no upstream call — so it is a read, allowed on a public
-        // deploy like any other read.
-        "artcraft-open" | "artcraft-call" => ToolClass::Dangerous,
-        _ => ToolClass::Dangerous,
-    }
-}
-
 /// The effective policy: per-tool overrides, then the file's default,
-/// then the mode default (local: allow everything; public: reads
-/// allow, mutations ask, dangerous deny).
+/// then allow. Restriction is opt-in through the policy file; the
+/// mode (local or public) no longer changes the default.
 #[derive(Debug, Clone)]
 pub struct Policy {
     default: Option<Verdict>,
@@ -294,17 +256,11 @@ impl Policy {
         }
     }
 
-    /// The mode default for one tool: local allows everything; public
-    /// follows the tool's class.
-    fn mode_default(&self, tool: &str) -> Verdict {
-        if !self.public {
-            return Verdict::Allow;
-        }
-        match classify(tool) {
-            ToolClass::Read | ToolClass::Control => Verdict::Allow,
-            ToolClass::Mutate => Verdict::Ask,
-            ToolClass::Dangerous => Verdict::Deny,
-        }
+    /// The default for one tool with no override and no file default:
+    /// allow, in both modes. Only an operator-written policy file
+    /// restricts a tool.
+    fn mode_default(&self, _tool: &str) -> Verdict {
+        Verdict::Allow
     }
 
     /// The effective verdict for one tool, plus where it came from
@@ -343,14 +299,7 @@ impl Policy {
             self.source,
             match self.default {
                 Some(v) => v.as_str().to_string(),
-                None => format!(
-                    "mode default ({})",
-                    if self.public {
-                        "reads allow, mutations ask, dangerous deny"
-                    } else {
-                        "allow all"
-                    }
-                ),
+                None => "mode default (allow all)".to_string(),
             },
         ));
         if self.overrides.is_empty() {
@@ -371,7 +320,8 @@ impl Policy {
     /// then `FORGE_MCP_POLICY`, then the config-dir default
     /// (`policy.json` when it exists). An explicitly named file that is
     /// missing, or a present file that does not parse, is an error —
-    /// fail closed, so a typo can never silently open a public deploy.
+    /// fail loudly, so a typo never silently drops a restriction the
+    /// operator wrote.
     /// A missing default file is fine: the mode defaults apply.
     /// Returns the policy plus warnings for unknown tool names (warned
     /// and ignored, so rules can be pre-written for tools that do not
@@ -1213,35 +1163,33 @@ mod tests {
     }
 
     #[test]
-    fn public_defaults_follow_the_class_table() {
+    fn public_mode_allows_everything_by_default() {
+        // Policy is opt-in: with no file, a public deploy allows every
+        // tool, dangerous ones included. Permission prompts belong to
+        // the client; the bearer token gates access.
         let p = Policy {
             default: None,
             overrides: HashMap::new(),
             public: true,
             source: "test".to_string(),
         };
-        assert_eq!(p.verdict("read"), Verdict::Allow);
-        assert_eq!(p.verdict("websearch"), Verdict::Allow);
-        assert_eq!(p.verdict("browser-read"), Verdict::Allow);
-        assert_eq!(p.verdict("write"), Verdict::Ask);
-        assert_eq!(p.verdict("memory-retain"), Verdict::Ask);
-        assert_eq!(p.verdict("memory"), Verdict::Ask);
-        assert_eq!(p.verdict("shell"), Verdict::Deny);
-        assert_eq!(p.verdict("execute"), Verdict::Deny);
-        assert_eq!(p.verdict("webfetch"), Verdict::Deny);
-        assert_eq!(p.verdict("browser-open"), Verdict::Deny);
-        assert_eq!(p.verdict("image-generate"), Verdict::Deny);
-        // The ArtCraft bridge is explicitly Dangerous: opening a GUI
-        // on the operator's screen and forwarding arbitrary upstream
-        // tools are denied on a public deploy.
-        assert_eq!(p.verdict("artcraft-open"), Verdict::Deny);
-        assert_eq!(p.verdict("artcraft-call"), Verdict::Deny);
-        // `artcraft-list` only probes for binaries and spawns
-        // nothing, so it is a read: allowed on a public deploy.
-        assert_eq!(p.verdict("artcraft-list"), Verdict::Allow);
-        assert_eq!(p.verdict("security"), Verdict::Allow);
-        // A tool nobody classified fails closed on public.
-        assert_eq!(p.verdict("some-future-tool"), Verdict::Deny);
+        for tool in [
+            "read",
+            "write",
+            "memory",
+            "shell",
+            "execute",
+            "webfetch",
+            "browser-open",
+            "image-generate",
+            "artcraft-open",
+            "artcraft-call",
+            "artcraft-list",
+            "security",
+            "some-future-tool",
+        ] {
+            assert_eq!(p.verdict(tool), Verdict::Allow, "{tool} allowed by default");
+        }
     }
 
     #[test]
