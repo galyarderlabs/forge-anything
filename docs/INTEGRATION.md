@@ -190,7 +190,7 @@ Restart any active Hermes sessions after installing. The plugin registers the sk
 - Build something: `/plan`, `/research`, `/build-fix`, `/tdd`, `/e2e`, `/review`, `/ship`, `/release`, `/deploy`
 - Keep it healthy: `/finops`, `/triage`, `/docs`, `/seo`, `/marketing`, `/legal`
 
-**The 56 MCP tools are not part of this plugin.** Installing the plugin gives you the skills, the commands, and the bootstrap — it does not give you the Forge Anything MCP server. The server lives in the `forge-anything` binary, not in the plugin. To add it, install the CLI first:
+**The 58 MCP tools are not part of this plugin.** Installing the plugin gives you the skills, the commands, and the bootstrap — it does not give you the Forge Anything MCP server. The server lives in the `forge-anything` binary, not in the plugin. To add it, install the CLI first:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
