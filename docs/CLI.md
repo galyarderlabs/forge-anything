@@ -415,7 +415,7 @@ forge-anything session-search <query> [--session <id>] [--max-results N]
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--target <memory\|user>` | `memory` | Where the entry lives. `memory`: the project `MEMORY.md`, or an agent's with `--file <slug>`. `user`: the user-scope `USER.md` (`~/.agents/USER.md`, created on first write) |
+| `--target <memory\|user>` | `memory` | Where the entry lives. `memory`: the project `MEMORY.md`, or an agent's with `--file <slug>`. `user`: the user-scope `USER.md` (`~/.forge-anything/USER.md`, created on first write) |
 | `--file <project\|slug>` | `project` | For target `memory`: the project `MEMORY.md` or an agent slug |
 | `--old-text <span>` | — | The substring identifying the entry to patch or remove. It must match exactly one entry |
 
