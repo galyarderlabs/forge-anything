@@ -494,11 +494,259 @@ pub(crate) fn memory_remove(path: &Path, budget: usize, old_text: &str) -> Resul
 /// first, and calls the same functions. `--target` defaults to
 /// `memory`; `--file` defaults to `project` and only applies to
 /// target `memory`.
+/// Render the frozen memory snapshot (issue #246): project
+/// `MEMORY.md` + user `USER.md`, plus one agent's `MEMORY.md` when
+/// `agent` names it. One block per file with a usage header,
+/// entries joined by `§`. An empty or missing file renders its
+/// header at 0%. An over-budget file truncates to budget and names
+/// the omitted entry count. The caller freezes the result: this
+/// renderer runs once per session, never per turn.
+pub(crate) fn render_snapshot(
+    layers: &Layers,
+    project: &Path,
+    agent: Option<&str>,
+) -> Result<String, String> {
+    let mut blocks = Vec::new();
+    blocks.push(render_snapshot_block(
+        "MEMORY (project notes)",
+        &project.join("MEMORY.md"),
+        PROJECT_MEMORY_BUDGET,
+    ));
+    blocks.push(render_snapshot_block(
+        "USER (user profile)",
+        &layers.user.join("USER.md"),
+        USER_MEMORY_BUDGET,
+    ));
+    if let Some(slug) = agent {
+        let (path, budget) = resolve_memory_file(layers, project, "memory", Some(slug))?;
+        blocks.push(render_snapshot_block(
+            &format!("MEMORY (agent {slug})"),
+            &path,
+            budget,
+        ));
+    }
+    Ok(blocks.join("\n\n"))
+}
+
+fn render_snapshot_block(title: &str, path: &Path, budget: usize) -> String {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let used = char_count(&text);
+    let percent = if budget == 0 { 0 } else { used * 100 / budget };
+    let header = format!("{title} [{percent}% \u{2014} {used}/{budget} chars]");
+    let all: Vec<&str> = entries(&text).into_iter().map(|(_, line)| line).collect();
+    if all.is_empty() {
+        return header;
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    let mut size = 0usize;
+    for entry in &all {
+        let cost = char_count(entry) + 3;
+        if size + cost > budget && !kept.is_empty() {
+            break;
+        }
+        size += cost;
+        kept.push(entry);
+    }
+    let omitted = all.len() - kept.len();
+    let mut out = format!("{header}\n{}", kept.join(" \u{00a7} "));
+    if omitted > 0 {
+        out.push_str(&format!(
+            "\n[{omitted} entries omitted over budget; run memory-reflect to curate]"
+        ));
+    }
+    out
+}
+
+/// One reflect proposal (issue #248).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Proposal {
+    New { text: String },
+    Merge { old: String, text: String },
+    Conflict { kept: String, candidate: String },
+}
+
+/// Token set of a fact, normalized: lowercase alphanumeric words.
+fn fact_tokens(text: &str) -> std::collections::HashSet<String> {
+    entry_content(text)
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Overlap of two facts: Jaccard over normalized token sets.
+fn fact_overlap(a: &str, b: &str) -> f64 {
+    let (ta, tb) = (fact_tokens(a), fact_tokens(b));
+    if ta.is_empty() || tb.is_empty() {
+        return 0.0;
+    }
+    let shared = ta.intersection(&tb).count() as f64;
+    shared / ta.union(&tb).count() as f64
+}
+
+/// Whether two facts contradict: high overlap but a different
+/// number, or one negates what the other states. Deterministic and
+/// conservative: only clear signals count.
+fn facts_conflict(a: &str, b: &str) -> bool {
+    let numbers = |t: &str| -> Vec<String> {
+        t.split(|c: char| !c.is_ascii_digit())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let (na, nb) = (numbers(a), numbers(b));
+    if !na.is_empty() && !nb.is_empty() && na != nb {
+        return true;
+    }
+    let neg = |t: &str| {
+        let lower = t.to_lowercase();
+        [" not ", " never ", " no longer ", "n't "]
+            .iter()
+            .any(|n| lower.contains(n))
+    };
+    neg(a) != neg(b)
+}
+
+/// Split a reflect source into candidate facts: bullet lines and
+/// plain lines with real content, deduplicated in order.
+pub(crate) fn reflect_candidates(source: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in source.lines() {
+        let text = normalize_content(entry_body(line.trim()));
+        if text.chars().count() < 12 {
+            continue;
+        }
+        if !out.iter().any(|seen| fact_overlap(seen, &text) >= 0.8) {
+            out.push(text);
+        }
+    }
+    out
+}
+
+/// Classify candidates against the kept entries of one memory
+/// file. Overlap >= 0.8 drops as already kept, 0.6-0.8 proposes a
+/// merge, a contradiction proposes a conflict, the rest are new.
+pub(crate) fn reflect_proposals(candidates: &[String], kept: &[String]) -> Vec<Proposal> {
+    let mut proposals = Vec::new();
+    for candidate in candidates {
+        let mut best: Option<(&String, f64)> = None;
+        for entry in kept {
+            let overlap = fact_overlap(candidate, entry);
+            if best.is_none_or(|(_, score)| overlap > score) {
+                best = Some((entry, overlap));
+            }
+        }
+        match best {
+            Some((entry, score)) if score >= 0.6 && facts_conflict(candidate, entry) => {
+                proposals.push(Proposal::Conflict {
+                    kept: entry.clone(),
+                    candidate: candidate.clone(),
+                });
+            }
+            Some((_, score)) if score >= 0.8 => {}
+            Some((entry, score)) if score >= 0.6 => proposals.push(Proposal::Merge {
+                old: entry.clone(),
+                text: candidate.clone(),
+            }),
+            _ => proposals.push(Proposal::New {
+                text: candidate.clone(),
+            }),
+        }
+    }
+    proposals
+}
+
+/// The kept entry texts of one memory file (empty when missing).
+pub(crate) fn kept_entries(path: &Path) -> Vec<String> {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    entries(&text)
+        .into_iter()
+        .map(|(_, line)| line.to_string())
+        .collect()
+}
+
+/// The text a reflect run reads: `session` means the persisted
+/// records of the latest session, anything else is a file path.
+pub(crate) fn reflect_source_text(source: &str) -> Result<String, String> {
+    if source == "session" {
+        let Some(session_id) = crate::session_store::latest_session()? else {
+            return Err("memory-reflect: no persisted sessions yet".to_string());
+        };
+        let records = crate::session_store::session_records(&session_id)?;
+        return Ok(records
+            .iter()
+            .map(|r| format!("{} {} {}", r.tool, r.arguments, r.result))
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    fs::read_to_string(source).map_err(|e| format!("memory-reflect: cannot read '{source}': {e}"))
+}
+
+/// Proposal list for a dry run. Conflicts quote both sides.
+pub(crate) fn format_proposals(proposals: &[Proposal], target: &Path) -> String {
+    if proposals.is_empty() {
+        return format!("no proposals for {}", target.display());
+    }
+    let mut lines = vec![format!(
+        "{} proposal(s) for {} (dry run; --apply writes new and merge):",
+        proposals.len(),
+        target.display()
+    )];
+    for proposal in proposals {
+        match proposal {
+            Proposal::New { text } => lines.push(format!("new: {text}")),
+            Proposal::Merge { old, text } => {
+                lines.push(format!("merge: {old} -> {text}"));
+            }
+            Proposal::Conflict { kept, candidate } => {
+                lines.push(format!(
+                    "conflict: kept '{kept}' vs candidate '{candidate}'"
+                ));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// Apply new and merge proposals through add/patch semantics.
+/// Conflicts are never applied. Budget errors name the overage
+/// through the add/patch error itself.
+pub(crate) fn apply_proposals(
+    proposals: &[Proposal],
+    path: &Path,
+    budget: usize,
+) -> Result<String, String> {
+    let mut lines = Vec::new();
+    for proposal in proposals {
+        match proposal {
+            Proposal::New { text } => {
+                lines.push(memory_add(path, budget, text)?);
+            }
+            Proposal::Merge { old, text } => {
+                lines.push(memory_patch(path, budget, entry_content(old), text)?);
+            }
+            Proposal::Conflict { kept, candidate } => {
+                lines.push(format!(
+                    "conflict not applied: kept '{kept}' vs candidate '{candidate}'"
+                ));
+            }
+        }
+    }
+    if lines.is_empty() {
+        return Ok(format!("nothing to apply for {}", path.display()));
+    }
+    Ok(lines.join("\n"))
+}
+
 pub(crate) fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
     let mut action: Option<String> = None;
     let mut target = "memory".to_string();
     let mut file: Option<String> = None;
     let mut old_text: Option<String> = None;
+    let mut agent: Option<String> = None;
+    let mut source: Option<String> = None;
+    let mut apply = false;
     let mut positional: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -521,6 +769,15 @@ pub(crate) fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
                 i += 1;
                 old_text = Some(take_string(args, i, "--old-text")?);
             }
+            "--agent" => {
+                i += 1;
+                agent = Some(take_string(args, i, "--agent")?);
+            }
+            "--source" => {
+                i += 1;
+                source = Some(take_string(args, i, "--source")?);
+            }
+            "--apply" => apply = true,
             _ if arg.starts_with("--target=") => {
                 target = arg.trim_start_matches("--target=").to_string();
             }
@@ -546,10 +803,40 @@ pub(crate) fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
 
     let action = action.ok_or((
         1,
-        "memory: expected an action: add, patch, or remove (see --help)".to_string(),
+        "memory: expected an action: add, patch, remove, snapshot, or reflect (see --help)"
+            .to_string(),
     ))?;
     let layers = forge_scaffold::source::resolve_layers(None);
     let project = project_dir(&layers);
+    if action == "snapshot" {
+        let text = render_snapshot(&layers, &project, agent.as_deref()).map_err(|e| (2, e))?;
+        println!("{text}");
+        return Ok(ExitCode::from(0));
+    }
+    if action == "reflect" {
+        let source = source.ok_or((
+            1,
+            "memory reflect needs --source session|<path> (see --help)".to_string(),
+        ))?;
+        let text = reflect_source_text(&source).map_err(|e| (2, e))?;
+        let (path, budget) =
+            resolve_memory_file(&layers, &project, &target, file.as_deref()).map_err(|e| (2, e))?;
+        let proposals = reflect_proposals(&reflect_candidates(&text), &kept_entries(&path));
+        if !apply {
+            println!("{}", format_proposals(&proposals, &path));
+            return Ok(ExitCode::from(0));
+        }
+        let state_dir = crate::token::config_dir().ok();
+        let snapshots = crate::security::SnapshotStore::new(state_dir.map(|d| d.join("snapshots")));
+        snapshots
+            .snapshot("memory-reflect", &path)
+            .map_err(|e| (2, e))?;
+        println!(
+            "{}",
+            apply_proposals(&proposals, &path, budget).map_err(|e| (2, e))?
+        );
+        return Ok(ExitCode::from(0));
+    }
     let (path, budget) =
         resolve_memory_file(&layers, &project, &target, file.as_deref()).map_err(|e| (2, e))?;
 
@@ -587,7 +874,9 @@ pub(crate) fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
         _ => {
             return Err((
                 1,
-                format!("memory: unknown action '{action}' (expected add, patch, or remove)"),
+                format!(
+                    "memory: unknown action '{action}' (expected add, patch, remove, snapshot, or reflect)"
+                ),
             ));
         }
     };
@@ -601,12 +890,14 @@ fn take_string(args: &[String], i: usize, flag: &str) -> Result<String, (u8, Str
         .ok_or_else(|| (1, format!("{flag} needs a value")))
 }
 
-const MEMORY_HELP: &str = "forge-anything memory: add, patch, or remove one curated memory entry.\n\
+const MEMORY_HELP: &str = "forge-anything memory: add, patch, or remove one curated memory entry, render the frozen snapshot, or reflect a source into proposals.\n\
      \n\
      Usage:\n\
        forge-anything memory add --target memory|user [--file project|<agent-slug>] <content>\n\
        forge-anything memory patch --target memory|user [--file project|<agent-slug>] --old-text <span> <content>\n\
        forge-anything memory remove --target memory|user [--file project|<agent-slug>] --old-text <span>\n\
+       forge-anything memory snapshot [--agent <slug>]\n\
+       forge-anything memory reflect --source session|<path> [--apply] [--target memory|user] [--file project|<agent-slug>]\n\
      \n\
      Options:\n\
        --target <memory|user>   Where the entry lives (default: memory).\n\
@@ -900,5 +1191,62 @@ mod tests {
         let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
         assert!(!tmp.exists(), "no temp file left behind");
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn snapshot_block_headers_and_truncation() {
+        let path = temp_file("snapshot");
+        write(&path, "- alpha fact\n- beta fact\n");
+        let block = render_snapshot_block("MEMORY (project notes)", &path, 8_000);
+        assert!(block.starts_with("MEMORY (project notes) ["), "{block}");
+        assert!(
+            block.contains("- alpha fact \u{00a7} - beta fact"),
+            "{block}"
+        );
+        let empty = render_snapshot_block(
+            "USER (user profile)",
+            &path.with_extension("missing"),
+            2_000,
+        );
+        assert_eq!(empty, "USER (user profile) [0% \u{2014} 0/2000 chars]");
+        let mut many = String::new();
+        for i in 0..50 {
+            many.push_str(&format!("- fact number {i} with some words\n"));
+        }
+        write(&path, &many);
+        let truncated = render_snapshot_block("MEMORY (project notes)", &path, 200);
+        assert!(
+            truncated.contains("entries omitted over budget"),
+            "{truncated}"
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reflect_bands_dedup_merge_conflict_new() {
+        let kept = vec![
+            "- the deploy uses the browser flow always".to_string(),
+            "- the release count is 57 tools total".to_string(),
+        ];
+        let candidates = vec![
+            "the deploy uses the browser flow always".to_string(),
+            "the deploy uses the browser flow always now today".to_string(),
+            "the release count is 58 tools total".to_string(),
+            "the operator prefers short plain sentences".to_string(),
+        ];
+        let proposals = reflect_proposals(&candidates, &kept);
+        assert_eq!(proposals.len(), 3, "{proposals:?}");
+        assert!(
+            matches!(proposals[0], Proposal::Merge { .. }),
+            "{proposals:?}"
+        );
+        assert!(
+            matches!(proposals[1], Proposal::Conflict { .. }),
+            "{proposals:?}"
+        );
+        assert!(
+            matches!(proposals[2], Proposal::New { .. }),
+            "{proposals:?}"
+        );
     }
 }

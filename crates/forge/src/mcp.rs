@@ -33,7 +33,7 @@
 //! and the workflow tools (`skill`, `subagent`, `todo`, `question`,
 //! `session-search`, `forge`, `mcp-events`, `mcp-resource`, `artifact`,
 //! `automation`, `machine`, `lsp`, `plan`, `execute`, `memory-search`,
-//! `memory-retain`, `memory`, `binary-overview`, `list-strings`,
+//! `memory`, `memory-snapshot`, `memory-reflect`, `binary-overview`, `list-strings`,
 //! `analyze-javascript-application`, `issue`, `skills-search`), plus `security`,
 //! the operator control plane for the security layer (approvals, undo,
 //! policy), and the ArtCraft bridge (`artcraft-open`, `artcraft-call`,
@@ -592,6 +592,8 @@ struct State {
     jobs: HashMap<u64, JobState>,
     next_job: u64,
     events: Vec<String>,
+    session_id: String,
+    snapshots: HashMap<Option<String>, String>,
     started: Instant,
     browser: Option<BrowserSession>,
     artcraft: HashMap<(String, bool, String), Arc<Mutex<ArtcraftSession>>>,
@@ -607,6 +609,15 @@ impl Default for State {
             jobs: HashMap::new(),
             next_job: 1,
             events: Vec::new(),
+            session_id: format!(
+                "s{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0)
+            ),
+            snapshots: HashMap::new(),
             started: Instant::now(),
             browser: None,
             artcraft: HashMap::new(),
@@ -928,6 +939,28 @@ impl Server {
         }
         let outcome = self.call_tool_outcome(name, &args);
         self.log_event(name, outcome.is_ok());
+        // Persist the call (issue #247): name, full arguments,
+        // result text, session id. Best effort: a store failure
+        // never fails the tool call.
+        {
+            let result_text = match &outcome {
+                Ok(ToolOutcome::Text(text)) => text.clone(),
+                Ok(ToolOutcome::Image { text, .. }) => text.clone(),
+                Ok(ToolOutcome::Resource { text, .. }) => text.clone(),
+                Err(message) => message.clone(),
+            };
+            let session_id = self
+                .state
+                .lock()
+                .map(|state| state.session_id.clone())
+                .unwrap_or_default();
+            let _ = crate::session_store::record(
+                &session_id,
+                name,
+                &args.to_string_compact(),
+                &self.security.redact(&result_text),
+            );
+        }
         result_response(id, self.tool_result(outcome))
     }
 
@@ -1050,8 +1083,9 @@ impl Server {
             "question" => self.tool_question(args),
             "session-search" => self.tool_session_search(args),
             "memory-search" => self.tool_memory_search(args),
-            "memory-retain" => self.tool_memory_retain(args),
             "memory" => self.tool_memory(args),
+            "memory-snapshot" => self.tool_memory_snapshot(args),
+            "memory-reflect" => self.tool_memory_reflect(args),
             "binary-overview" => self.tool_binary_overview(args),
             "list-strings" => self.tool_list_strings(args),
             "analyze-javascript-application" => self.tool_analyze_javascript_application(args),
@@ -3641,25 +3675,83 @@ impl Server {
         Ok(out)
     }
 
-    /// `session-search`: search this server's session history (the
-    /// tool-call event log) for a query string.
+    /// `session-search`: FTS5 search over the persisted session
+    /// records (issue #247), across restarts. Raw records, ranked
+    /// by bm25, no summarization.
     fn tool_session_search(&self, args: &Json) -> Result<String, String> {
         let query =
             arg_str(args, "query").ok_or("session-search needs a 'query' argument (string)")?;
-        let locked = self
+        let session = arg_str(args, "session");
+        let max_results = arg_i64(args, "max_results").unwrap_or(10).clamp(1, 50) as usize;
+        let hits = crate::session_store::search(&query, session.as_deref(), max_results)?;
+        if hits.is_empty() {
+            return Ok(format!("no session records match '{query}'"));
+        }
+        Ok(hits
+            .iter()
+            .map(|hit| {
+                format!(
+                    "[{} {}] {} {} -> {}",
+                    hit.session_id, hit.timestamp, hit.tool, hit.arguments, hit.result
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            ))
+    }
+
+    /// `memory-snapshot`: the frozen curated memory for this
+    /// session (issue #246). Rendered once per agent key, then
+    /// identical for the rest of the session, so the prefix cache
+    /// holds and mid-session writes appear next session.
+    fn tool_memory_snapshot(&self, args: &Json) -> Result<String, String> {
+        let agent = arg_str(args, "agent");
+        {
+            let state = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            if let Some(text) = state.snapshots.get(&agent) {
+                return Ok(text.clone());
+            }
+        }
+        let text =
+            crate::memory::render_snapshot(&self.layers, &self.project_dir(), agent.as_deref())?;
+        let mut state = self
             .state
             .lock()
             .map_err(|_| "server state is poisoned".to_string())?;
-        let hits: Vec<&str> = locked
-            .events
-            .iter()
-            .map(String::as_str)
-            .filter(|e| e.contains(query.as_str()))
-            .collect();
-        if hits.is_empty() {
-            return Ok(format!("no session events match '{query}'"));
+        Ok(state.snapshots.entry(agent).or_insert(text).clone())
+    }
+
+    /// `memory-reflect`: deterministic proposals from a source
+    /// (issue #248). Dry run by default; `apply` writes new and
+    /// merge proposals through the memory tool semantics and
+    /// never applies a conflict.
+    fn tool_memory_reflect(&self, args: &Json) -> Result<String, String> {
+        let source = arg_str(args, "source")
+            .ok_or("memory-reflect needs a 'source' argument (\"session\" or a file path)")?;
+        let apply = arg_bool(args, "apply").unwrap_or(false);
+        let target = arg_str(args, "target").unwrap_or_else(|| "memory".to_string());
+        let file = arg_str(args, "file");
+        let text = crate::memory::reflect_source_text(&source)?;
+        let (path, budget) = crate::memory::resolve_memory_file(
+            &self.layers,
+            &self.project_dir(),
+            &target,
+            file.as_deref(),
+        )?;
+        let proposals = crate::memory::reflect_proposals(
+            &crate::memory::reflect_candidates(&text),
+            &crate::memory::kept_entries(&path),
+        );
+        if !apply {
+            return Ok(crate::memory::format_proposals(&proposals, &path));
         }
-        Ok(hits.join("\n"))
+        self.snapshot_before("memory-reflect", &path)?;
+        crate::memory::apply_proposals(&proposals, &path, budget)
     }
 
     /// `memory-search`: substring search over the Forge memory corpus
@@ -3707,7 +3799,7 @@ impl Server {
     /// The project directory for memory files: the repo scope found by
     /// walking up from the working directory, or the working directory
     /// itself when no repo scope is found. Both `memory-search` and
-    /// `memory-retain` use it, so a server run from a subdirectory
+    /// `memory` uses it, so a server run from a subdirectory
     /// reads and writes the same project `MEMORY.md`.
     fn project_dir(&self) -> PathBuf {
         self.layers
@@ -3762,74 +3854,6 @@ impl Server {
             );
         }
         files
-    }
-
-    /// `memory-retain`: append one dated bullet (`- YYYY-MM-DD:
-    /// content`) to the project `MEMORY.md`, or to an agent's
-    /// `MEMORY.md` with `agent`. The agent must exist in the repo or
-    /// user layer; the built-in bundle is read-only and never written.
-    /// Appends only: retain never rewrites, deletes, or reorders.
-    fn tool_memory_retain(&self, args: &Json) -> Result<String, String> {
-        let content =
-            arg_str(args, "content").ok_or("memory-retain needs a 'content' argument (string)")?;
-        let content = content.trim();
-        if content.is_empty() {
-            return Err("memory-retain needs a non-empty 'content' argument".to_string());
-        }
-        // One bullet, one line: a multi-line content would break the
-        // bullet shape, so line breaks become spaces.
-        let content = content.replace(['\n', '\r'], " ");
-        let target = match arg_str(args, "agent") {
-            Some(agent) => {
-                let clean = clean_name(&agent, "agent")?;
-                let rel = Path::new(&clean).join("MEMORY.md");
-                let Some(path) = self.layers.find_kind_file("agents", &rel) else {
-                    return Err(format!(
-                        "agent '{clean}' not found in any of: {}.",
-                        self.layer_dirs_desc("agents")
-                    ));
-                };
-                if self
-                    .layers
-                    .bundle
-                    .as_ref()
-                    .is_some_and(|b| path.starts_with(b.join(".agents")))
-                {
-                    return Err(format!(
-                        "agent '{clean}' only exists in the built-in bundle, which is read-only. Run inside a project that carries the agent, or add it under ~/.agents/agents/{clean}/."
-                    ));
-                }
-                path
-            }
-            None => self.project_dir().join("MEMORY.md"),
-        };
-        let bullet = format!("- {}: {content}\n", today_local());
-        self.snapshot_before("memory-retain", &target)?;
-        if !target.exists() {
-            // Only the project MEMORY.md is created, with a one-line
-            // header naming it as the project memory; an agent's
-            // MEMORY.md must already exist (find_kind_file only
-            // resolves files that are there).
-            fs::write(&target, format!("# Project memory\n\n{bullet}"))
-                .map_err(|e| format!("cannot write '{}': {e}", target.display()))?;
-        } else {
-            let mut file = fs::OpenOptions::new()
-                .append(true)
-                .open(&target)
-                .map_err(|e| format!("cannot append to '{}': {e}", target.display()))?;
-            // Keep the new bullet on its own line when the file does
-            // not already end with one.
-            let needs_newline = fs::read(&target)
-                .map(|b| !b.is_empty() && b.last() != Some(&b'\n'))
-                .unwrap_or(false);
-            if needs_newline {
-                file.write_all(b"\n")
-                    .map_err(|e| format!("cannot append to '{}': {e}", target.display()))?;
-            }
-            file.write_all(bullet.as_bytes())
-                .map_err(|e| format!("cannot append to '{}': {e}", target.display()))?;
-        }
-        Ok(format!("OK: retained in {}", target.display()))
     }
 
     /// `memory`: the only write path for curated memory. One tool,
@@ -6061,7 +6085,8 @@ const TOOL_NAMES: &[&str] = &[
     "question",
     "session-search",
     "memory-search",
-    "memory-retain",
+    "memory-snapshot",
+    "memory-reflect",
     "memory",
     "binary-overview",
     "list-strings",
@@ -6111,6 +6136,7 @@ fn tool_annotations(name: &str) -> Json {
         | "task-status"
         | "session-search"
         | "memory-search"
+        | "memory-snapshot"
         | "forge"
         | "mcp-events"
         | "mcp-resource"
@@ -6129,7 +6155,7 @@ fn tool_annotations(name: &str) -> Json {
         // Reads that reach outside this machine.
         "websearch" | "browser-read" | "browser-screenshot" => (true, false, true, true),
         // Mutations: change files or server state, undoable or bounded.
-        "write" | "edit" | "patch" | "artifact" | "plan" | "memory-retain" | "memory" | "todo"
+        "write" | "edit" | "patch" | "artifact" | "plan" | "memory" | "memory-reflect" | "todo"
         | "scaffold" | "company_import" | "issue" => (false, false, false, false),
         // Mutations that only stop something: repeating them is harmless.
         "session-interrupt" | "stop-job" => (false, false, true, false),
@@ -6146,7 +6172,7 @@ fn tool_annotations(name: &str) -> Json {
     ])
 }
 
-/// The `tools/list` payload: all 57 tools with their input schemas.
+/// The `tools/list` payload: all 58 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -6659,8 +6685,15 @@ fn tools_list() -> Json {
         ),
         tool(
             "session-search",
-            "Search this server's session history (the tool-call event log) for a query string.",
-            vec![("query", str_prop("The string to search for."))],
+            "Search persisted session records (every tool call: name, arguments, result, timestamp, session id) with SQLite FTS5, ranked by bm25. Records survive restarts. Raw records, no summarization.",
+            vec![
+                ("query", str_prop("The FTS5 query.")),
+                ("session", str_prop("Restrict to one session id.")),
+                (
+                    "max_results",
+                    int_prop("Maximum records (default 10, max 50)."),
+                ),
+            ],
             vec!["query"],
         ),
         tool(
@@ -6680,18 +6713,27 @@ fn tools_list() -> Json {
             vec!["query"],
         ),
         tool(
-            "memory-retain",
-            "Append one dated fact to memory: the project MEMORY.md by default, or an agent's MEMORY.md with agent. The entry is one bullet (- YYYY-MM-DD: content). Appends only; it never rewrites, deletes, or reorders. Never retain secrets (tokens, passwords, keys, bearer values).",
+            "memory-snapshot",
+            "The frozen curated memory for this session: project MEMORY.md, user USER.md, and one agent's MEMORY.md when agent names it. Rendered once, then identical all session. Read it at session start; mid-session writes appear next session.",
+            vec![("agent", str_prop("The agent slug to include."))],
+            vec![],
+        ),
+        tool(
+            "memory-reflect",
+            "Reflect a source into memory proposals, deterministically, no model call. Source is \"session\" (persisted records) or a file path. Dry run by default: new, merge, and conflict proposals. With apply true, new and merge write through the memory tool semantics; conflicts never apply. Never scheduled, never automatic.",
             vec![
-                ("content", str_prop("The fact to remember, as one line.")),
+                ("source", str_prop("\"session\" or a file path.")),
                 (
-                    "agent",
-                    str_prop(
-                        "The agent slug whose MEMORY.md receives the entry (default: the project MEMORY.md).",
-                    ),
+                    "apply",
+                    bool_prop("Write new and merge proposals (default false)."),
+                ),
+                ("target", str_prop("\"memory\" (default) or \"user\".")),
+                (
+                    "file",
+                    str_prop("For target memory: \"project\" (default) or an agent slug."),
                 ),
             ],
-            vec!["content"],
+            vec!["source"],
         ),
         tool(
             "memory",
@@ -7448,7 +7490,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 57 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 58 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
@@ -7457,7 +7499,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      browser-type, browser-read, browser-screenshot, browser-close, skill,\n\
      subagent, todo, question, session-search, forge, mcp-events, mcp-resource,\n\
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
-     memory-retain, memory, binary-overview, list-strings,\n\
+     memory, memory-snapshot, memory-reflect, binary-overview, list-strings,\n\
      analyze-javascript-application, issue, skills-search, security,\n\
      artcraft-open, artcraft-call, artcraft-list. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
@@ -7638,7 +7680,7 @@ mod tests {
     fn tools_carry_permission_annotations() {
         // Clients categorize permissions from annotations: reads must
         // say read-only, mutations must not, destructive tools must
-        // say so. Without these every client treats all 57 tools as
+        // say so. Without these every client treats all 58 tools as
         // writes and asks on every call.
         let list = tools_list();
         let Json::Arr(tools) = &list else {
@@ -7686,7 +7728,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 57);
+        assert_eq!(TOOL_NAMES.len(), 58);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();

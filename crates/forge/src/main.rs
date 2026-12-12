@@ -70,6 +70,7 @@ mod oauth;
 mod policy;
 mod security;
 mod service;
+mod session_store;
 mod token;
 mod upgrade;
 mod verify;
@@ -119,6 +120,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "mcp-key" => deploy::run_key(&rest),
         "config" => config::run(&rest),
         "memory" => memory::run(&rest),
+        "session-search" => run_session_search(&rest),
         "policy" => policy::run(&rest),
         "start" | "stop" | "restart" | "status" => lifecycle::run(&command, &rest),
         "upgrade" => upgrade::run(&rest),
@@ -134,6 +136,54 @@ fn run() -> Result<ExitCode, (u8, String)> {
 
 /// `forge-anything scaffold [dir] [--name <name>] [--force] [--source <dir>]`.
 /// No dir means the current directory; a dir argument is honored.
+/// `forge-anything session-search <query> [--session <id>] [--max-results N]`.
+/// Reads the persisted session records; writes none.
+fn run_session_search(args: &[String]) -> Result<ExitCode, (u8, String)> {
+    let mut query: Option<String> = None;
+    let mut session: Option<String> = None;
+    let mut max_results = 10usize;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--help" | "-h" => {
+                println!(
+                    "forge-anything session-search <query> [--session <id>] [--max-results N]"
+                );
+                return Ok(ExitCode::from(0));
+            }
+            "--session" => {
+                i += 1;
+                session = Some(take_string(args, i, "--session")?);
+            }
+            "--max-results" => {
+                i += 1;
+                max_results = take_string(args, i, "--max-results")?
+                    .parse()
+                    .map_err(|_| (1, "--max-results needs a number".to_string()))?;
+            }
+            other if !other.starts_with('-') && query.is_none() => {
+                query = Some(other.to_string());
+            }
+            other => return Err((1, format!("session-search: unknown option '{other}'"))),
+        }
+        i += 1;
+    }
+    let query = query.ok_or((1, "session-search needs a query".to_string()))?;
+    let hits =
+        session_store::search(&query, session.as_deref(), max_results).map_err(|e| (2, e))?;
+    if hits.is_empty() {
+        println!("no session records match '{query}'");
+        return Ok(ExitCode::from(0));
+    }
+    for hit in hits {
+        println!(
+            "[{} {}] {} {} -> {}",
+            hit.session_id, hit.timestamp, hit.tool, hit.arguments, hit.result
+        );
+    }
+    Ok(ExitCode::from(0))
+}
+
 fn run_scaffold(args: &[String]) -> Result<ExitCode, (u8, String)> {
     let mut target: Option<PathBuf> = None;
     let mut source: Option<PathBuf> = None;
