@@ -2,6 +2,13 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.2] - 2026-12-12
+
+### Changed
+
+- **The workdir seeds usable content.** On server start the full bundled agent set is copied into `agents/<slug>/` with `SOUL.md` and `MEMORY.md` each, so every agent is visible, editable, and carries its own writable memory. `company/COMPANY.md` and `docs/design/DESIGN.md` arrive as examples to replace with real values, and `USER.md` as a template with fields to fill. Nothing existing is overwritten.
+- **Workdir issues live in `issues/`.** No hidden `.agents/` inside the workdir; repo projects keep `.agents/issues/`.
+
 ## [4.19.1] - 2026-12-12
 
 ### Changed
