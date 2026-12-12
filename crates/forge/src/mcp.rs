@@ -202,7 +202,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 }
             }
             "--image-api-key" | "--image-api-base" | "--image-model" | "--video-api-key"
-            | "--video-api-base" | "--video-model" => {
+            | "--video-api-base" | "--video-model" | "--web-api-key" | "--web-api-base" => {
                 // The image/video media flags: a flag beats the matching
                 // environment variable, which beats the saved config
                 // (`forge-anything config set`); without any of them,
@@ -218,7 +218,9 @@ pub fn run(args: &[String]) -> ExitCode {
                         "--image-model" => media.image_model = Some(v.clone()),
                         "--video-api-key" => media.video_key = Some(v.clone()),
                         "--video-api-base" => media.video_base = Some(v.clone()),
-                        _ => media.video_model = Some(v.clone()),
+                        "--video-model" => media.video_model = Some(v.clone()),
+                        "--web-api-key" => media.web_key = Some(v.clone()),
+                        _ => media.web_base = Some(v.clone()),
                     },
                     None => {
                         eprintln!("forge-anything mcp: {flag} needs a value (see --help)");
@@ -267,6 +269,12 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             _ if arg.starts_with("--video-model=") => {
                 media.video_model = Some(arg.trim_start_matches("--video-model=").to_string());
+            }
+            _ if arg.starts_with("--web-api-key=") => {
+                media.web_key = Some(arg.trim_start_matches("--web-api-key=").to_string());
+            }
+            _ if arg.starts_with("--web-api-base=") => {
+                media.web_base = Some(arg.trim_start_matches("--web-api-base=").to_string());
             }
             _ => {
                 eprintln!("forge-anything mcp: unknown option '{arg}' (see --help)");
@@ -449,6 +457,8 @@ pub(crate) struct MediaConfig {
     pub video_key: Option<String>,
     pub video_base: Option<String>,
     pub video_model: Option<String>,
+    pub web_key: Option<String>,
+    pub web_base: Option<String>,
     /// The saved settings from `~/.config/forge-anything/config.env`,
     /// keyed by environment variable name; empty when no config file
     /// exists. Loaded once in `run()`, never re-read per call.
@@ -521,6 +531,21 @@ impl MediaConfig {
 
     pub(crate) fn video_model(&self) -> String {
         self.value(&self.video_model, "FORGE_VIDEO_MODEL", "sora-2")
+    }
+
+    /// The optional OpenAI-compatible web endpoint base for
+    /// `websearch`/`webfetch` (`{base}/search`, `{base}/web/fetch`).
+    /// Unset means the built-in paths: engine fallback scraping for
+    /// search, a direct fetch for webfetch.
+    pub(crate) fn web_base(&self) -> Option<String> {
+        crate::config::resolve(&self.web_base, "FORGE_WEB_API_BASE", &self.config)
+            .map(|b| b.trim_end_matches('/').to_string())
+    }
+
+    /// The bearer key for the web endpoint, when one is set. Optional:
+    /// a local gateway may need no key at all.
+    pub(crate) fn web_key(&self) -> Option<String> {
+        crate::config::resolve(&self.web_key, "FORGE_WEB_API_KEY", &self.config)
     }
 }
 
@@ -1974,13 +1999,31 @@ impl Server {
     // -- Web tools (through the local `curl` binary) ------------------------
 
     /// `webfetch`: fetch one URL as text. Only http(s) URLs. The body is
-    /// truncated to `max_chars` (default 20000).
+    /// truncated to `max_chars` (default 20000). When a web endpoint is
+    /// configured (`--web-api-base` / `FORGE_WEB_API_BASE` / saved
+    /// config), it posts `{base}/web/fetch` first — an
+    /// OpenAI-compatible gateway's fetch route, which typically
+    /// returns extracted markdown — and falls back to a direct fetch
+    /// when the endpoint fails.
     fn tool_webfetch(&self, args: &Json) -> Result<String, String> {
         let url = arg_str(args, "url").ok_or("webfetch needs a 'url' argument (string)")?;
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err("webfetch only fetches http(s) URLs".to_string());
         }
         let max_chars = arg_i64(args, "max_chars").unwrap_or(20000).max(0) as usize;
+        if let Some(base) = self.media.web_base() {
+            let key = self.media.web_key().unwrap_or_default();
+            let body = json::obj(vec![("url", Json::Str(url.clone()))]).to_string_compact();
+            if let Ok((resp, code, _)) = run_curl_json(&base, "web/fetch", &key, &body, 60) {
+                if (200..300).contains(&code) {
+                    if let Some(text) = parse_fetch_response(&resp) {
+                        return Ok(text.chars().take(max_chars).collect());
+                    }
+                }
+            }
+            // Endpoint configured but failed: fall through to the
+            // direct fetch rather than failing the tool.
+        }
         let (body, code) = run_curl(&["-L", "--max-filesize", "1000000", &url], 30)?;
         if code != 0 {
             return Err(format!("webfetch failed (curl exit {code}): {body}"));
@@ -1997,6 +2040,25 @@ impl Server {
     /// fail does the error say so, naming each failure.
     fn tool_websearch(&self, args: &Json) -> Result<String, String> {
         let query = arg_str(args, "query").ok_or("websearch needs a 'query' argument (string)")?;
+        // A configured web endpoint answers first; the engine chain
+        // below is the no-config default and the fallback when the
+        // endpoint fails.
+        if let Some(base) = self.media.web_base() {
+            let key = self.media.web_key().unwrap_or_default();
+            let body = json::obj(vec![
+                ("query", Json::Str(query.clone())),
+                ("limit", Json::Num(10.0)),
+            ])
+            .to_string_compact();
+            if let Ok((resp, code, _)) = run_curl_json(&base, "search", &key, &body, 60) {
+                if (200..300).contains(&code) {
+                    let results = parse_search_response(&resp);
+                    if !results.is_empty() {
+                        return Ok(results.join("\n"));
+                    }
+                }
+            }
+        }
         let q = url_encode(&query);
         let engines: [(&str, String, SearchParser); 3] = [
             (
@@ -4050,15 +4112,18 @@ fn run_curl_json(
     fs::write(&tmp, body).map_err(|e| format!("cannot write temp body: {e}"))?;
     let url = format!("{}/{}", base.trim_end_matches('/'), path);
     let data_arg = format!("@{}", tmp.display());
-    let auth = format!("Authorization: Bearer {key}");
-    let out = Command::new("curl")
-        .arg("-sS")
+    let mut cmd = Command::new("curl");
+    cmd.arg("-sS")
         .arg("--max-time")
         .arg(max_time_secs.to_string())
         .arg("-w")
-        .arg("\n%{http_code}")
-        .arg("-H")
-        .arg(auth)
+        .arg("\n%{http_code}");
+    // An empty key sends no Authorization header at all: a local web
+    // gateway may need no key, and a bare "Bearer " helps nobody.
+    if !key.is_empty() {
+        cmd.arg("-H").arg(format!("Authorization: Bearer {key}"));
+    }
+    let out = cmd
         .arg("-H")
         .arg("Content-Type: application/json")
         .arg("-d")
@@ -4274,6 +4339,75 @@ fn strip_tags(html: &str) -> String {
         }
     }
     out
+}
+
+/// Parse an OpenAI-compatible search endpoint's response into
+/// `title — url` lines. Gateways differ in shape, so accept the
+/// common ones: a top-level array, or an object carrying the list
+/// under `results`, `data`, or `items`; each item's title under
+/// `title` or `name`, its URL under `url` or `link`. A plain-text
+/// response passes through line by line.
+fn parse_search_response(resp: &str) -> Vec<String> {
+    let Ok(parsed) = json::parse(resp) else {
+        return resp
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .take(10)
+            .map(str::to_string)
+            .collect();
+    };
+    let items = match &parsed {
+        Json::Arr(items) => Some(items.clone()),
+        Json::Obj(_) => ["results", "data", "items"]
+            .iter()
+            .find_map(|k| match parsed.get(k) {
+                Some(Json::Arr(items)) => Some(items.clone()),
+                _ => None,
+            }),
+        _ => None,
+    };
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    let mut results = Vec::new();
+    for item in &items {
+        let title = item
+            .get("title")
+            .and_then(Json::as_str)
+            .or_else(|| item.get("name").and_then(Json::as_str));
+        let url = item
+            .get("url")
+            .and_then(Json::as_str)
+            .or_else(|| item.get("link").and_then(Json::as_str));
+        if let (Some(title), Some(url)) = (title, url) {
+            results.push(format!("{title} — {url}"));
+            if results.len() >= 10 {
+                break;
+            }
+        }
+    }
+    results
+}
+
+/// Parse an OpenAI-compatible fetch endpoint's response into text:
+/// `markdown`, `content`, or `text` at the top level or under
+/// `data`. A plain-text response is itself.
+fn parse_fetch_response(resp: &str) -> Option<String> {
+    let Ok(parsed) = json::parse(resp) else {
+        let text = resp.trim();
+        return (!text.is_empty()).then(|| resp.to_string());
+    };
+    for holder in [&parsed, parsed.get("data").unwrap_or(&parsed)] {
+        for key in ["markdown", "content", "text"] {
+            if let Some(text) = holder.get(key).and_then(Json::as_str) {
+                if !text.trim().is_empty() {
+                    return Some(text.to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Unescape the few HTML entities a search result title can carry.
@@ -4704,7 +4838,7 @@ impl ArtcraftSession {
             for line in reader.lines() {
                 match line {
                     Ok(text) => {
-                        if tx.send(crate::json::parse(&text)).is_err() {
+                        if tx.send(json::parse(&text)).is_err() {
                             break;
                         }
                     }
@@ -5623,7 +5757,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "webfetch",
-            "Fetch one http(s) URL as text (through the local curl binary).",
+            "Fetch one http(s) URL as text. With a web endpoint configured (--web-api-base / FORGE_WEB_API_BASE), posts {base}/web/fetch first and falls back to a direct fetch.",
             vec![
                 ("url", str_prop("The URL to fetch.")),
                 (
@@ -5635,7 +5769,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "websearch",
-            "Search the web (DuckDuckGo's HTML endpoint, through curl). Up to 10 results.",
+            "Search the web. With a web endpoint configured (--web-api-base / FORGE_WEB_API_BASE), posts {base}/search first; otherwise DuckDuckGo, Brave, then Bing. Up to 10 results.",
             vec![("query", str_prop("The search query."))],
             vec!["query"],
         ),
@@ -6570,6 +6704,13 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
                        default https://api.openai.com/v1)\n\
        --video-model <m> Model for video-generate (or FORGE_VIDEO_MODEL;\n\
                        default sora-2)\n\
+       --web-api-key <k>\n\
+                       API key for the web endpoint (or FORGE_WEB_API_KEY,\n\
+                       or the saved config; optional)\n\
+       --web-api-base <u>\n\
+                       Base URL of an OpenAI-compatible web endpoint for\n\
+                       websearch/webfetch (or FORGE_WEB_API_BASE; unset\n\
+                       means the built-in search engines and direct fetch)\n\
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
@@ -6710,6 +6851,41 @@ mod tests {
         );
         assert!(parse_brave_results("<html>captcha</html>").is_empty());
         assert!(parse_bing_results("<html>nothing</html>").is_empty());
+    }
+
+    #[test]
+    fn web_endpoint_responses_parse_tolerantly() {
+        assert_eq!(
+            parse_search_response(
+                r#"{"results":[{"title":"A","url":"https://a.example"},{"name":"B","link":"https://b.example"}]}"#
+            ),
+            vec![
+                "A — https://a.example".to_string(),
+                "B — https://b.example".to_string()
+            ]
+        );
+        assert_eq!(
+            parse_search_response(r#"[{"title":"A","url":"https://a.example"}]"#),
+            vec!["A — https://a.example".to_string()]
+        );
+        assert_eq!(
+            parse_search_response("plain line one\nplain line two"),
+            vec!["plain line one".to_string(), "plain line two".to_string()]
+        );
+        assert!(parse_search_response(r#"{"error":"nope"}"#).is_empty());
+        assert_eq!(
+            parse_fetch_response(r##"{"data":{"markdown":"# Hi"}}"##),
+            Some("# Hi".to_string())
+        );
+        assert_eq!(
+            parse_fetch_response(r#"{"content":"body"}"#),
+            Some("body".to_string())
+        );
+        assert_eq!(
+            parse_fetch_response("raw text"),
+            Some("raw text".to_string())
+        );
+        assert_eq!(parse_fetch_response(r#"{"error":"nope"}"#), None);
     }
 
     #[test]
