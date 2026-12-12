@@ -335,9 +335,10 @@ const CONFIG_HELP: &str = "forge-anything config: store CLI settings once.\n\
      \x20 unset <key>        Remove one setting\n\
      \x20 help               Show this help message\n\
      \n\
-     Settings (key, base URL, model, for each of image and video):\n\
+     Settings (key, base URL, model, for image and video; key and base URL for web):\n\
      \x20 image-api-key, image-api-base, image-model,\n\
-     \x20 video-api-key, video-api-base, video-model\n\
+     \x20 video-api-key, video-api-base, video-model,\n\
+     \x20 web-api-key, web-api-base\n\
      \n\
      Settings are stored in ~/.config/forge-anything/config.env\n\
      (mode 0600) and read by `forge-anything mcp` and\n\
