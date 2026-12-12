@@ -144,6 +144,8 @@ forge-anything mcp [OPTIONS]
 | `--video-model <m>` | `FORGE_VIDEO_MODEL`, default `sora-2` | Model for video-generate |
 | `--web-api-key <k>` | `FORGE_WEB_API_KEY` | API key for the web endpoint (optional) |
 | `--web-api-base <u>` | `FORGE_WEB_API_BASE` | Base URL of an OpenAI-compatible web endpoint for websearch/webfetch; unset means the built-in search engines and direct fetch |
+| `--web-search-model <m>` | `FORGE_WEB_SEARCH_MODEL` | Model/provider name sent to the endpoint's search route (optional) |
+| `--web-fetch-model <m>` | `FORGE_WEB_FETCH_MODEL` | Model/provider name sent to the endpoint's fetch route (optional) |
 
 The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:
 `initialize`, `ping`, `tools/list`, `tools/call` (57 tools). With
@@ -215,16 +217,18 @@ forge-anything config <action> [options]
 | --- | --- |
 | `set <key> <value>` | Store one setting |
 | `get <key>` | Show whether one setting is set (masked, never the full value) |
-| `list` | Show all eight settings (masked or not set) |
+| `list` | Show all ten settings (masked or not set) |
 | `unset <key>` | Remove one setting |
 
 Settings (key, base URL, model, for each of image and video, then
-key and base URL for the web endpoint): `image-api-key`,
-`image-api-base`, `image-model`, `video-api-key`, `video-api-base`,
-`video-model`, `web-api-key`, `web-api-base`. The web pair points
+key, base URL, and the search/fetch models for the web endpoint):
+`image-api-key`, `image-api-base`, `image-model`, `video-api-key`,
+`video-api-base`, `video-model`, `web-api-key`, `web-api-base`,
+`web-search-model`, `web-fetch-model`. The web settings point
 `websearch`/`webfetch` at an OpenAI-compatible gateway
-(`{base}/search`, `{base}/web/fetch`); unset, they use the built-in
-search engines and a direct fetch.
+(`{base}/search`, `{base}/web/fetch`); the two models are separate
+because gateways route search and fetch to different providers.
+Unset, they use the built-in search engines and a direct fetch.
 
 Settings are stored in `~/.config/forge-anything/config.env`
 (mode 0600) and read by `forge-anything mcp` and
@@ -241,6 +245,8 @@ forge-anything config set image-api-key <key>
 forge-anything config set image-base http://127.0.0.1:20128/v1
 forge-anything config set web-api-base http://127.0.0.1:20128/v1
 forge-anything config set web-api-key <key>
+forge-anything config set web-search-model <search-provider>
+forge-anything config set web-fetch-model <fetch-provider>
 forge-anything config get image-api-key
 forge-anything config list
 forge-anything config unset image-api-key

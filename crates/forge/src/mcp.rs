@@ -202,7 +202,8 @@ pub fn run(args: &[String]) -> ExitCode {
                 }
             }
             "--image-api-key" | "--image-api-base" | "--image-model" | "--video-api-key"
-            | "--video-api-base" | "--video-model" | "--web-api-key" | "--web-api-base" => {
+            | "--video-api-base" | "--video-model" | "--web-api-key" | "--web-api-base"
+            | "--web-search-model" | "--web-fetch-model" => {
                 // The image/video media flags: a flag beats the matching
                 // environment variable, which beats the saved config
                 // (`forge-anything config set`); without any of them,
@@ -220,7 +221,9 @@ pub fn run(args: &[String]) -> ExitCode {
                         "--video-api-base" => media.video_base = Some(v.clone()),
                         "--video-model" => media.video_model = Some(v.clone()),
                         "--web-api-key" => media.web_key = Some(v.clone()),
-                        _ => media.web_base = Some(v.clone()),
+                        "--web-api-base" => media.web_base = Some(v.clone()),
+                        "--web-search-model" => media.web_search_model = Some(v.clone()),
+                        _ => media.web_fetch_model = Some(v.clone()),
                     },
                     None => {
                         eprintln!("forge-anything mcp: {flag} needs a value (see --help)");
@@ -275,6 +278,14 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             _ if arg.starts_with("--web-api-base=") => {
                 media.web_base = Some(arg.trim_start_matches("--web-api-base=").to_string());
+            }
+            _ if arg.starts_with("--web-search-model=") => {
+                media.web_search_model =
+                    Some(arg.trim_start_matches("--web-search-model=").to_string());
+            }
+            _ if arg.starts_with("--web-fetch-model=") => {
+                media.web_fetch_model =
+                    Some(arg.trim_start_matches("--web-fetch-model=").to_string());
             }
             _ => {
                 eprintln!("forge-anything mcp: unknown option '{arg}' (see --help)");
@@ -459,6 +470,8 @@ pub(crate) struct MediaConfig {
     pub video_model: Option<String>,
     pub web_key: Option<String>,
     pub web_base: Option<String>,
+    pub web_search_model: Option<String>,
+    pub web_fetch_model: Option<String>,
     /// The saved settings from `~/.config/forge-anything/config.env`,
     /// keyed by environment variable name; empty when no config file
     /// exists. Loaded once in `run()`, never re-read per call.
@@ -546,6 +559,22 @@ impl MediaConfig {
     /// a local gateway may need no key at all.
     pub(crate) fn web_key(&self) -> Option<String> {
         crate::config::resolve(&self.web_key, "FORGE_WEB_API_KEY", &self.config)
+    }
+
+    /// The model/provider name the web endpoint's search route
+    /// expects in the request body, when one is set. Gateways route
+    /// by model (one provider for search, another for fetch), so the
+    /// two are configured separately; unset sends no model field.
+    pub(crate) fn web_search_model(&self) -> Option<String> {
+        crate::config::resolve(
+            &self.web_search_model,
+            "FORGE_WEB_SEARCH_MODEL",
+            &self.config,
+        )
+    }
+
+    pub(crate) fn web_fetch_model(&self) -> Option<String> {
+        crate::config::resolve(&self.web_fetch_model, "FORGE_WEB_FETCH_MODEL", &self.config)
     }
 }
 
@@ -2048,7 +2077,14 @@ impl Server {
         let max_chars = arg_i64(args, "max_chars").unwrap_or(20000).max(0) as usize;
         if let Some(base) = self.media.web_base() {
             let key = self.media.web_key().unwrap_or_default();
-            let body = json::obj(vec![("url", Json::Str(url.clone()))]).to_string_compact();
+            let mut fields = vec![
+                ("url", Json::Str(url.clone())),
+                ("format", Json::Str("markdown".to_string())),
+            ];
+            if let Some(model) = self.media.web_fetch_model() {
+                fields.push(("model", Json::Str(model)));
+            }
+            let body = json::obj(fields).to_string_compact();
             if let Ok((resp, code, _)) = run_curl_json(&base, "web/fetch", &key, &body, 60) {
                 if (200..300).contains(&code) {
                     if let Some(text) = parse_fetch_response(&resp) {
@@ -2080,11 +2116,15 @@ impl Server {
         // endpoint fails.
         if let Some(base) = self.media.web_base() {
             let key = self.media.web_key().unwrap_or_default();
-            let body = json::obj(vec![
+            let mut fields = vec![
                 ("query", Json::Str(query.clone())),
                 ("limit", Json::Num(10.0)),
-            ])
-            .to_string_compact();
+                ("max_results", Json::Num(10.0)),
+            ];
+            if let Some(model) = self.media.web_search_model() {
+                fields.push(("model", Json::Str(model)));
+            }
+            let body = json::obj(fields).to_string_compact();
             if let Ok((resp, code, _)) = run_curl_json(&base, "search", &key, &body, 60) {
                 if (200..300).contains(&code) {
                     let results = parse_search_response(&resp);
@@ -4897,6 +4937,17 @@ fn parse_fetch_response(resp: &str) -> Option<String> {
                     return Some(text.to_string());
                 }
             }
+            // Gateways that wrap the extraction: {"content":
+            // {"format": "markdown", "text": "..."}}.
+            if let Some(text) = holder
+                .get(key)
+                .and_then(|nested| nested.get("text"))
+                .and_then(Json::as_str)
+            {
+                if !text.trim().is_empty() {
+                    return Some(text.to_string());
+                }
+            }
         }
     }
     None
@@ -7313,6 +7364,12 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
                        Base URL of an OpenAI-compatible web endpoint for\n\
                        websearch/webfetch (or FORGE_WEB_API_BASE; unset\n\
                        means the built-in search engines and direct fetch)\n\
+       --web-search-model <m>\n\
+                       Model/provider name sent to the endpoint's search\n\
+                       route (or FORGE_WEB_SEARCH_MODEL; optional)\n\
+       --web-fetch-model <m>\n\
+                       Model/provider name sent to the endpoint's fetch\n\
+                       route (or FORGE_WEB_FETCH_MODEL; optional)\n\
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
@@ -7482,6 +7539,20 @@ mod tests {
         assert_eq!(
             parse_fetch_response(r#"{"content":"body"}"#),
             Some("body".to_string())
+        );
+        // Gateways that wrap the extraction, at the top level and
+        // under `data`: {"content": {"format": "markdown", "text": ...}}.
+        assert_eq!(
+            parse_fetch_response(
+                r##"{"content":{"format":"markdown","text":"# Wrapped"}}"##
+            ),
+            Some("# Wrapped".to_string())
+        );
+        assert_eq!(
+            parse_fetch_response(
+                r##"{"data":{"content":{"format":"markdown","text":"# Nested"}}}"##
+            ),
+            Some("# Nested".to_string())
         );
         assert_eq!(
             parse_fetch_response("raw text"),

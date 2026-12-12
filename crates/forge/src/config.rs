@@ -18,7 +18,7 @@
 //!
 //! - `config set <key> <value>` stores one setting.
 //! - `config get <key>` shows whether it is set (masked).
-//! - `config list` shows all eight settings (masked or not set).
+//! - `config list` shows all ten settings (masked or not set).
 //! - `config unset <key>` removes one setting.
 //!
 //! Exit 0 when the command did what it says; exit 1 on an unknown
@@ -31,10 +31,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// The eight settings, each as (CLI name, environment variable name),
+/// The ten settings, each as (CLI name, environment variable name),
 /// in the order the tools document them: key, base URL, model, for
 /// each of image and video, then key and base URL for the web tools.
-pub const SETTINGS: [(&str, &str); 8] = [
+pub const SETTINGS: [(&str, &str); 10] = [
     ("image-api-key", "FORGE_IMAGE_API_KEY"),
     ("image-api-base", "FORGE_IMAGE_API_BASE"),
     ("image-model", "FORGE_IMAGE_MODEL"),
@@ -43,10 +43,12 @@ pub const SETTINGS: [(&str, &str); 8] = [
     ("video-model", "FORGE_VIDEO_MODEL"),
     ("web-api-key", "FORGE_WEB_API_KEY"),
     ("web-api-base", "FORGE_WEB_API_BASE"),
+    ("web-search-model", "FORGE_WEB_SEARCH_MODEL"),
+    ("web-fetch-model", "FORGE_WEB_FETCH_MODEL"),
 ];
 
 /// The environment variable name for a CLI setting name, or None
-/// when the name is not one of the eight settings.
+/// when the name is not one of the ten settings.
 pub fn env_name(cli_name: &str) -> Option<&'static str> {
     SETTINGS
         .iter()
@@ -187,7 +189,7 @@ pub fn resolve(
     resolve_with(flag, std::env::var(env_name).ok(), config, env_name)
 }
 
-/// Store one setting. The key must be one of the eight settings; the
+/// Store one setting. The key must be one of the ten settings; the
 /// value must be non-empty and a single line (a stored value is one
 /// `NAME=value` line, so a newline in it would corrupt the file).
 /// The value is trimmed: a key never means to carry surrounding
@@ -331,14 +333,14 @@ const CONFIG_HELP: &str = "forge-anything config: store CLI settings once.\n\
      Actions:\n\
      \x20 set <key> <value>  Store one setting\n\
      \x20 get <key>          Show whether one setting is set (masked)\n\
-     \x20 list               Show all eight settings (masked or not set)\n\
+     \x20 list               Show all ten settings (masked or not set)\n\
      \x20 unset <key>        Remove one setting\n\
      \x20 help               Show this help message\n\
      \n\
      Settings (key, base URL, model, for image and video; key and base URL for web):\n\
      \x20 image-api-key, image-api-base, image-model,\n\
      \x20 video-api-key, video-api-base, video-model,\n\
-     \x20 web-api-key, web-api-base\n\
+     \x20 web-api-key, web-api-base, web-search-model, web-fetch-model\n\
      \n\
      Settings are stored in ~/.config/forge-anything/config.env\n\
      (mode 0600) and read by `forge-anything mcp` and\n\
@@ -372,7 +374,7 @@ mod tests {
 
     #[test]
     fn settings_map_to_the_eight_env_names() {
-        assert_eq!(SETTINGS.len(), 8);
+        assert_eq!(SETTINGS.len(), 10);
         assert_eq!(env_name("image-api-key"), Some("FORGE_IMAGE_API_KEY"));
         assert_eq!(env_name("image-api-base"), Some("FORGE_IMAGE_API_BASE"));
         assert_eq!(env_name("image-model"), Some("FORGE_IMAGE_MODEL"));
@@ -381,6 +383,8 @@ mod tests {
         assert_eq!(env_name("video-model"), Some("FORGE_VIDEO_MODEL"));
         assert_eq!(env_name("web-api-key"), Some("FORGE_WEB_API_KEY"));
         assert_eq!(env_name("web-api-base"), Some("FORGE_WEB_API_BASE"));
+        assert_eq!(env_name("web-search-model"), Some("FORGE_WEB_SEARCH_MODEL"));
+        assert_eq!(env_name("web-fetch-model"), Some("FORGE_WEB_FETCH_MODEL"));
         assert_eq!(env_name("bogus-key"), None);
         assert_eq!(env_name("FORGE_IMAGE_API_KEY"), None);
     }
