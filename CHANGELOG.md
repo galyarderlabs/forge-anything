@@ -2,6 +2,18 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.17.4] - 2026-12-12
+
+### Changed
+
+- **Tool permissions belong to your client now.** A public server no longer gates tools by default: every tool is allowed unless you write a restriction yourself in the policy file, where per-tool `allow`/`ask`/`deny` rules and the file default still work exactly as before, approval queue included. Your harness or chatbot app already owns the permission settings, and the bearer token already gates who can call; the server-side defaults only produced approval queues and tools that could not run.
+- **Every tool is labelled for client permission settings.** `tools/list` now carries the standard MCP annotations (read-only, destructive, idempotent, open-world) for all 57 tools. Clients that categorize by annotation, such as the Gemini app, previously lumped every tool under write/delete and asked on every call; read-only tools now sort into their own category, so you can always-allow reads and keep asking on writes and destructive tools, set once in the app.
+
+### Fixed
+
+- **`websearch` and `webfetch` failures say why.** When the underlying request failed, the error came back empty because curl's own message was discarded. Failures now include that message, so an SSL or network problem on the server machine is visible instead of a blank error.
+- **Role commands name Antigravity CLI.** The ceo, cfo, cmo, coo, and cto commands still told agents to run "Gemini CLI"; they now name Antigravity CLI (`agy`), the harness that actually ships.
+
 ## [4.17.3] - 2026-12-12
 
 ### Fixed
