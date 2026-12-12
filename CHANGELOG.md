@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.3] - 2026-12-13
+
+### Added
+
+- **Session start injects memory.** The plugin hook now reads the workdir `MEMORY.md` and `USER.md` and injects them full alongside the bootstrap skill, frozen at session start, in every harness. The agent begins knowing instead of having to call `memory-snapshot` itself. MCP-only clients still use the tool; the protocol has no hook.
+
 ## [4.19.2] - 2026-12-12
 
 ### Changed
