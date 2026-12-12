@@ -673,7 +673,19 @@ fn browser_runtime() -> &'static tokio::runtime::Runtime {
 /// `artcraft-call`) a PNG as base64 image content plus the text.
 enum ToolOutcome {
     Text(String),
-    Image { text: String, base64_png: String },
+    Image {
+        text: String,
+        base64_png: String,
+    },
+    /// Binary media with no dedicated MCP content block (video):
+    /// returned as an embedded resource, base64 blob + mime type,
+    /// so a remote client receives the file itself.
+    Resource {
+        text: String,
+        uri: String,
+        mime_type: String,
+        base64: String,
+    },
 }
 
 struct TodoItem {
@@ -1059,9 +1071,13 @@ impl Server {
     }
 
     /// Dispatch one tool call by name, with the full outcome: most
-    /// tools return text, but `browser-screenshot` and `artcraft-call`
-    /// also return image content. `execute` uses `call_tool` directly
-    /// and gets the text part of every tool.
+    /// tools return text, but `browser-screenshot`, `image-generate`,
+    /// and `artcraft-call` also return image content, and
+    /// `video-generate` returns the video as an embedded resource,
+    /// so a client on
+    /// another machine receives the image itself, not only a path on
+    /// the server's disk. `execute` uses `call_tool` directly and
+    /// gets the text part of every tool.
     fn call_tool_outcome(&self, name: &str, args: &Json) -> Result<ToolOutcome, String> {
         if name == "browser-screenshot" {
             // Gated like every other tool (deny / ask / allow + rate
@@ -1072,6 +1088,14 @@ impl Server {
         if name == "artcraft-call" {
             self.gate(name, args)?;
             return self.tool_artcraft_call_outcome(args);
+        }
+        if name == "image-generate" {
+            self.gate(name, args)?;
+            return self.tool_image_generate_outcome(args);
+        }
+        if name == "video-generate" {
+            self.gate(name, args)?;
+            return self.tool_video_generate_outcome(args);
         }
         self.call_tool(name, args).map(ToolOutcome::Text)
     }
@@ -1104,6 +1128,34 @@ impl Server {
                             ("type", Json::Str("image".to_string())),
                             ("data", Json::Str(base64_png)),
                             ("mimeType", Json::Str("image/png".to_string())),
+                        ]),
+                        json::obj(vec![
+                            ("type", Json::Str("text".to_string())),
+                            ("text", Json::Str(self.security.redact(&text))),
+                        ]),
+                    ]),
+                ),
+                ("isError", Json::Bool(false)),
+            ]),
+            Ok(ToolOutcome::Resource {
+                text,
+                uri,
+                mime_type,
+                base64,
+            }) => json::obj(vec![
+                (
+                    "content",
+                    Json::Arr(vec![
+                        json::obj(vec![
+                            ("type", Json::Str("resource".to_string())),
+                            (
+                                "resource",
+                                json::obj(vec![
+                                    ("uri", Json::Str(uri)),
+                                    ("mimeType", Json::Str(mime_type)),
+                                    ("blob", Json::Str(base64)),
+                                ]),
+                            ),
                         ]),
                         json::obj(vec![
                             ("type", Json::Str("text".to_string())),
@@ -2182,6 +2234,16 @@ impl Server {
         ))
     }
 
+    /// `image-generate` through `call_tool` (used by `execute`): the
+    /// text only, the saved file path.
+    fn tool_image_generate(&self, args: &Json) -> Result<String, String> {
+        Ok(match self.tool_image_generate_outcome(args)? {
+            ToolOutcome::Image { text, .. } => text,
+            ToolOutcome::Resource { text, .. } => text,
+            ToolOutcome::Text(text) => text,
+        })
+    }
+
     /// `image-generate`: generate an image from a prompt through an
     /// OpenAI-compatible images endpoint. Needs an API key, from
     /// `--image-api-key`, `FORGE_IMAGE_API_KEY` in the environment, or
@@ -2189,8 +2251,9 @@ impl Server {
     /// (and optionally `--image-api-base` / `FORGE_IMAGE_API_BASE`,
     /// default `https://api.openai.com/v1`, and `--image-model` /
     /// `FORGE_IMAGE_MODEL`, default `dall-e-3`). The image is saved to
-    /// `output` (default: a temp file) and the path is returned.
-    fn tool_image_generate(&self, args: &Json) -> Result<String, String> {
+    /// `output` (default: a temp file); the image itself returns as
+    /// image content, with the saved path as the text fallback.
+    fn tool_image_generate_outcome(&self, args: &Json) -> Result<ToolOutcome, String> {
         let prompt =
             arg_str(args, "prompt").ok_or("image-generate needs a 'prompt' argument (string)")?;
         let key = self.media.image_key()?;
@@ -2227,11 +2290,10 @@ impl Server {
             self.snapshot_before("image-generate", &output)?;
             fs::write(&output, &bytes)
                 .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
-            return Ok(format!(
-                "saved {} bytes to '{}'",
-                bytes.len(),
-                output.display()
-            ));
+            return Ok(ToolOutcome::Image {
+                text: format!("saved {} bytes to '{}'", bytes.len(), output.display()),
+                base64_png: base64_encode(&bytes),
+            });
         }
         if let Some(url) = data.get("url").and_then(Json::as_str) {
             let (body, code) = run_curl(&["-L", "--max-filesize", "20000000", url], 120)?;
@@ -2243,13 +2305,22 @@ impl Server {
             self.snapshot_before("image-generate", &output)?;
             fs::write(&output, body.as_bytes())
                 .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
-            return Ok(format!(
-                "saved {} bytes to '{}'",
-                body.len(),
-                output.display()
-            ));
+            return Ok(ToolOutcome::Image {
+                text: format!("saved {} bytes to '{}'", body.len(), output.display()),
+                base64_png: base64_encode(body.as_bytes()),
+            });
         }
         Err("image-generate: API response has neither b64_json nor url".to_string())
+    }
+
+    /// `video-generate` through `call_tool` (used by `execute`): the
+    /// text only, the saved file path.
+    fn tool_video_generate(&self, args: &Json) -> Result<String, String> {
+        Ok(match self.tool_video_generate_outcome(args)? {
+            ToolOutcome::Resource { text, .. } => text,
+            ToolOutcome::Image { text, .. } => text,
+            ToolOutcome::Text(text) => text,
+        })
     }
 
     /// `video-generate`: generate a video from a prompt through an
@@ -2260,8 +2331,11 @@ impl Server {
     /// `https://api.openai.com/v1`, and `--video-model` /
     /// `FORGE_VIDEO_MODEL`, default `sora-2`). The job is created,
     /// polled until it finishes (up to 10 minutes), and the video is
-    /// saved to `output` (default: a temp file).
-    fn tool_video_generate(&self, args: &Json) -> Result<String, String> {
+    /// saved to `output` (default: a temp file). MCP has no video
+    /// content block, so the video itself returns as an embedded
+    /// resource (base64 blob, video/mp4), with the saved path as
+    /// the text fallback.
+    fn tool_video_generate_outcome(&self, args: &Json) -> Result<ToolOutcome, String> {
         let prompt =
             arg_str(args, "prompt").ok_or("video-generate needs a 'prompt' argument (string)")?;
         let key = self.media.video_key()?;
@@ -2326,11 +2400,12 @@ impl Server {
         self.snapshot_before("video-generate", &output)?;
         fs::write(&output, &bytes)
             .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;
-        Ok(format!(
-            "saved {} bytes to '{}'",
-            bytes.len(),
-            output.display()
-        ))
+        Ok(ToolOutcome::Resource {
+            text: format!("saved {} bytes to '{}'", bytes.len(), output.display()),
+            uri: format!("file://{}", output.display()),
+            mime_type: "video/mp4".to_string(),
+            base64: base64_encode(&bytes),
+        })
     }
 
     // -- Browser tools ------------------------------------------------------
