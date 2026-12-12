@@ -295,12 +295,13 @@ pub fn forge_home_root() -> PathBuf {
 /// for this directory), `README.md`, `MEMORY.md`, `USER.md`, and
 /// `agents/`. Existing files are never overwritten. Legacy state
 /// from `~/.forge-anything` (state.db, USER.md, agents/) moves in.
-pub fn ensure_workdir(forge_home: &Path) {
+pub fn ensure_workdir(forge_home: &Path, bundle: Option<&Path>) {
     for dir in [
         "agents",
         "images",
         "videos",
         "company",
+        "issues",
         "docs/reports",
         "docs/design",
     ] {
@@ -351,12 +352,54 @@ pub fn ensure_workdir(forge_home: &Path) {
             "# Workflow\n\nIdeas to goal to ship to earn to give back. Plan, build, verify inside the goal-to-ship loop. Evidence before completion: a claim counts only with proof you can check.\n",
         ),
         ("MEMORY.md", "# Project memory\n"),
-        ("USER.md", "# User profile\n"),
+        ("USER.md", "# User profile\n\nReplace this example with the real operator.\n\n- Name: replace me\n- What to call them: replace me\n- Timezone: replace me\n- What they care about: replace me\n- Hard rules: replace me\n"),
     ];
     for (name, content) in files {
         let path = forge_home.join(name);
         if !path.exists() {
             let _ = std::fs::write(path, content);
+        }
+    }
+    // Seed usable examples, never overwriting: a company profile to
+    // rename, a design doc to fill, and the full bundled agent set
+    // copied into agents/ so every agent is visible and editable
+    // with its own SOUL.md and MEMORY.md.
+    let company = forge_home.join("company/COMPANY.md");
+    if !company.exists() {
+        let _ = std::fs::write(
+            &company,
+            "# Your Company Name\n\nReplace this example with your real company. One line: what it does, for whom.\n\n- Name: Your Company Name\n- What it sells: replace me\n- Who it serves: replace me\n- How it makes money: replace me\n- Current focus: replace me\n",
+        );
+    }
+    let design = forge_home.join("docs/design/DESIGN.md");
+    if !design.exists() {
+        let _ = std::fs::write(
+            &design,
+            "# Design\n\nReplace this example with your real design rules.\n\n- Reference: the thing new work must match.\n- Colors: one color, one meaning.\n- Type: family, sizes, weights.\n- Spacing: the scale everything uses.\n- Never: the moves that are banned here.\n",
+        );
+    }
+    if let Some(bundle) = bundle {
+        let src_agents = bundle.join(".agents/agents");
+        if let Ok(entries) = std::fs::read_dir(&src_agents) {
+            for entry in entries.flatten() {
+                if !entry.path().is_dir() {
+                    continue;
+                }
+                let dst = forge_home.join("agents").join(entry.file_name());
+                if dst.exists() {
+                    continue;
+                }
+                let _ = std::fs::create_dir_all(&dst);
+                for name in ["SOUL.md", "MEMORY.md"] {
+                    let from = entry.path().join(name);
+                    if from.is_file() {
+                        let _ = std::fs::copy(&from, dst.join(name));
+                    }
+                }
+                if !dst.join("MEMORY.md").exists() {
+                    let _ = std::fs::write(dst.join("MEMORY.md"), "# Agent memory\n");
+                }
+            }
         }
     }
 }
