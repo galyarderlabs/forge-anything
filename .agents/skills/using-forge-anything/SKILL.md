@@ -140,6 +140,10 @@ When the task is explicitly about company-building rather than product-building,
 
 Use it only when the task is genuinely about fundraising, investor communication, startup strategy, or founder-led distribution.
 
+## How Technical Output Reads
+
+Write technical output at 80% ASD-STE100, the controlled language for aircraft maintenance manuals. One idea per sentence. Short sentences. Active voice, named actor, steps as imperatives. The same word for the same thing every time. Plain words over fancy ones. Keep domain terms and code identifiers exact, and keep real uncertainty as uncertainty. This covers explanations, docs, plans, reports, error messages, and skill text. Copy meant to sound like a person follows `anti-slop-constraint` instead, which owns the full STE mode rules and the boundary between the two.
+
 ## User Instructions
 
 Instructions say WHAT, not HOW. "Add X" or "Fix Y" doesn't mean skip workflows.
