@@ -7543,9 +7543,7 @@ mod tests {
         // Gateways that wrap the extraction, at the top level and
         // under `data`: {"content": {"format": "markdown", "text": ...}}.
         assert_eq!(
-            parse_fetch_response(
-                r##"{"content":{"format":"markdown","text":"# Wrapped"}}"##
-            ),
+            parse_fetch_response(r##"{"content":{"format":"markdown","text":"# Wrapped"}}"##),
             Some("# Wrapped".to_string())
         );
         assert_eq!(
