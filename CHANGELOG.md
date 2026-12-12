@@ -2,6 +2,20 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.18.0] - 2026-12-12
+
+### Added
+
+- **Memory snapshot.** `memory-snapshot` renders the curated memory once per session (project `MEMORY.md`, user `USER.md`, one agent's `MEMORY.md` when named), with usage headers, and freezes it, so mid-session writes appear next session. CLI: `forge-anything memory snapshot [--agent <slug>]`.
+- **Persisted session search.** Every tool call is recorded (name, arguments, result, timestamp, session id) in SQLite with FTS5 at `~/.agents/state.db`. `session-search` searches across restarts, ranked, with an optional session filter. CLI: `forge-anything session-search <query>`.
+- **Memory reflect.** `memory-reflect` turns a session or a file into deterministic proposals (new, merge, conflict). Dry run by default; apply writes through the `memory` semantics; conflicts never apply. CLI: `forge-anything memory reflect --source session|<path> [--apply]`.
+- **ASD-STE100 at 80% for technical text.** The bootstrap skill and `anti-slop-constraint` now carry the controlled-language mode for docs, instructions, reports, and skill text. Human copy keeps the anti-slop rules.
+
+### Changed
+
+- **`memory-retain` removed.** Blind append broke the memory budget invariant; `memory add` is the write path. The server now carries 58 tools.
+- **Plugin upgrade skips too-old harness CLIs** with a plain reason instead of failing the whole run.
+
 ## [4.17.8] - 2026-12-12
 
 ### Fixed
