@@ -2,6 +2,13 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.0] - 2026-12-12
+
+### Changed
+
+- **The workdir is the Forge home.** `~/forge-anything` holds `AGENTS.md` rules, `README.md`, `MEMORY.md`, `USER.md`, `state.db`, and `agents/<slug>/` where each agent keeps its own `SOUL.md` and `MEMORY.md`, instead of one shared memory for everything. The layout is created on server start and never overwrites existing files; state from `~/.forge-anything` migrates in. Skills stay in `~/.agents`. `FORGE_HOME` overrides the workdir.
+- **Memory budgets rise**: project 32,000 chars, agent 16,000, user 8,000.
+
 ## [4.18.1] - 2026-12-12
 
 ### Changed
