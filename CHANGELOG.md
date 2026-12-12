@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.17.8] - 2026-12-12
+
+### Fixed
+
+- **Plugin upgrade finds harness CLIs outside PATH.** Run from a service or MCP shell, `upgrade --plugins` reported installed harnesses as missing when their CLI lives in a user bin directory the service PATH lacks (omp in `~/.bun/bin`, for example). Detection now also checks `~/.bun/bin`, `~/.local/bin`, `~/.cargo/bin`, `~/.npm-global/bin`, `~/.deno/bin`, and `~/go/bin`, and runs the resolved path.
+
 ## [4.17.7] - 2026-12-12
 
 ### Fixed
