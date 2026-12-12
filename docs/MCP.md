@@ -361,7 +361,9 @@ drive with a plain message.
   one engine outright; the chain routes around it) and `webfetch`
   fetches the URL directly. With `--web-api-base` set (below), both
   post to that OpenAI-compatible gateway first and fall back to the
-  built-in paths when it fails.
+  built-in paths when it fails. Gateways that route by model take
+  `--web-search-model` and `--web-fetch-model` separately, since the
+  search and fetch providers usually differ.
 - **Image and video need keys:** `image-generate` and `video-generate`
   call an OpenAI-compatible endpoint. Without the key the tool reports
   that it is not configured.
@@ -475,6 +477,8 @@ configured when the key is missing entirely):
 | `--video-model` | `FORGE_VIDEO_MODEL` | The model `video-generate` asks for | `sora-2` |
 | `--web-api-key` | `FORGE_WEB_API_KEY` | The key `websearch`/`webfetch` send to the web endpoint | — (optional; a local gateway may need none) |
 | `--web-api-base` | `FORGE_WEB_API_BASE` | The base URL of an OpenAI-compatible web endpoint | — (unset: built-in search engines and direct fetch) |
+| `--web-search-model` | `FORGE_WEB_SEARCH_MODEL` | Model/provider name sent in the search request body | — (optional; gateways that route by model need it) |
+| `--web-fetch-model` | `FORGE_WEB_FETCH_MODEL` | Model/provider name sent in the fetch request body | — (optional; gateways that route by model need it) |
 
 Example, pointing both tools at your own OpenAI-compatible gateway:
 
