@@ -1002,6 +1002,17 @@ fn upgrade_one_plugin(step: &PluginStep) -> bool {
     for command in &step.commands {
         let args: Vec<&str> = command.iter().map(|s| s.as_str()).collect();
         if let Err(e) = run_command(step.cli, &args) {
+            if cli_lacks_plugin_commands(&e) {
+                // An installed CLI too old to know plugin commands
+                // (codex 0.98 has no `plugin` subcommand at all) is
+                // not a failure to fix here: skip it in plain words
+                // instead of failing the whole plugin upgrade.
+                println!(
+                    "plugins: {}: skipped ({} CLI too old for plugin commands; update {} first)",
+                    step.harness, step.cli, step.cli
+                );
+                return true;
+            }
             if let Some(fallback) = &step.fallback {
                 if fallback_matches(&e, fallback.on) {
                     return run_plugin_fallback(step, fallback, &e);
@@ -1013,6 +1024,15 @@ fn upgrade_one_plugin(step: &PluginStep) -> bool {
     }
     println!("plugins: {}: updated", step.harness);
     true
+}
+
+/// Whether a CLI rejected the plugin command shape itself, the
+/// signature of a version predating plugin support, as opposed to
+/// the command running and failing.
+fn cli_lacks_plugin_commands(error: &str) -> bool {
+    error.contains("unexpected argument")
+        || error.contains("unrecognized subcommand")
+        || error.contains("unknown command")
 }
 
 /// Run a step's fallback commands. On success the harness is updated
