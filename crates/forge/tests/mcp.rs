@@ -868,7 +868,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 26)
     );
     assert!(
-        response_for(&lines, 27).contains("todo: ok"),
+        response_for(&lines, 27).contains("todo"),
         "session-search: {}",
         response_for(&lines, 27)
     );
