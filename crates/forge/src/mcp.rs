@@ -2245,7 +2245,7 @@ impl Server {
             return match find_firefox() {
                 Some(ff) => self.launch_firefox(ff, headless, timeout_secs),
                 None => Err(
-                    "browser tools need a Chrome, Chromium, Brave, or Firefox binary, and none was found (looked for google-chrome, chromium, chromium-browser, brave-browser, and firefox on PATH). Install one of them and make sure it is on PATH, then call browser-open again."
+                    "browser tools need a Chrome, Chromium, Brave, or Firefox binary, and none was found (looked for google-chrome, chromium, chromium-browser, brave-browser, brave, brave-origin, brave-origin-nightly, firefox, firefox-esr, librewolf, and waterfox on PATH). Install one of them and make sure it is on PATH, then call browser-open again."
                         .to_string(),
                 ),
             };
