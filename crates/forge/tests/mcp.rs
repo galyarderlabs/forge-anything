@@ -2092,6 +2092,10 @@ fn chrome_present() -> bool {
         "google-chrome-dev",
         "chromium",
         "chromium-browser",
+        "brave-browser",
+        "brave",
+        "brave-origin",
+        "brave-origin-nightly",
     ];
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {

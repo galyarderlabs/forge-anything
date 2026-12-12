@@ -2193,7 +2193,7 @@ impl Server {
     /// headless mode (the old `--headless` was removed from Chrome).
     fn launch_browser(&self, headless: bool, timeout_secs: u64) -> Result<BrowserSession, String> {
         let exe = find_chrome().ok_or_else(|| {
-            "browser tools need a Chrome, Chromium, or Brave binary, and none was found (looked for google-chrome, chromium, chromium-browser, and brave-browser on PATH and in /opt/google/chrome). Install one of them and make sure it is on PATH, then call browser-open again."
+            "browser tools need a Chrome, Chromium, or Brave binary, and none was found (looked for google-chrome, chromium, chromium-browser, brave-browser, brave, brave-origin, and brave-origin-nightly on PATH and in /opt/google/chrome). Install one of them and make sure it is on PATH, then call browser-open again."
                 .to_string()
         })?;
         if !headless
