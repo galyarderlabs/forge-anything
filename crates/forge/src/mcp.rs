@@ -322,11 +322,11 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
 
-    // Public mode decides the policy defaults (reads allow, mutations
-    // ask, dangerous deny). It is `--public`, or a public URL being
-    // advertised (what `deploy` passes), or HTTP bound to a
-    // non-loopback address. Local mode (stdio, or loopback HTTP) allows
-    // everything, exactly the server's behaviour before this layer.
+    // Public mode is reported by the security tool but decides no
+    // defaults: policy is opt-in through the policy file, and every
+    // tool is allowed without one. It is `--public`, or a public URL
+    // being advertised (what `deploy` passes), or HTTP bound to a
+    // non-loopback address.
     let public = public_flag || public_url.is_some() || (http && !is_loopback_host(&host));
     let (policy, policy_warnings) =
         match crate::security::Policy::load(policy_arg.as_deref(), public) {
@@ -5079,6 +5079,63 @@ pub(crate) fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
 }
 
+/// MCP tool annotations for one tool, so clients can categorize
+/// permissions themselves (read-only tools auto-allow, mutations and
+/// destructive tools ask) instead of treating every tool as a write.
+/// Permission UX belongs to the client; the server's job is to label
+/// honestly. Anything unlisted is labelled destructive and open-world,
+/// so a future tool asks until it is classified here.
+fn tool_annotations(name: &str) -> Json {
+    // (read_only, destructive, idempotent, open_world)
+    let (read_only, destructive, idempotent, open_world) = match name {
+        // Reads: local state only.
+        "list_skills"
+        | "read_skill"
+        | "read_command"
+        | "list_companies"
+        | "read_company"
+        | "read"
+        | "glob"
+        | "grep"
+        | "file-diff"
+        | "task-status"
+        | "session-search"
+        | "memory-search"
+        | "forge"
+        | "mcp-events"
+        | "mcp-resource"
+        | "machine"
+        | "skill"
+        | "subagent"
+        | "lsp"
+        | "question"
+        | "skills-search"
+        | "binary-overview"
+        | "list-strings"
+        | "analyze-javascript-application"
+        | "list-jobs"
+        | "get-job-output"
+        | "artcraft-list" => (true, false, true, false),
+        // Reads that reach outside this machine.
+        "websearch" | "browser-read" | "browser-screenshot" => (true, false, true, true),
+        // Mutations: change files or server state, undoable or bounded.
+        "write" | "edit" | "patch" | "artifact" | "plan" | "memory-retain" | "memory" | "todo"
+        | "scaffold" | "company_import" | "issue" => (false, false, false, false),
+        // Mutations that only stop something: repeating them is harmless.
+        "session-interrupt" | "stop-job" => (false, false, true, false),
+        // Destructive or arbitrary: code execution, money, arbitrary
+        // URLs, driving a browser or a GUI app as the operator, and
+        // the security control plane itself (approve/deny/undo).
+        _ => (false, true, false, true),
+    };
+    json::obj(vec![
+        ("readOnlyHint", Json::Bool(read_only)),
+        ("destructiveHint", Json::Bool(destructive)),
+        ("idempotentHint", Json::Bool(idempotent)),
+        ("openWorldHint", Json::Bool(open_world)),
+    ])
+}
+
 /// The `tools/list` payload: all 57 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
@@ -5086,6 +5143,7 @@ fn tools_list() -> Json {
             json::obj(vec![
                 ("name", Json::Str(name.to_string())),
                 ("description", Json::Str(description.to_string())),
+                ("annotations", tool_annotations(name)),
                 (
                     "inputSchema",
                     json::obj(vec![
@@ -6345,8 +6403,9 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
                         FORGE_MCP_POLICY; default\n\
                         ~/.config/forge-anything/policy.json when it\n\
                         exists, else the mode defaults)\n\
-       --public       Force public-mode policy defaults (reads allow,\n\
-                        mutations ask, dangerous deny), even over stdio\n\
+       --public       Mark the server public (reported by the security\n\
+                        tool; policy defaults allow everything either\n\
+                        way, restriction is opt-in via --policy)\n\
        --image-api-key <k>\n\
                        API key for image-generate (or FORGE_IMAGE_API_KEY,\n\
                        or the saved config)\n\
@@ -6483,6 +6542,53 @@ mod tests {
             .filter_map(Json::as_str)
             .collect();
         assert_eq!(names.as_slice(), TOOL_NAMES);
+    }
+
+    #[test]
+    fn tools_carry_permission_annotations() {
+        // Clients categorize permissions from annotations: reads must
+        // say read-only, mutations must not, destructive tools must
+        // say so. Without these every client treats all 57 tools as
+        // writes and asks on every call.
+        let list = tools_list();
+        let Json::Arr(tools) = &list else {
+            panic!("tools/list must be an array");
+        };
+        let hint = |name: &str, key: &str| -> bool {
+            tools
+                .iter()
+                .find(|t| t.get("name").and_then(Json::as_str) == Some(name))
+                .and_then(|t| t.get("annotations"))
+                .and_then(|a| a.get(key))
+                .and_then(Json::as_bool)
+                .unwrap_or_else(|| panic!("{name} carries {key}"))
+        };
+        for tool in tools {
+            let name = tool.get("name").and_then(Json::as_str).unwrap_or("?");
+            for key in [
+                "readOnlyHint",
+                "destructiveHint",
+                "idempotentHint",
+                "openWorldHint",
+            ] {
+                hint(name, key);
+            }
+        }
+        assert!(hint("read", "readOnlyHint"));
+        assert!(hint("list_skills", "readOnlyHint"));
+        assert!(hint("artcraft-list", "readOnlyHint"));
+        assert!(!hint("write", "readOnlyHint"));
+        assert!(!hint("write", "destructiveHint"));
+        assert!(!hint("memory", "readOnlyHint"));
+        assert!(hint("shell", "destructiveHint"));
+        assert!(hint("execute", "destructiveHint"));
+        assert!(hint("artcraft-call", "destructiveHint"));
+        assert!(hint("webfetch", "openWorldHint"));
+        // browser-close ends the session; it must never ride the
+        // read-only auto-allow mapping.
+        assert!(!hint("browser-close", "readOnlyHint"));
+        assert!(hint("browser-close", "destructiveHint"));
+        assert!(!hint("read", "openWorldHint"));
     }
 
     #[test]

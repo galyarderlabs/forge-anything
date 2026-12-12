@@ -210,7 +210,7 @@ fn show(explicit: &Option<String>) -> Result<ExitCode, (u8, String)> {
     if !path.is_file() {
         println!("no policy file at {}", path.display());
         println!(
-            "the mode defaults apply: local allows everything; public allows reads, asks for mutations, denies dangerous tools."
+            "no restriction applies: every tool is allowed until a policy file says otherwise."
         );
         return Ok(ExitCode::from(0));
     }

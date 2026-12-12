@@ -381,30 +381,28 @@ rate limits, and secret redaction in tool output. No outside service,
 no new dependency — the policy, the queue, and the snapshots are local
 files under `~/.config/forge-anything` (or `$XDG_CONFIG_HOME/forge-anything`).
 
-**Local vs public.** Over stdio, or HTTP bound to loopback with no
-public URL, the server allows everything — the behaviour before this
-layer existed. Public mode is `--public`, or `--public-url` present,
-or HTTP bound to a non-loopback address — and `deploy` already passes
-`--public-url`, so a deployed server is public with no extra step. In
-public mode the defaults are: reads allow; file and state mutations
-(`write`, `edit`, `patch`, `artifact`, `plan`, `memory-retain`, `memory`, `todo`,
-`scaffold`, `company_import`, `session-interrupt`) ask; dangerous
-tools (`shell`, `automation`, `execute`, `image-generate`,
-`video-generate`, `webfetch`) deny. `deny` is the hard boundary: it
-can never be approved past. `ask` is a soft gate for an
-operator-in-the-loop — in HTTP mode the bearer token is the only
-credential, so anyone holding it can approve; on a public deploy the
-dangerous tools should stay `deny` unless you deliberately relax them.
+**Policy is opt-in.** Every tool is allowed by default, over stdio
+or HTTP, local or deployed. Permission prompts belong to the client:
+the harness or chatbot app owns its read/write settings, and the
+bearer token gates who can call at all. The policy file exists for an
+operator who deliberately wants a server-side restriction on top of
+that. With no policy file, nothing is queued and nothing is denied.
+Public mode (`--public`, `--public-url` present, or HTTP bound to a
+non-loopback address) is still reported by the `security` tool, but
+it no longer changes the defaults. `deny` in a policy file is the
+hard boundary: it can never be approved past. `ask` queues the call
+for the operator; in HTTP mode the bearer token is the only
+credential, so anyone holding it can approve.
 
 **Policy file.** `~/.config/forge-anything/policy.json` when it
 exists; `--policy <file>` or `FORGE_MCP_POLICY` points at a different
 one. Shape: `{"default": "ask", "tools": {"shell": "deny"}}`. A
-missing file means the mode defaults. A present but malformed file
-fails startup (fail closed). An unknown tool name is warned and
+missing file means no restriction. A present but malformed file
+fails startup, so a typo never silently drops a written restriction. An unknown tool name is warned and
 ignored, so rules can be pre-written for tools that do not exist yet.
 The policy is read once at startup; restart the server to apply a
 change. The effective verdict is per-tool override, then the file's
-`default`, then the mode default. Manage the file with
+`default`, then allow. Manage the file with
 `forge-anything policy` instead of hand-editing it (see
 [docs/CLI.md](CLI.md)).
 
