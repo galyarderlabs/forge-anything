@@ -37,9 +37,22 @@ escape_for_json() {
     printf '%s' "$s"
 }
 
+# Memory snapshot: the workdir MEMORY.md and USER.md, injected full
+# at session start so the agent begins knowing, not searching.
+# FORGE_HOME overrides the workdir, same rule as the MCP server.
+forge_home="${FORGE_HOME:-${HOME}/forge-anything}"
+memory_context=""
+for memory_file in "MEMORY.md" "USER.md"; do
+  if [ -f "${forge_home}/${memory_file}" ]; then
+    memory_content=$(cat "${forge_home}/${memory_file}")
+    memory_escaped=$(escape_for_json "$memory_content")
+    memory_context="${memory_context}\n\n**${memory_file} (from ${forge_home}, frozen at session start; write updates through the memory tool):**\n\n${memory_escaped}"
+  fi
+done
+
 bootstrap_escaped=$(escape_for_json "$bootstrap_content")
 warning_escaped=$(escape_for_json "$warning_message")
-session_context="<EXTREMELY_IMPORTANT>\nYou have forge-anything.\n\n**Below is the full content of your 'forge-anything:using-forge-anything' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}\n\n${warning_escaped}\n</EXTREMELY_IMPORTANT>"
+session_context="<EXTREMELY_IMPORTANT>\nYou have forge-anything.\n\n**Below is the full content of your 'forge-anything:using-forge-anything' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}${memory_context}\n\n${warning_escaped}\n</EXTREMELY_IMPORTANT>"
 
 # Output context injection as JSON.
 if [ "$mode" = "antigravity" ]; then
@@ -47,7 +60,7 @@ if [ "$mode" = "antigravity" ]; then
   # No metadata field: agy panics on systemMessage.metadata and drops the
   # whole hook output. The legacy warning is Claude Code-specific, so it is
   # not part of this context.
-  antigravity_context="<EXTREMELY_IMPORTANT>\nYou have forge-anything.\n\n**Below is the full content of your 'forge-anything:using-forge-anything' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}\n</EXTREMELY_IMPORTANT>"
+  antigravity_context="<EXTREMELY_IMPORTANT>\nYou have forge-anything.\n\n**Below is the full content of your 'forge-anything:using-forge-anything' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}${memory_context}\n</EXTREMELY_IMPORTANT>"
   printf '{\n  "injectSteps": [{\n    "systemMessage": {\n      "systemMessage": "%s"\n    }\n  }]\n}\n' "$antigravity_context"
 elif [ "$mode" = "codex" ]; then
   # Codex SessionStart contract: additionalContext nested under
