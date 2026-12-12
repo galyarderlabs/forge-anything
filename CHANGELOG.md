@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.17.7] - 2026-12-12
+
+### Fixed
+
+- **Generated media reaches remote clients.** `image-generate` and `video-generate` returned only a saved file path on the server's disk, which a client on another machine cannot open. The image now returns as image content like `browser-screenshot`, and the video as an embedded resource (base64, `video/mp4`), each with the saved path as the text fallback.
+
 ## [4.17.6] - 2026-12-12
 
 ### Added
