@@ -2193,7 +2193,7 @@ impl Server {
     /// headless mode (the old `--headless` was removed from Chrome).
     fn launch_browser(&self, headless: bool, timeout_secs: u64) -> Result<BrowserSession, String> {
         let exe = find_chrome().ok_or_else(|| {
-            "browser tools need a Chrome or Chromium binary, and none was found (looked for google-chrome, chromium, and chromium-browser on PATH and in /opt/google/chrome). Install Google Chrome or Chromium and make sure it is on PATH, then call browser-open again."
+            "browser tools need a Chrome, Chromium, or Brave binary, and none was found (looked for google-chrome, chromium, chromium-browser, and brave-browser on PATH and in /opt/google/chrome). Install one of them and make sure it is on PATH, then call browser-open again."
                 .to_string()
         })?;
         if !headless
@@ -4167,6 +4167,12 @@ fn find_chrome() -> Option<PathBuf> {
         "google-chrome-dev",
         "chromium",
         "chromium-browser",
+        // Brave is Chromium under the hood and speaks the same CDP;
+        // plenty of machines have Brave and no Chrome at all.
+        "brave-browser",
+        "brave",
+        "brave-origin",
+        "brave-origin-nightly",
     ];
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
