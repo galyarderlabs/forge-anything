@@ -3955,8 +3955,23 @@ fn run_curl(args: &[&str], max_time_secs: u64) -> Result<(String, i32), String> 
     let out = cmd
         .output()
         .map_err(|e| format!("curl is not available: {e}"))?;
+    let code = out.status.code().unwrap_or(-1);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    Ok((stdout, out.status.code().unwrap_or(-1)))
+    // curl writes its own diagnosis (certificate, DNS, timeout) to
+    // stderr; without it a failure reads as a bare exit code with an
+    // empty body, which is how websearch exit 60 arrived undiagnosable.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stderr = stderr.trim();
+    let text = if code != 0 && !stderr.is_empty() {
+        if stdout.trim().is_empty() {
+            stderr.to_string()
+        } else {
+            format!("{stdout}\n{stderr}")
+        }
+    } else {
+        stdout
+    };
+    Ok((text, code))
 }
 
 /// Split curl's `-w "\n%{http_code}"` suffix off a response: (body, code).
