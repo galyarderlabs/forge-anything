@@ -1988,29 +1988,63 @@ impl Server {
         Ok(body.chars().take(max_chars).collect())
     }
 
-    /// `websearch`: search the web (DuckDuckGo's HTML endpoint). Returns
-    /// up to 10 results as `title — url` lines. Best effort: if the
-    /// endpoint changes shape or the network is blocked, the error says so.
+    /// `websearch`: search the web, trying DuckDuckGo, Brave, and Bing
+    /// in order until one answers with results. Returns up to 10
+    /// results as `title — url` lines. No API key: each engine's
+    /// public HTML results page is parsed. One engine being blocked
+    /// or unreachable from the operator's network (DuckDuckGo is, from
+    /// some) must not take the tool down with it; only when all three
+    /// fail does the error say so, naming each failure.
     fn tool_websearch(&self, args: &Json) -> Result<String, String> {
         let query = arg_str(args, "query").ok_or("websearch needs a 'query' argument (string)")?;
-        let url = format!("https://html.duckduckgo.com/html/?q={}", url_encode(&query));
-        let (body, code) = run_curl(
-            &[
-                "-L",
-                "-A",
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
-                &url,
-            ],
-            30,
-        )?;
-        if code != 0 {
-            return Err(format!("websearch failed (curl exit {code}): {body}"));
+        let q = url_encode(&query);
+        let engines: [(&str, String, SearchParser); 3] = [
+            (
+                "duckduckgo",
+                format!("https://html.duckduckgo.com/html/?q={q}"),
+                parse_ddg_results,
+            ),
+            (
+                "brave",
+                format!("https://search.brave.com/search?q={q}"),
+                parse_brave_results,
+            ),
+            (
+                "bing",
+                format!("https://www.bing.com/search?q={q}"),
+                parse_bing_results,
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, url, parse) in engines {
+            match run_curl(
+                &[
+                    "-L",
+                    "--max-time",
+                    "15",
+                    "-A",
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                    &url,
+                ],
+                20,
+            ) {
+                Ok((body, 0)) => {
+                    let results = parse(&body);
+                    if !results.is_empty() {
+                        return Ok(results.join("\n"));
+                    }
+                    failures.push(format!("{name}: no results parsed"));
+                }
+                Ok((body, code)) => {
+                    failures.push(format!("{name}: curl exit {code}: {}", body.trim()));
+                }
+                Err(e) => failures.push(format!("{name}: {e}")),
+            }
         }
-        let results = parse_ddg_results(&body);
-        if results.is_empty() {
-            return Err("websearch returned no results (the endpoint may have changed shape, or the network is blocked)".to_string());
-        }
-        Ok(results.join("\n"))
+        Err(format!(
+            "websearch failed on every engine ({})",
+            failures.join("; ")
+        ))
     }
 
     /// `image-generate`: generate an image from a prompt through an
@@ -4126,6 +4160,120 @@ fn parse_ddg_results(body: &str) -> Vec<String> {
         rest = &title_start[end_a + 4..];
     }
     results
+}
+
+/// One search engine's HTML results parser.
+type SearchParser = fn(&str) -> Vec<String>;
+
+/// Parse Brave's HTML results: each result carries a
+/// `search-snippet-title` div whose `title` attribute is the result
+/// title, preceded by a `<cite>` breadcrumb (`https://domain › path`)
+/// that reconstructs the URL. The anchor href itself is an opaque
+/// redirect token, so the breadcrumb is the honest source.
+fn parse_brave_results(body: &str) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("search-snippet-title") {
+        let after = &rest[start..];
+        let Some(title_at) = after.find("title=\"") else {
+            break;
+        };
+        let title_start = &after[title_at + "title=\"".len()..];
+        let Some(title_end) = title_start.find('"') else {
+            break;
+        };
+        let title = html_unescape(&title_start[..title_end]);
+        // The cite breadcrumb sits just before the title div.
+        let before = &rest[..start];
+        let url = before.rfind("<cite").and_then(|cite_at| {
+            let cite = &before[cite_at..];
+            let text = strip_tags(cite);
+            let text = text.trim();
+            let text = text.strip_prefix("https://").unwrap_or(text);
+            let mut parts = text.split('›').map(str::trim).filter(|p| !p.is_empty());
+            let host = parts.next()?;
+            let path: Vec<&str> = parts.collect();
+            if path.is_empty() {
+                Some(format!("https://{host}"))
+            } else {
+                Some(format!("https://{host}/{}", path.join("/")))
+            }
+        });
+        if let Some(url) = url {
+            if !title.is_empty() {
+                results.push(format!("{title} — {url}"));
+                if results.len() >= 10 {
+                    break;
+                }
+            }
+        }
+        rest = &title_start[title_end..];
+    }
+    results
+}
+
+/// Parse Bing's HTML results: `<h2><a href="...bing.com/ck/a?...&u=a1
+/// <base64url>...">title</a></h2>`, where the `u` parameter carries
+/// the real URL base64-encoded behind an `a1` prefix.
+fn parse_bing_results(body: &str) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("<h2><a ") {
+        let after = &rest[start..];
+        let Some(href_at) = after.find("href=\"") else {
+            break;
+        };
+        let href_start = &after[href_at + "href=\"".len()..];
+        let Some(href_end) = href_start.find('"') else {
+            break;
+        };
+        let href = html_unescape(&href_start[..href_end]);
+        let after_href = &href_start[href_end..];
+        let Some(gt) = after_href.find('>') else {
+            break;
+        };
+        let title_start = &after_href[gt + 1..];
+        let Some(end_a) = title_start.find("</a>") else {
+            break;
+        };
+        let title = html_unescape(strip_tags(&title_start[..end_a]).trim());
+        let url = bing_redirect_target(&href).unwrap_or(href);
+        if !title.is_empty() {
+            results.push(format!("{title} — {url}"));
+            if results.len() >= 10 {
+                break;
+            }
+        }
+        rest = &title_start[end_a + 4..];
+    }
+    results
+}
+
+/// The real URL inside a Bing `ck/a` redirect href, when present.
+fn bing_redirect_target(href: &str) -> Option<String> {
+    let u = href.split("&u=").nth(1)?.split('&').next()?;
+    let encoded = u.strip_prefix("a1").unwrap_or(u);
+    let mut padded = encoded.replace('-', "+").replace('_', "/");
+    while padded.len() % 4 != 0 {
+        padded.push('=');
+    }
+    let bytes = base64_decode(&padded).ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Remove HTML tags, keeping the text between them.
+fn strip_tags(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Unescape the few HTML entities a search result title can carry.
@@ -6542,6 +6690,26 @@ mod tests {
             .filter_map(Json::as_str)
             .collect();
         assert_eq!(names.as_slice(), TOOL_NAMES);
+    }
+
+    #[test]
+    fn search_parsers_read_each_engine() {
+        let brave = r#"<div class="result-wrapper"><a href="/go/v1/token"><cite class="x"><!--[0-->https://<!--]-->github.com <span>› galyarderlabs  › forge-anything</span></cite><div class="title search-snippet-title line-clamp-1" title="GitHub - galyarderlabs/forge-anything">GitHub - galyarderlabs/forge-anything</div></a></div>"#;
+        assert_eq!(
+            parse_brave_results(brave),
+            vec![
+                "GitHub - galyarderlabs/forge-anything — https://github.com/galyarderlabs/forge-anything"
+                    .to_string()
+            ]
+        );
+        // u=a1 + base64("https://example.com/page")
+        let bing = r#"<h2><a target="_blank" href="https://www.bing.com/ck/a?!&amp;&amp;p=abc&amp;u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS9wYWdl&amp;ntb=1" h="ID=SERP,1">Example <strong>Page</strong></a></h2>"#;
+        assert_eq!(
+            parse_bing_results(bing),
+            vec!["Example Page — https://example.com/page".to_string()]
+        );
+        assert!(parse_brave_results("<html>captcha</html>").is_empty());
+        assert!(parse_bing_results("<html>nothing</html>").is_empty());
     }
 
     #[test]
