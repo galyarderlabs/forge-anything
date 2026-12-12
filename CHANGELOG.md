@@ -2,6 +2,13 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.1] - 2026-12-12
+
+### Changed
+
+- **The workdir carries the full scaffold layout.** `~/forge-anything` now also gets `images/`, `videos/`, `company/`, `docs/reports/`, `docs/design/`, `docs/departments/` with one folder per department, and `WORKFLOW.md`, created on server start without overwriting anything.
+- **Generated media lands in the workdir.** `image-generate` defaults into `images/` and `video-generate` into `videos/` with timestamped names, instead of a temp directory. An explicit `output` still wins.
+
 ## [4.19.0] - 2026-12-12
 
 ### Changed
