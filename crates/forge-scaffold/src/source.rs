@@ -141,8 +141,14 @@ pub struct Layers {
     /// found.
     pub repo: Option<PathBuf>,
     /// The user scope: `~/.agents` (or the platform equivalent). It may
-    /// not exist on disk; callers skip missing layers.
+    /// not exist on disk; callers skip missing layers. This is the
+    /// skills.sh standard directory: skills and commands live here.
     pub user: PathBuf,
+    /// Forge's own user state: `~/.forge-anything`. Agents, `USER.md`,
+    /// and the session database live here, not in the standard
+    /// `.agents` directory. The legacy `~/.agents/agents` and
+    /// `~/.agents/USER.md` locations still read as fallback.
+    pub forge_home: PathBuf,
     /// The copy built into the binary, extracted once to its hash-keyed
     /// cache dir. `None` when extraction fails.
     pub bundle: Option<PathBuf>,
@@ -155,6 +161,12 @@ impl Layers {
         let mut dirs = Vec::new();
         if let Some(repo) = &self.repo {
             let d = repo.join(".agents").join(kind);
+            if d.is_dir() {
+                dirs.push(d);
+            }
+        }
+        if kind == "agents" {
+            let d = self.forge_home.join(kind);
             if d.is_dir() {
                 dirs.push(d);
             }
@@ -206,6 +218,7 @@ pub fn resolve_layers(explicit: Option<&Path>) -> Layers {
     Layers {
         repo,
         user: user_agents_root(),
+        forge_home: forge_home_root(),
         bundle: ensure_embedded().ok(),
     }
 }
@@ -263,6 +276,19 @@ fn home_dir() -> Option<PathBuf> {
 /// The user scope: `~/.agents` (platform home, same fallbacks as the
 /// cache root). Skills installed by `npx skills add` land here, and
 /// every harness reads them from here.
+/// Forge's own user-state directory: `~/.forge-anything`.
+pub fn forge_home_root() -> PathBuf {
+    if let Some(home) = home_dir() {
+        return home.join(".forge-anything");
+    }
+    if let Ok(local) = env::var("LOCALAPPDATA") {
+        if !local.trim().is_empty() {
+            return Path::new(&local).join(".forge-anything");
+        }
+    }
+    env::temp_dir().join(".forge-anything")
+}
+
 pub fn user_agents_root() -> PathBuf {
     if let Some(home) = home_dir() {
         return home.join(".agents");

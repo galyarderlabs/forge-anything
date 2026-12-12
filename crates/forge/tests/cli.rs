@@ -2343,14 +2343,14 @@ fn memory_cli_round_trip_works() {
         "pre-existing entry untouched: {project}"
     );
 
-    // The user target creates ~/.agents/USER.md; the agent target
+    // The user target creates ~/.forge-anything/USER.md; the agent target
     // writes that agent's file.
     let out = run_memory_cli(
         &tmp,
         &["memory", "add", "--target", "user", "cli user fact"],
     );
     assert!(out.status.success(), "memory add to user exits 0");
-    let user = fs::read_to_string(tmp.join("home").join(".agents").join("USER.md"))
+    let user = fs::read_to_string(tmp.join("home").join(".forge-anything").join("USER.md"))
         .expect("read user USER.md");
     assert!(
         user.contains("- cli user fact\n"),

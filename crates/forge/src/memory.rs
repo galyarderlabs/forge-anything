@@ -92,10 +92,28 @@ pub(crate) fn resolve_memory_file(
                 Ok((path, AGENT_MEMORY_BUDGET))
             }
         },
-        "user" => Ok((layers.user.join("USER.md"), USER_MEMORY_BUDGET)),
+        "user" => Ok((user_memory_path(layers), USER_MEMORY_BUDGET)),
         _ => Err(format!(
             "memory: unknown target '{target}' (expected \"memory\" or \"user\")"
         )),
+    }
+}
+
+/// The user-scope `USER.md`: `~/.forge-anything/USER.md`. A legacy
+/// `~/.agents/USER.md` moves over on first touch, so existing
+/// installs keep their profile and `.agents` stays standard-only.
+pub(crate) fn user_memory_path(layers: &Layers) -> PathBuf {
+    let path = layers.forge_home.join("USER.md");
+    let legacy = layers.user.join("USER.md");
+    if !path.is_file() && legacy.is_file() && fs::create_dir_all(&layers.forge_home).is_ok() {
+        let _ = fs::rename(&legacy, &path);
+    }
+    if path.is_file() {
+        path
+    } else if legacy.is_file() {
+        legacy
+    } else {
+        path
     }
 }
 
@@ -514,7 +532,7 @@ pub(crate) fn render_snapshot(
     ));
     blocks.push(render_snapshot_block(
         "USER (user profile)",
-        &layers.user.join("USER.md"),
+        &user_memory_path(layers),
         USER_MEMORY_BUDGET,
     ));
     if let Some(slug) = agent {
@@ -903,7 +921,7 @@ const MEMORY_HELP: &str = "forge-anything memory: add, patch, or remove one cura
        --target <memory|user>   Where the entry lives (default: memory).\n\
                                 memory: the project MEMORY.md, or an agent's\n\
                                 MEMORY.md with --file <slug>. user: the\n\
-                                user-scope USER.md (~/.agents/USER.md).\n\
+                                user-scope USER.md (~/.forge-anything/USER.md).\n\
        --file <project|slug>    For target memory: the project MEMORY.md\n\
                                 (default) or an agent slug.\n\
        --old-text <span>       The substring identifying the entry to patch\n\
