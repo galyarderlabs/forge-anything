@@ -228,8 +228,8 @@ on top of that set.
 
 | Tool | What it does |
 | --- | --- |
-| `webfetch` | Fetch one http(s) URL as text (through the local `curl` binary). Needs `url`. |
-| `websearch` | Search the web (DuckDuckGo's HTML endpoint, through `curl`). Up to 10 results. Needs `query`. |
+| `webfetch` | Fetch one http(s) URL as text. With a web endpoint configured, posts `{base}/web/fetch` first, else a direct fetch through `curl`. Needs `url`. |
+| `websearch` | Search the web. With a web endpoint configured, posts `{base}/search` first; otherwise DuckDuckGo, Brave, then Bing. Up to 10 results. Needs `query`. |
 | `image-generate` | Generate an image from a prompt (OpenAI-compatible images endpoint). Needs `prompt` and `FORGE_IMAGE_API_KEY` (see Image and video below). |
 | `video-generate` | Generate a video from a prompt (OpenAI-compatible videos endpoint). Needs `prompt` and `FORGE_VIDEO_API_KEY` (see Image and video below). |
 
@@ -356,9 +356,12 @@ drive with a plain message.
   its job id no longer resolves after a restart, and a job whose
   server stopped keeps running orphaned.
 - **Web tools use your own network:** `webfetch` and `websearch` shell
-  out to the local `curl` binary. `websearch` uses DuckDuckGo's HTML
-  endpoint, which some networks block with a bot challenge; when that
-  happens the tool returns a clean error saying so.
+  out to the local `curl` binary. Without a configured web endpoint,
+  `websearch` tries DuckDuckGo, Brave, then Bing (some networks block
+  one engine outright; the chain routes around it) and `webfetch`
+  fetches the URL directly. With `--web-api-base` set (below), both
+  post to that OpenAI-compatible gateway first and fall back to the
+  built-in paths when it fails.
 - **Image and video need keys:** `image-generate` and `video-generate`
   call an OpenAI-compatible endpoint. Without the key the tool reports
   that it is not configured.
@@ -447,7 +450,7 @@ value in HTTP mode. Redaction is lossy by design: reading your own
 `.env` through MCP comes back with the values hidden — read secrets
 outside MCP. Approval entries store arguments and results redacted.
 
-## Image and video
+## Image, video, and web endpoints
 
 Both tools call an OpenAI-compatible endpoint, so any provider that
 speaks that shape works — OpenAI itself, or your own gateway. Save
@@ -466,6 +469,8 @@ configured when the key is missing entirely):
 | `--video-api-key` | `FORGE_VIDEO_API_KEY` | The key `video-generate` sends | — (required; without it the tool reports not configured) |
 | `--video-api-base` | `FORGE_VIDEO_API_BASE` | The base URL `video-generate` posts to | `https://api.openai.com/v1` |
 | `--video-model` | `FORGE_VIDEO_MODEL` | The model `video-generate` asks for | `sora-2` |
+| `--web-api-key` | `FORGE_WEB_API_KEY` | The key `websearch`/`webfetch` send to the web endpoint | — (optional; a local gateway may need none) |
+| `--web-api-base` | `FORGE_WEB_API_BASE` | The base URL of an OpenAI-compatible web endpoint | — (unset: built-in search engines and direct fetch) |
 
 Example, pointing both tools at your own OpenAI-compatible gateway:
 
@@ -480,7 +485,7 @@ is accepted too: the tools strip the endpoint path they would otherwise
 append, so both forms reach the same URL.
 
 The model names above are placeholders — use whatever image/video
-model your endpoint actually serves. The same six settings also work
+model your endpoint actually serves. The same eight settings also work
 as environment variables, which is how a harness plugin's server gets
 them (a plugin launches `forge-anything mcp` with no arguments, so it
 cannot pass flags — set the variables in the shell before launching
@@ -488,13 +493,21 @@ the harness, and the server inherits them):
 
 The base URL is the whole endpoint prefix: the image tool posts to
 `{base}/images/generations`, the video tool posts to `{base}/videos`,
+`websearch` posts `{base}/search` with `{"query": ..., "limit": 10}`
+and `webfetch` posts `{base}/web/fetch` with `{"url": ...}` — the
+shape an OpenAI-compatible gateway (such as a self-hosted router
+fronting a search/scrape provider) serves. Search responses are read
+tolerantly (a bare array, or `results`/`data`/`items` of
+`{title, url}`); fetch responses from `markdown`, `content`, or
+`text`, at the top level or under `data`. When the endpoint fails,
+both tools fall back to the built-in paths instead of erroring.
 polls `{base}/videos/{job}` until it completes (up to 10 minutes),
 then downloads `{base}/videos/{job}/content`. A trailing slash on the
 base URL is tolerated. The image is saved to `output` when given, else
 a temp file; same for the video.
 
 - **Deployed server (`forge-anything deploy`):** the service reads
-  the same six settings from the saved config (`forge-anything
+  the same eight settings from the saved config (`forge-anything
   config set`), exactly like a local run — nothing is passed at
   deploy time. To change them later, set them with `config set` and
   restart the service (`forge-anything stop &&

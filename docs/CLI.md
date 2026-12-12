@@ -142,6 +142,8 @@ forge-anything mcp [OPTIONS]
 | `--video-api-key <k>` | `FORGE_VIDEO_API_KEY` | API key for video-generate |
 | `--video-api-base <u>` | `FORGE_VIDEO_API_BASE`, default `https://api.openai.com/v1` | Base URL for video-generate |
 | `--video-model <m>` | `FORGE_VIDEO_MODEL`, default `sora-2` | Model for video-generate |
+| `--web-api-key <k>` | `FORGE_WEB_API_KEY` | API key for the web endpoint (optional) |
+| `--web-api-base <u>` | `FORGE_WEB_API_BASE` | Base URL of an OpenAI-compatible web endpoint for websearch/webfetch; unset means the built-in search engines and direct fetch |
 
 The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:
 `initialize`, `ping`, `tools/list`, `tools/call` (57 tools). With
@@ -213,12 +215,16 @@ forge-anything config <action> [options]
 | --- | --- |
 | `set <key> <value>` | Store one setting |
 | `get <key>` | Show whether one setting is set (masked, never the full value) |
-| `list` | Show all six settings (masked or not set) |
+| `list` | Show all eight settings (masked or not set) |
 | `unset <key>` | Remove one setting |
 
-Settings (key, base URL, model, for each of image and video):
-`image-api-key`, `image-api-base`, `image-model`, `video-api-key`,
-`video-api-base`, `video-model`.
+Settings (key, base URL, model, for each of image and video, then
+key and base URL for the web endpoint): `image-api-key`,
+`image-api-base`, `image-model`, `video-api-key`, `video-api-base`,
+`video-model`, `web-api-key`, `web-api-base`. The web pair points
+`websearch`/`webfetch` at an OpenAI-compatible gateway
+(`{base}/search`, `{base}/web/fetch`); unset, they use the built-in
+search engines and a direct fetch.
 
 Settings are stored in `~/.config/forge-anything/config.env`
 (mode 0600) and read by `forge-anything mcp` and
@@ -233,6 +239,8 @@ the service.
 ```bash
 forge-anything config set image-api-key <key>
 forge-anything config set image-base http://127.0.0.1:20128/v1
+forge-anything config set web-api-base http://127.0.0.1:20128/v1
+forge-anything config set web-api-key <key>
 forge-anything config get image-api-key
 forge-anything config list
 forge-anything config unset image-api-key

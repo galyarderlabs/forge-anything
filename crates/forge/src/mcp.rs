@@ -202,7 +202,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 }
             }
             "--image-api-key" | "--image-api-base" | "--image-model" | "--video-api-key"
-            | "--video-api-base" | "--video-model" => {
+            | "--video-api-base" | "--video-model" | "--web-api-key" | "--web-api-base" => {
                 // The image/video media flags: a flag beats the matching
                 // environment variable, which beats the saved config
                 // (`forge-anything config set`); without any of them,
@@ -218,7 +218,9 @@ pub fn run(args: &[String]) -> ExitCode {
                         "--image-model" => media.image_model = Some(v.clone()),
                         "--video-api-key" => media.video_key = Some(v.clone()),
                         "--video-api-base" => media.video_base = Some(v.clone()),
-                        _ => media.video_model = Some(v.clone()),
+                        "--video-model" => media.video_model = Some(v.clone()),
+                        "--web-api-key" => media.web_key = Some(v.clone()),
+                        _ => media.web_base = Some(v.clone()),
                     },
                     None => {
                         eprintln!("forge-anything mcp: {flag} needs a value (see --help)");
@@ -267,6 +269,12 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             _ if arg.starts_with("--video-model=") => {
                 media.video_model = Some(arg.trim_start_matches("--video-model=").to_string());
+            }
+            _ if arg.starts_with("--web-api-key=") => {
+                media.web_key = Some(arg.trim_start_matches("--web-api-key=").to_string());
+            }
+            _ if arg.starts_with("--web-api-base=") => {
+                media.web_base = Some(arg.trim_start_matches("--web-api-base=").to_string());
             }
             _ => {
                 eprintln!("forge-anything mcp: unknown option '{arg}' (see --help)");
@@ -449,6 +457,8 @@ pub(crate) struct MediaConfig {
     pub video_key: Option<String>,
     pub video_base: Option<String>,
     pub video_model: Option<String>,
+    pub web_key: Option<String>,
+    pub web_base: Option<String>,
     /// The saved settings from `~/.config/forge-anything/config.env`,
     /// keyed by environment variable name; empty when no config file
     /// exists. Loaded once in `run()`, never re-read per call.
@@ -521,6 +531,21 @@ impl MediaConfig {
 
     pub(crate) fn video_model(&self) -> String {
         self.value(&self.video_model, "FORGE_VIDEO_MODEL", "sora-2")
+    }
+
+    /// The optional OpenAI-compatible web endpoint base for
+    /// `websearch`/`webfetch` (`{base}/search`, `{base}/web/fetch`).
+    /// Unset means the built-in paths: engine fallback scraping for
+    /// search, a direct fetch for webfetch.
+    pub(crate) fn web_base(&self) -> Option<String> {
+        crate::config::resolve(&self.web_base, "FORGE_WEB_API_BASE", &self.config)
+            .map(|b| b.trim_end_matches('/').to_string())
+    }
+
+    /// The bearer key for the web endpoint, when one is set. Optional:
+    /// a local gateway may need no key at all.
+    pub(crate) fn web_key(&self) -> Option<String> {
+        crate::config::resolve(&self.web_key, "FORGE_WEB_API_KEY", &self.config)
     }
 }
 
@@ -1974,13 +1999,31 @@ impl Server {
     // -- Web tools (through the local `curl` binary) ------------------------
 
     /// `webfetch`: fetch one URL as text. Only http(s) URLs. The body is
-    /// truncated to `max_chars` (default 20000).
+    /// truncated to `max_chars` (default 20000). When a web endpoint is
+    /// configured (`--web-api-base` / `FORGE_WEB_API_BASE` / saved
+    /// config), it posts `{base}/web/fetch` first — an
+    /// OpenAI-compatible gateway's fetch route, which typically
+    /// returns extracted markdown — and falls back to a direct fetch
+    /// when the endpoint fails.
     fn tool_webfetch(&self, args: &Json) -> Result<String, String> {
         let url = arg_str(args, "url").ok_or("webfetch needs a 'url' argument (string)")?;
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err("webfetch only fetches http(s) URLs".to_string());
         }
         let max_chars = arg_i64(args, "max_chars").unwrap_or(20000).max(0) as usize;
+        if let Some(base) = self.media.web_base() {
+            let key = self.media.web_key().unwrap_or_default();
+            let body = json::obj(vec![("url", Json::Str(url.clone()))]).to_string_compact();
+            if let Ok((resp, code, _)) = run_curl_json(&base, "web/fetch", &key, &body, 60) {
+                if (200..300).contains(&code) {
+                    if let Some(text) = parse_fetch_response(&resp) {
+                        return Ok(text.chars().take(max_chars).collect());
+                    }
+                }
+            }
+            // Endpoint configured but failed: fall through to the
+            // direct fetch rather than failing the tool.
+        }
         let (body, code) = run_curl(&["-L", "--max-filesize", "1000000", &url], 30)?;
         if code != 0 {
             return Err(format!("webfetch failed (curl exit {code}): {body}"));
@@ -1988,29 +2031,80 @@ impl Server {
         Ok(body.chars().take(max_chars).collect())
     }
 
-    /// `websearch`: search the web (DuckDuckGo's HTML endpoint). Returns
-    /// up to 10 results as `title — url` lines. Best effort: if the
-    /// endpoint changes shape or the network is blocked, the error says so.
+    /// `websearch`: search the web, trying DuckDuckGo, Brave, and Bing
+    /// in order until one answers with results. Returns up to 10
+    /// results as `title — url` lines. No API key: each engine's
+    /// public HTML results page is parsed. One engine being blocked
+    /// or unreachable from the operator's network (DuckDuckGo is, from
+    /// some) must not take the tool down with it; only when all three
+    /// fail does the error say so, naming each failure.
     fn tool_websearch(&self, args: &Json) -> Result<String, String> {
         let query = arg_str(args, "query").ok_or("websearch needs a 'query' argument (string)")?;
-        let url = format!("https://html.duckduckgo.com/html/?q={}", url_encode(&query));
-        let (body, code) = run_curl(
-            &[
-                "-L",
-                "-A",
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
-                &url,
-            ],
-            30,
-        )?;
-        if code != 0 {
-            return Err(format!("websearch failed (curl exit {code}): {body}"));
+        // A configured web endpoint answers first; the engine chain
+        // below is the no-config default and the fallback when the
+        // endpoint fails.
+        if let Some(base) = self.media.web_base() {
+            let key = self.media.web_key().unwrap_or_default();
+            let body = json::obj(vec![
+                ("query", Json::Str(query.clone())),
+                ("limit", Json::Num(10.0)),
+            ])
+            .to_string_compact();
+            if let Ok((resp, code, _)) = run_curl_json(&base, "search", &key, &body, 60) {
+                if (200..300).contains(&code) {
+                    let results = parse_search_response(&resp);
+                    if !results.is_empty() {
+                        return Ok(results.join("\n"));
+                    }
+                }
+            }
         }
-        let results = parse_ddg_results(&body);
-        if results.is_empty() {
-            return Err("websearch returned no results (the endpoint may have changed shape, or the network is blocked)".to_string());
+        let q = url_encode(&query);
+        let engines: [(&str, String, SearchParser); 3] = [
+            (
+                "duckduckgo",
+                format!("https://html.duckduckgo.com/html/?q={q}"),
+                parse_ddg_results,
+            ),
+            (
+                "brave",
+                format!("https://search.brave.com/search?q={q}"),
+                parse_brave_results,
+            ),
+            (
+                "bing",
+                format!("https://www.bing.com/search?q={q}"),
+                parse_bing_results,
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (name, url, parse) in engines {
+            match run_curl(
+                &[
+                    "-L",
+                    "-A",
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                    &url,
+                ],
+                15,
+            ) {
+                Ok((body, 0)) => {
+                    let results = parse(&body);
+                    if !results.is_empty() {
+                        return Ok(results.join("\n"));
+                    }
+                    failures.push(format!("{name}: no results parsed"));
+                }
+                Ok((body, code)) => {
+                    failures.push(format!("{name}: curl exit {code}: {}", body.trim()));
+                }
+                Err(e) => failures.push(format!("{name}: {e}")),
+            }
         }
-        Ok(results.join("\n"))
+        Err(format!(
+            "websearch failed on every engine ({})",
+            failures.join("; ")
+        ))
     }
 
     /// `image-generate`: generate an image from a prompt through an
@@ -4016,15 +4110,18 @@ fn run_curl_json(
     fs::write(&tmp, body).map_err(|e| format!("cannot write temp body: {e}"))?;
     let url = format!("{}/{}", base.trim_end_matches('/'), path);
     let data_arg = format!("@{}", tmp.display());
-    let auth = format!("Authorization: Bearer {key}");
-    let out = Command::new("curl")
-        .arg("-sS")
+    let mut cmd = Command::new("curl");
+    cmd.arg("-sS")
         .arg("--max-time")
         .arg(max_time_secs.to_string())
         .arg("-w")
-        .arg("\n%{http_code}")
-        .arg("-H")
-        .arg(auth)
+        .arg("\n%{http_code}");
+    // An empty key sends no Authorization header at all: a local web
+    // gateway may need no key, and a bare "Bearer " helps nobody.
+    if !key.is_empty() {
+        cmd.arg("-H").arg(format!("Authorization: Bearer {key}"));
+    }
+    let out = cmd
         .arg("-H")
         .arg("Content-Type: application/json")
         .arg("-d")
@@ -4126,6 +4223,189 @@ fn parse_ddg_results(body: &str) -> Vec<String> {
         rest = &title_start[end_a + 4..];
     }
     results
+}
+
+/// One search engine's HTML results parser.
+type SearchParser = fn(&str) -> Vec<String>;
+
+/// Parse Brave's HTML results: each result carries a
+/// `search-snippet-title` div whose `title` attribute is the result
+/// title, preceded by a `<cite>` breadcrumb (`https://domain › path`)
+/// that reconstructs the URL. The anchor href itself is an opaque
+/// redirect token, so the breadcrumb is the honest source.
+fn parse_brave_results(body: &str) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("search-snippet-title") {
+        let after = &rest[start..];
+        let Some(title_at) = after.find("title=\"") else {
+            break;
+        };
+        let title_start = &after[title_at + "title=\"".len()..];
+        let Some(title_end) = title_start.find('"') else {
+            break;
+        };
+        let title = html_unescape(&title_start[..title_end]);
+        // The cite breadcrumb sits just before the title div.
+        let before = &rest[..start];
+        let url = before.rfind("<cite").and_then(|cite_at| {
+            let cite = &before[cite_at..];
+            let text = strip_tags(cite);
+            let text = text.trim();
+            let text = text.strip_prefix("https://").unwrap_or(text);
+            let mut parts = text.split('›').map(str::trim).filter(|p| !p.is_empty());
+            let host = parts.next()?;
+            let path: Vec<&str> = parts.collect();
+            if path.is_empty() {
+                Some(format!("https://{host}"))
+            } else {
+                Some(format!("https://{host}/{}", path.join("/")))
+            }
+        });
+        if let Some(url) = url {
+            if !title.is_empty() {
+                results.push(format!("{title} — {url}"));
+                if results.len() >= 10 {
+                    break;
+                }
+            }
+        }
+        rest = &title_start[title_end..];
+    }
+    results
+}
+
+/// Parse Bing's HTML results: `<h2><a href="...bing.com/ck/a?...&u=a1
+/// <base64url>...">title</a></h2>`, where the `u` parameter carries
+/// the real URL base64-encoded behind an `a1` prefix.
+fn parse_bing_results(body: &str) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("<h2><a ") {
+        let after = &rest[start..];
+        let Some(href_at) = after.find("href=\"") else {
+            break;
+        };
+        let href_start = &after[href_at + "href=\"".len()..];
+        let Some(href_end) = href_start.find('"') else {
+            break;
+        };
+        let href = html_unescape(&href_start[..href_end]);
+        let after_href = &href_start[href_end..];
+        let Some(gt) = after_href.find('>') else {
+            break;
+        };
+        let title_start = &after_href[gt + 1..];
+        let Some(end_a) = title_start.find("</a>") else {
+            break;
+        };
+        let title = html_unescape(strip_tags(&title_start[..end_a]).trim());
+        let url = bing_redirect_target(&href).unwrap_or(href);
+        if !title.is_empty() {
+            results.push(format!("{title} — {url}"));
+            if results.len() >= 10 {
+                break;
+            }
+        }
+        rest = &title_start[end_a + 4..];
+    }
+    results
+}
+
+/// The real URL inside a Bing `ck/a` redirect href, when present.
+fn bing_redirect_target(href: &str) -> Option<String> {
+    let u = href.split("&u=").nth(1)?.split('&').next()?;
+    let encoded = u.strip_prefix("a1").unwrap_or(u);
+    let mut padded = encoded.replace('-', "+").replace('_', "/");
+    while padded.len() % 4 != 0 {
+        padded.push('=');
+    }
+    let bytes = base64_decode(&padded).ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Remove HTML tags, keeping the text between them.
+fn strip_tags(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Parse an OpenAI-compatible search endpoint's response into
+/// `title — url` lines. Gateways differ in shape, so accept the
+/// common ones: a top-level array, or an object carrying the list
+/// under `results`, `data`, or `items`; each item's title under
+/// `title` or `name`, its URL under `url` or `link`. A plain-text
+/// response passes through line by line.
+fn parse_search_response(resp: &str) -> Vec<String> {
+    let Ok(parsed) = json::parse(resp) else {
+        return resp
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .take(10)
+            .map(str::to_string)
+            .collect();
+    };
+    let items = match &parsed {
+        Json::Arr(items) => Some(items.clone()),
+        Json::Obj(_) => ["results", "data", "items"]
+            .iter()
+            .find_map(|k| match parsed.get(k) {
+                Some(Json::Arr(items)) => Some(items.clone()),
+                _ => None,
+            }),
+        _ => None,
+    };
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    let mut results = Vec::new();
+    for item in &items {
+        let title = item
+            .get("title")
+            .and_then(Json::as_str)
+            .or_else(|| item.get("name").and_then(Json::as_str));
+        let url = item
+            .get("url")
+            .and_then(Json::as_str)
+            .or_else(|| item.get("link").and_then(Json::as_str));
+        if let (Some(title), Some(url)) = (title, url) {
+            results.push(format!("{title} — {url}"));
+            if results.len() >= 10 {
+                break;
+            }
+        }
+    }
+    results
+}
+
+/// Parse an OpenAI-compatible fetch endpoint's response into text:
+/// `markdown`, `content`, or `text` at the top level or under
+/// `data`. A plain-text response is itself.
+fn parse_fetch_response(resp: &str) -> Option<String> {
+    let Ok(parsed) = json::parse(resp) else {
+        let text = resp.trim();
+        return (!text.is_empty()).then(|| resp.to_string());
+    };
+    for holder in [&parsed, parsed.get("data").unwrap_or(&parsed)] {
+        for key in ["markdown", "content", "text"] {
+            if let Some(text) = holder.get(key).and_then(Json::as_str) {
+                if !text.trim().is_empty() {
+                    return Some(text.to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Unescape the few HTML entities a search result title can carry.
@@ -4556,7 +4836,7 @@ impl ArtcraftSession {
             for line in reader.lines() {
                 match line {
                     Ok(text) => {
-                        if tx.send(crate::json::parse(&text)).is_err() {
+                        if tx.send(json::parse(&text)).is_err() {
                             break;
                         }
                     }
@@ -5475,7 +5755,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "webfetch",
-            "Fetch one http(s) URL as text (through the local curl binary).",
+            "Fetch one http(s) URL as text. With a web endpoint configured (--web-api-base / FORGE_WEB_API_BASE), posts {base}/web/fetch first and falls back to a direct fetch.",
             vec![
                 ("url", str_prop("The URL to fetch.")),
                 (
@@ -5487,7 +5767,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "websearch",
-            "Search the web (DuckDuckGo's HTML endpoint, through curl). Up to 10 results.",
+            "Search the web. With a web endpoint configured (--web-api-base / FORGE_WEB_API_BASE), posts {base}/search first; otherwise DuckDuckGo, Brave, then Bing. Up to 10 results.",
             vec![("query", str_prop("The search query."))],
             vec!["query"],
         ),
@@ -6422,6 +6702,13 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
                        default https://api.openai.com/v1)\n\
        --video-model <m> Model for video-generate (or FORGE_VIDEO_MODEL;\n\
                        default sora-2)\n\
+       --web-api-key <k>\n\
+                       API key for the web endpoint (or FORGE_WEB_API_KEY,\n\
+                       or the saved config; optional)\n\
+       --web-api-base <u>\n\
+                       Base URL of an OpenAI-compatible web endpoint for\n\
+                       websearch/webfetch (or FORGE_WEB_API_BASE; unset\n\
+                       means the built-in search engines and direct fetch)\n\
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
@@ -6542,6 +6829,61 @@ mod tests {
             .filter_map(Json::as_str)
             .collect();
         assert_eq!(names.as_slice(), TOOL_NAMES);
+    }
+
+    #[test]
+    fn search_parsers_read_each_engine() {
+        let brave = r#"<div class="result-wrapper"><a href="/go/v1/token"><cite class="x"><!--[0-->https://<!--]-->github.com <span>› galyarderlabs  › forge-anything</span></cite><div class="title search-snippet-title line-clamp-1" title="GitHub - galyarderlabs/forge-anything">GitHub - galyarderlabs/forge-anything</div></a></div>"#;
+        assert_eq!(
+            parse_brave_results(brave),
+            vec![
+                "GitHub - galyarderlabs/forge-anything — https://github.com/galyarderlabs/forge-anything"
+                    .to_string()
+            ]
+        );
+        // u=a1 + base64("https://example.com/page")
+        let bing = r#"<h2><a target="_blank" href="https://www.bing.com/ck/a?!&amp;&amp;p=abc&amp;u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS9wYWdl&amp;ntb=1" h="ID=SERP,1">Example <strong>Page</strong></a></h2>"#;
+        assert_eq!(
+            parse_bing_results(bing),
+            vec!["Example Page — https://example.com/page".to_string()]
+        );
+        assert!(parse_brave_results("<html>captcha</html>").is_empty());
+        assert!(parse_bing_results("<html>nothing</html>").is_empty());
+    }
+
+    #[test]
+    fn web_endpoint_responses_parse_tolerantly() {
+        assert_eq!(
+            parse_search_response(
+                r#"{"results":[{"title":"A","url":"https://a.example"},{"name":"B","link":"https://b.example"}]}"#
+            ),
+            vec![
+                "A — https://a.example".to_string(),
+                "B — https://b.example".to_string()
+            ]
+        );
+        assert_eq!(
+            parse_search_response(r#"[{"title":"A","url":"https://a.example"}]"#),
+            vec!["A — https://a.example".to_string()]
+        );
+        assert_eq!(
+            parse_search_response("plain line one\nplain line two"),
+            vec!["plain line one".to_string(), "plain line two".to_string()]
+        );
+        assert!(parse_search_response(r#"{"error":"nope"}"#).is_empty());
+        assert_eq!(
+            parse_fetch_response(r##"{"data":{"markdown":"# Hi"}}"##),
+            Some("# Hi".to_string())
+        );
+        assert_eq!(
+            parse_fetch_response(r#"{"content":"body"}"#),
+            Some("body".to_string())
+        );
+        assert_eq!(
+            parse_fetch_response("raw text"),
+            Some("raw text".to_string())
+        );
+        assert_eq!(parse_fetch_response(r#"{"error":"nope"}"#), None);
     }
 
     #[test]
