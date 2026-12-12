@@ -264,7 +264,7 @@ on top of that set.
 | `memory-search` | Search the Forge memory corpus (project `MEMORY.md`, agent `MEMORY.md` files, department READMEs, then the user scope, then the built-in bundle) for a literal string. One matching line per result, as `path:line: text`. Needs `query`. |
 | `memory-retain` | Append one dated bullet (`- YYYY-MM-DD: content`) to the project `MEMORY.md`, or to an agent's `MEMORY.md` with `agent`. Appends only. Needs `content`. |
 | `memory` | The only write path for curated memory: add, patch, or remove one entry in the project `MEMORY.md` (target `memory`, default), an agent's `MEMORY.md` (target `memory` with `file` <slug>), or the user-scope `USER.md` (target `user`). An entry is one bullet line. Add rejects an exact duplicate and errors when the file budget is exceeded (project 8,000 chars, agent 4,000, user 2,000); patch and remove match one entry by a unique substring. Needs `target`, `action`. |
-| `browser-open` | Open an http(s) URL in the browser (a system Chrome/Chromium over CDP, headless by default). One browser, one page per server process; a new call reuses the page when the headless setting matches. Needs `url`. |
+| `browser-open` | Open an http(s) URL in the browser (a system Chrome/Chromium/Brave over CDP, or Firefox over WebDriver BiDi when no Chromium-family binary exists; headless by default). One browser, one page per server process; a new call reuses the page when the headless setting matches. Needs `url`. |
 | `browser-click` | Click the element matching a CSS selector, or `text=...` for the deepest element whose visible text contains it. Needs `selector`. |
 | `browser-type` | Type text into the element matching a CSS selector (or `text=...`); clears the field first unless `clear` is false, presses Enter after typing when `press_enter` is true. Needs `selector`, `text`. |
 | `browser-read` | Read the open page's visible text (not raw HTML), with its title and URL. `selector` defaults to `body`. |
@@ -362,11 +362,15 @@ drive with a plain message.
 - **Image and video need keys:** `image-generate` and `video-generate`
   call an OpenAI-compatible endpoint. Without the key the tool reports
   that it is not configured.
-- **Browser tools need Chrome:** `browser-open`, `browser-click`,
+- **Browser tools need a browser:** `browser-open`, `browser-click`,
   `browser-type`, `browser-read`, `browser-screenshot`, and
-  `browser-close` drive a system Chrome/Chromium over CDP
-  (chromiumoxide, headless by default). Without a Chrome/Chromium
-  binary on PATH they error in plain words naming what is missing.
+  `browser-close` drive a system browser, headless by default: the
+  Chromium family (Chrome/Chromium/Brave) over CDP through
+  chromiumoxide, or the Firefox family (Firefox/LibreWolf/Waterfox)
+  over WebDriver BiDi when no Chromium-family binary exists. The
+  Firefox session runs on a fresh temp profile, never your own.
+  Without any of those binaries on PATH they error in plain words
+  naming what is missing.
   One browser, one page per server process; the screenshot comes back
   as image content plus the saved file path in text.
 - **Resources:** besides the tools, the server serves

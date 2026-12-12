@@ -16,6 +16,10 @@ forge-scaffold = { path = "../forge-scaffold" }
 # system Chrome/Chromium over CDP. chromiumoxide is pinned exactly; the
 # lockfile pins tokio and futures too. No Node, no Playwright, no service.
 chromiumoxide = "=0.9.1"
+# Firefox-family browser tools: WebDriver BiDi over a websocket.
+# async-tungstenite is already in the tree through chromiumoxide;
+# pinned exactly like it. Plain ws:// to localhost, no TLS features.
+async-tungstenite = { version = "=0.32.1", features = ["tokio-runtime"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
 futures = "0.3"# Binary inspect tools (binary-overview, list-strings): parse
 # ELF/PE/Mach-O and list strings. goblin is pinned exactly,

@@ -2240,7 +2240,7 @@ fn mcp_browser_tools_work() {
             response_for(&open_lines, 2)
         );
         assert!(
-            response_for(&open_lines, 2).contains("need a Chrome, Chromium, or Brave binary"),
+            response_for(&open_lines, 2).contains("need a Chrome, Chromium, Brave, or Firefox binary"),
             "browser-open without Chrome names what is missing: {}",
             response_for(&open_lines, 2)
         );
