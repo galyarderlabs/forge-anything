@@ -25,6 +25,9 @@ futures = "0.3"# Binary inspect tools (binary-overview, list-strings): parse
 # ELF/PE/Mach-O and list strings. goblin is pinned exactly,
 # pure Rust, no decompiler, no external service.
 goblin = "=0.10.7"
+# Session records (session-search, memory-reflect): SQLite with FTS5,
+# vendored, no system library and no server. Pinned exactly.
+rusqlite = { version = "=0.34.0", features = ["bundled"] }
 
 [profile.release]
 opt-level = "s"

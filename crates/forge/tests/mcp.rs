@@ -196,7 +196,9 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "question",
         "session-search",
         "memory-search",
-        "memory-retain",
+        "memory-snapshot",
+        "memory-reflect",
+        "memory",
         "binary-overview",
         "list-strings",
         "analyze-javascript-application",
@@ -911,7 +913,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 57"),
+        response_for(&lines, 33).contains("tools: 58"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -1673,12 +1675,13 @@ fn mcp_memory_tools_work() {
         tool_call(7, "memory-search", "{\"query\":\"ZEBRA\",\"case_insensitive\":true}"),
         tool_call(8, "memory-search", "{}"),
         tool_call(9, "memory-search", "{\"query\":\"nonsense-zzz-no-match\"}"),
-        tool_call(10, "memory-retain", "{}"),
-        tool_call(11, "memory-retain", "{\"content\":\"retained zebra fact\"}"),
+        tool_call(10, "memory-reflect", "{}"),
+        tool_call(11, "memory", "{\"target\":\"memory\",\"action\":\"add\",\"file\":\"memory-test-agent\",\"content\":\"retained zebra fact\"}"),
         tool_call(12, "memory-search", "{\"query\":\"retained zebra fact\"}"),
-        tool_call(13, "memory-retain", "{\"content\":\"agent zebra fact\",\"agent\":\"memory-test-agent\"}"),
-        tool_call(14, "memory-retain", "{\"content\":\"x\",\"agent\":\"no-such-agent\"}"),
-        tool_call(15, "memory-retain", "{\"content\":\"x\",\"agent\":\"forge-ceo\"}"),
+        tool_call(13, "memory-snapshot", "{\"agent\":\"memory-test-agent\"}"),
+        tool_call(14, "memory", "{\"target\":\"memory\",\"action\":\"add\",\"file\":\"no-such-agent\",\"content\":\"x\"}"),
+        tool_call(15, "memory", "{\"target\":\"memory\",\"action\":\"add\",\"file\":\"forge-ceo\",\"content\":\"x\"}"),
+        tool_call(16, "session-search", "{\"query\":\"retained zebra\"}"),
     ];
     let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
     let lines = run_session_cwd_env(
@@ -1769,19 +1772,14 @@ fn mcp_memory_tools_work() {
     );
     assert!(
         response_for(&lines, 10).contains("\"isError\":true"),
-        "memory-retain without content errors: {}",
+        "memory-reflect without source errors: {}",
         response_for(&lines, 10)
     );
 
-    // Retain appends to the project file, and a second search finds it.
+    // Memory add writes to the agent file, and a second search finds it.
     assert!(
-        response_for(&lines, 11).contains("OK: retained in"),
-        "memory-retain ok: {}",
-        response_for(&lines, 11)
-    );
-    assert!(
-        response_for(&lines, 11).contains("MEMORY.md"),
-        "memory-retain names the file: {}",
+        response_for(&lines, 11).contains("added"),
+        "memory add ok: {}",
         response_for(&lines, 11)
     );
     assert!(
@@ -1789,31 +1787,30 @@ fn mcp_memory_tools_work() {
         "second search finds the retained line: {}",
         response_for(&lines, 12)
     );
-    let today = today_yyyymmdd();
-    let project_after =
-        fs::read_to_string(tmp.join("MEMORY.md")).expect("read project MEMORY.md after retain");
+    let agent_after =
+        fs::read_to_string(agent_dir.join("MEMORY.md")).expect("read agent MEMORY.md after add");
     assert!(
-        project_after.contains(&format!("- {today}: retained zebra fact")),
-        "project MEMORY.md gains the dated bullet: {}",
-        &project_after[project_after.len().saturating_sub(200)..]
-    );
-    assert!(
-        project_after.contains("zebra crossing notes for the memory test"),
-        "retain appends, it does not rewrite: {}",
-        &project_after[project_after.len().saturating_sub(200)..]
+        agent_after.contains("- retained zebra fact"),
+        "agent MEMORY.md gains the bullet: {agent_after}"
     );
 
-    // Retain with a known agent appends to that agent's file.
+    // The snapshot renders the curated files with usage headers.
     assert!(
-        response_for(&lines, 13).contains("OK: retained in"),
-        "memory-retain with agent ok: {}",
+        response_for(&lines, 13).contains("MEMORY (project notes)"),
+        "snapshot has the project block: {}",
         response_for(&lines, 13)
     );
-    let agent_after =
-        fs::read_to_string(agent_dir.join("MEMORY.md")).expect("read agent MEMORY.md after retain");
     assert!(
-        agent_after.contains(&format!("- {today}: agent zebra fact")),
-        "agent MEMORY.md gains the dated bullet: {agent_after}"
+        response_for(&lines, 13).contains("retained zebra fact"),
+        "snapshot has the agent entry: {}",
+        response_for(&lines, 13)
+    );
+
+    // Session records persist and FTS finds the earlier call.
+    assert!(
+        response_for(&lines, 16).contains("retained zebra"),
+        "session-search finds the persisted record: {}",
+        response_for(&lines, 16)
     );
 
     // Unknown agent errors; an agent that only exists in the
@@ -1848,7 +1845,7 @@ fn mcp_memory_tools_work() {
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
         tool_call(2, "memory-search", "{\"query\":\"zebra crossing notes for the memory test\"}"),
         tool_call(3, "memory-search", "{\"query\":\"Department zebra note for the memory test\"}"),
-        tool_call(4, "memory-retain", "{\"content\":\"subdir zebra fact\"}"),
+        tool_call(4, "memory", "{\"target\":\"memory\",\"action\":\"add\",\"file\":\"memory-test-agent\",\"content\":\"subdir zebra fact\"}"),
     ];
     let sub_refs: Vec<&str> = sub_requests.iter().map(String::as_str).collect();
     let sub_lines = run_session_cwd_env(
@@ -1871,16 +1868,15 @@ fn mcp_memory_tools_work() {
         sub_lines.join("\n")
     );
     assert!(
-        response_for(&sub_lines, 4).contains("OK: retained in"),
-        "retain from a subdirectory ok: {}",
+        response_for(&sub_lines, 4).contains("added"),
+        "memory add from a subdirectory ok: {}",
         response_for(&sub_lines, 4)
     );
-    let project_after_sub = fs::read_to_string(tmp.join("MEMORY.md"))
-        .expect("read repo-root MEMORY.md after subdir retain");
+    let agent_after_sub = fs::read_to_string(agent_dir.join("MEMORY.md"))
+        .expect("read agent MEMORY.md after subdir add");
     assert!(
-        project_after_sub.contains(&format!("- {today}: subdir zebra fact")),
-        "retain from a subdirectory writes to the repo-root MEMORY.md: {}",
-        &project_after_sub[project_after_sub.len().saturating_sub(200)..]
+        agent_after_sub.contains("- subdir zebra fact"),
+        "add from a subdirectory writes to the repo agent file: {agent_after_sub}"
     );
     assert!(
         !sub.join("MEMORY.md").exists(),
@@ -3113,7 +3109,7 @@ fn mcp_security_model_opt_in_policy() {
     );
     // The tool count is 57.
     assert!(
-        response_for(&lines, 19).contains("tools: 57"),
+        response_for(&lines, 19).contains("tools: 58"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );

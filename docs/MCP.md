@@ -262,7 +262,8 @@ on top of that set.
 | `list-jobs` | List the background jobs (recent and running): one line per job with its id, status, label, command, elapsed seconds, and log path. |
 | `stop-job` | Stop a running background job by id (kills the shell process; its log stays readable with `get-job-output`). Needs `job_id`. |
 | `memory-search` | Search the Forge memory corpus (project `MEMORY.md`, agent `MEMORY.md` files, department READMEs, then the user scope, then the built-in bundle) for a literal string. One matching line per result, as `path:line: text`. Needs `query`. |
-| `memory-retain` | Append one dated bullet (`- YYYY-MM-DD: content`) to the project `MEMORY.md`, or to an agent's `MEMORY.md` with `agent`. Appends only. Needs `content`. |
+| `memory-snapshot` | The frozen curated memory for this session: project `MEMORY.md`, user `USER.md`, and one agent's `MEMORY.md` with `agent`. Rendered once, then identical all session. |
+| `memory-reflect` | Reflect a source (`session` or a file path) into deterministic memory proposals. Dry run by default; `apply` writes new and merge through the `memory` semantics, conflicts never apply. Needs `source`. |
 | `memory` | The only write path for curated memory: add, patch, or remove one entry in the project `MEMORY.md` (target `memory`, default), an agent's `MEMORY.md` (target `memory` with `file` <slug>), or the user-scope `USER.md` (target `user`). An entry is one bullet line. Add rejects an exact duplicate and errors when the file budget is exceeded (project 8,000 chars, agent 4,000, user 2,000); patch and remove match one entry by a unique substring. Needs `target`, `action`. |
 | `browser-open` | Open an http(s) URL in the browser (a system Chrome/Chromium/Brave over CDP, or Firefox over WebDriver BiDi when no Chromium-family binary exists; headless by default). One browser, one page per server process; a new call reuses the page when the headless setting matches. Needs `url`. |
 | `browser-click` | Click the element matching a CSS selector, or `text=...` for the deepest element whose visible text contains it. Needs `selector`. |
@@ -427,7 +428,7 @@ approvals expire after 1 hour. A nested call inside an approved
 smuggle a denied tool.
 
 **Undo.** Before `write`, `edit`, `patch`, `artifact`, `plan`,
-`memory-retain`, `memory`, and `image-generate`/`video-generate` (when their
+`memory`, `memory-snapshot`, `memory-reflect`, and `image-generate`/`video-generate` (when their
 output file already exists) write, the server snapshots the target
 file's current bytes — or an "absent" marker — under
 `~/.config/forge-anything/snapshots/` (directory 0700, files 0600;

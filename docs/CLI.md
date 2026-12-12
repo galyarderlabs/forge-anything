@@ -15,7 +15,8 @@ forge-anything <command> [options]
 | `mcp` | Run the Forge Anything MCP server |
 | `deploy` | Put the MCP server on the internet |
 | `mcp-key` | Show, create, rotate, or delete the MCP bearer token |
-| `memory` | Add, patch, or remove one curated memory entry |
+| `memory` | Add, patch, or remove one curated memory entry; render the snapshot; reflect a source |
+| `session-search` | Search persisted session records (SQLite FTS5) |
 | `policy` | Show or change the security policy file |
 | `start` | Start the deployed MCP server and tunnel |
 | `stop` | Stop the deployed MCP server and tunnel |
@@ -148,7 +149,7 @@ forge-anything mcp [OPTIONS]
 | `--web-fetch-model <m>` | `FORGE_WEB_FETCH_MODEL` | Model/provider name sent to the endpoint's fetch route (optional) |
 
 The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:
-`initialize`, `ping`, `tools/list`, `tools/call` (57 tools). With
+`initialize`, `ping`, `tools/list`, `tools/call` (58 tools). With
 `--http` the same JSON-RPC is served at POST `/mcp` (GET `/health`
 answers without a token). See [docs/MCP.md](MCP.md) for the tool
 list, the image and video settings, and the security model.
@@ -401,6 +402,9 @@ for curated memory.
 
 ```bash
 forge-anything memory <add|patch|remove> --target memory|user [--file project|<agent-slug>] [--old-text <span>] <content>
+forge-anything memory snapshot [--agent <slug>]
+forge-anything memory reflect --source session|<path> [--apply]
+forge-anything session-search <query> [--session <id>] [--max-results N]
 ```
 
 | Action | What it does |
@@ -551,7 +555,7 @@ minimal Lean Dev Shop example is written), `company-import` (1 agent,
 
 With `--http` (8 checks): `version`, `scaffold`, `gitkeep`,
 `http-health` (GET /health with no token), `http-tools-list` (POST
-/mcp `tools/list` returns 57 tools), `company-package`,
+/mcp `tools/list` returns 58 tools), `company-package`,
 `http-company-import` (POST /mcp `company_import` into a second
 project), `http-company-read` (`list_companies` and `read_company`
 over HTTP). The server starts on 127.0.0.1 with an ephemeral port
