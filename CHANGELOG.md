@@ -2,6 +2,18 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.17.5] - 2026-12-12
+
+### Added
+
+- **Browser tools drive Firefox too.** The six browser tools previously only spoke CDP, so they only worked with the Chromium family. Firefox dropped CDP; its protocol is WebDriver BiDi. When no Chromium-family binary exists, `browser-open` now launches a Firefox-family browser (Firefox, Firefox ESR, LibreWolf, Waterfox) headless on an isolated temp profile, never your own, and drives it over one BiDi websocket. Same tools, same result shapes.
+- **Optional OpenAI-compatible web endpoint.** `websearch` and `webfetch` can now call your own gateway: set `web-api-base` (and `web-api-key` when it needs one) with `forge-anything config set`, the `--web-api-base`/`--web-api-key` flags, or `FORGE_WEB_API_BASE`/`FORGE_WEB_API_KEY`, the same way image and video endpoints are configured. Search posts to `{base}/search`, fetch to `{base}/web/fetch`. Nothing is hardcoded; without a base the tools use the built-in engines and direct fetch, and an endpoint failure falls back to them.
+
+### Fixed
+
+- **Browser tools find Brave.** The browser lookup only knew Chrome and Chromium names, so a machine with only Brave reported no browser. It now also finds `brave-browser`, `brave`, `brave-origin`, and `brave-origin-nightly`.
+- **`websearch` survives one engine being unreachable.** It previously depended on DuckDuckGo alone; where that network path is blocked, every search failed. It now tries DuckDuckGo, Brave, then Bing, first with parsed results wins, and names each failure when all three fail.
+
 ## [4.17.4] - 2026-12-12
 
 ### Changed
