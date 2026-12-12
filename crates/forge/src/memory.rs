@@ -34,13 +34,13 @@ use std::process::ExitCode;
 
 /// Proposed default budget for the project `MEMORY.md`, in
 /// characters.
-pub(crate) const PROJECT_MEMORY_BUDGET: usize = 8_000;
+pub(crate) const PROJECT_MEMORY_BUDGET: usize = 32_000;
 /// Proposed default budget for one agent's `MEMORY.md`, in
 /// characters.
-pub(crate) const AGENT_MEMORY_BUDGET: usize = 4_000;
+pub(crate) const AGENT_MEMORY_BUDGET: usize = 16_000;
 /// Proposed default budget for the user-scope `USER.md`, in
 /// characters.
-pub(crate) const USER_MEMORY_BUDGET: usize = 2_000;
+pub(crate) const USER_MEMORY_BUDGET: usize = 8_000;
 
 /// The project directory for memory files: the repo scope found by
 /// walking up from the working directory, or the working directory
@@ -1002,13 +1002,13 @@ mod tests {
     #[test]
     fn add_over_budget_errors_with_exact_numbers() {
         let path = temp_file("over");
-        // 7,990 chars of file, then a 20-char bullet: over 8,000.
-        let filler = "x".repeat(7_990);
+        // 31,990 chars of file, then a 20-char bullet: over 32,000.
+        let filler = "x".repeat(31_990);
         write(&path, &filler);
         let err = memory_add(&path, PROJECT_MEMORY_BUDGET, "twenty chars of text")
             .expect_err("over-budget add must fail");
         assert!(
-            err.contains("7990/8000"),
+            err.contains("31990/32000"),
             "error names the current usage: {err}"
         );
         assert!(
@@ -1022,12 +1022,12 @@ mod tests {
     #[test]
     fn add_to_an_over_budget_file_errors_until_under_budget() {
         let path = temp_file("grandfather");
-        let over = "y".repeat(9_000);
+        let over = "y".repeat(33_000);
         write(&path, &over);
         let err = memory_add(&path, PROJECT_MEMORY_BUDGET, "one more fact")
             .expect_err("add to an over-budget file must fail");
         assert!(
-            err.contains("9000/8000"),
+            err.contains("33000/32000"),
             "grandfather error names usage: {err}"
         );
         let _ = fs::remove_file(&path);
@@ -1084,7 +1084,7 @@ mod tests {
     #[test]
     fn patch_over_budget_errors_with_exact_numbers() {
         let path = temp_file("patch-over");
-        let filler = "x".repeat(7_990);
+        let filler = "x".repeat(31_990);
         write(&path, &format!("{filler}\n- short\n"));
         let err = memory_patch(
             &path,
