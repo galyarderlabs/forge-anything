@@ -2288,6 +2288,19 @@ impl Server {
     /// `FORGE_IMAGE_MODEL`, default `dall-e-3`). The image is saved to
     /// `output` (default: a temp file); the image itself returns as
     /// image content, with the saved path as the text fallback.
+    /// Default media output: the workdir's `images/` or `videos/`
+    /// folder, timestamped, so generated media lands in the normal
+    /// workdir layout instead of a temp directory.
+    fn media_output(&self, folder: &str, prefix: &str, ext: &str) -> PathBuf {
+        let dir = self.layers.forge_home.join(folder);
+        let _ = fs::create_dir_all(&dir);
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        dir.join(format!("{prefix}-{epoch}.{ext}"))
+    }
+
     fn tool_image_generate_outcome(&self, args: &Json) -> Result<ToolOutcome, String> {
         let prompt =
             arg_str(args, "prompt").ok_or("image-generate needs a 'prompt' argument (string)")?;
@@ -2319,7 +2332,7 @@ impl Server {
             .ok_or("image-generate: API response has no data[0]")?;
         let output = arg_str(args, "output")
             .map(|o| absolutize(&o))
-            .unwrap_or_else(|| temp_file("forge-image", "png"));
+            .unwrap_or_else(|| self.media_output("images", "forge-image", "png"));
         if let Some(b64) = data.get("b64_json").and_then(Json::as_str) {
             let bytes = base64_decode(b64)?;
             self.snapshot_before("image-generate", &output)?;
@@ -2431,7 +2444,7 @@ impl Server {
         }
         let output = arg_str(args, "output")
             .map(|o| absolutize(&o))
-            .unwrap_or_else(|| temp_file("forge-video", "mp4"));
+            .unwrap_or_else(|| self.media_output("videos", "forge-video", "mp4"));
         self.snapshot_before("video-generate", &output)?;
         fs::write(&output, &bytes)
             .map_err(|e| format!("cannot write '{}': {e}", output.display()))?;

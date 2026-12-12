@@ -296,7 +296,24 @@ pub fn forge_home_root() -> PathBuf {
 /// `agents/`. Existing files are never overwritten. Legacy state
 /// from `~/.forge-anything` (state.db, USER.md, agents/) moves in.
 pub fn ensure_workdir(forge_home: &Path) {
-    let _ = std::fs::create_dir_all(forge_home.join("agents"));
+    for dir in [
+        "agents",
+        "images",
+        "videos",
+        "company",
+        "docs/reports",
+        "docs/design",
+    ] {
+        let _ = std::fs::create_dir_all(forge_home.join(dir));
+    }
+    for dept in crate::curated::DEPARTMENTS {
+        let dir = forge_home.join("docs/departments").join(dept);
+        let _ = std::fs::create_dir_all(&dir);
+        let readme = dir.join("README.md");
+        if !readme.exists() {
+            let _ = std::fs::write(&readme, format!("# {dept}\n"));
+        }
+    }
     if let Some(home) = home_dir() {
         let legacy = home.join(".forge-anything");
         if legacy != forge_home && legacy.is_dir() {
@@ -320,14 +337,18 @@ pub fn ensure_workdir(forge_home: &Path) {
             }
         }
     }
-    let files: [(&str, &str); 4] = [
+    let files: [(&str, &str); 5] = [
         (
             "AGENTS.md",
-            "# AGENTS.md: the Forge workdir\n\nThis directory is the Forge Anything home. Rules:\n\n- `MEMORY.md` is the shared project memory. `USER.md` is the operator profile.\n- `agents/<slug>/` holds one agent: `SOUL.md` (who it is) and `MEMORY.md` (its own memory, never shared).\n- `state.db` is the session database. Do not edit it by hand.\n- Skills live in `~/.agents/skills`, the standard directory, not here.\n- Write memory through the `memory` tool so budgets and snapshots hold.\n",
+            "# AGENTS.md: the Forge workdir\n\nThis directory is the Forge Anything home. Rules:\n\n- `MEMORY.md` is the shared project memory. `USER.md` is the operator profile.\n- `agents/<slug>/` holds one agent: `SOUL.md` (who it is) and `MEMORY.md` (its own memory, never shared).\n- `state.db` is the session database. Do not edit it by hand.\n- Skills live in `~/.agents/skills`, the standard directory, not here.\n- Generated images go to `images/`, videos to `videos/`, reports to `docs/reports/`, department work to `docs/departments/`.\n- Write memory through the `memory` tool so budgets and snapshots hold.\n",
         ),
         (
             "README.md",
             "# Forge Anything workdir\n\nThe visible home of your Forge system: rules in `AGENTS.md`, shared memory in `MEMORY.md`, your profile in `USER.md`, one folder per agent under `agents/`, and the session database `state.db`. Skills stay in `~/.agents/skills`.\n",
+        ),
+        (
+            "WORKFLOW.md",
+            "# Workflow\n\nIdeas to goal to ship to earn to give back. Plan, build, verify inside the goal-to-ship loop. Evidence before completion: a claim counts only with proof you can check.\n",
         ),
         ("MEMORY.md", "# Project memory\n"),
         ("USER.md", "# User profile\n"),
