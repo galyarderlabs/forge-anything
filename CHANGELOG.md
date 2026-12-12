@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.18.1] - 2026-12-12
+
+### Changed
+
+- **Forge user state moves to `~/.forge-anything`.** `.agents` is the skills.sh standard directory, so skills and commands stay there, while Forge's own state (user-layer agents, `USER.md`, the session database) moves out. Legacy `~/.agents/agents` still reads as fallback; `USER.md` and `state.db` migrate on first touch.
+
 ## [4.18.0] - 2026-12-12
 
 ### Added
