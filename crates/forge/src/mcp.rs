@@ -585,15 +585,50 @@ impl Default for State {
     }
 }
 
-/// One browser session per MCP server process, one page: the launched
-/// Chrome (chromiumoxide `Browser`) plus the page it opened, and the
-/// headless setting it launched with (a new `browser-open` reuses the
-/// page only when the setting matches).
-struct BrowserSession {
-    browser: Browser,
-    page: Option<Page>,
-    headless: bool,
+/// One browser session per MCP server process, one page. Two
+/// engines: the Chromium family (Chrome/Chromium/Brave) driven over
+/// CDP through chromiumoxide, and the Firefox family driven over
+/// WebDriver BiDi. The headless setting it launched with rides along
+/// (a new `browser-open` reuses the page only when it matches).
+enum BrowserSession {
+    Chrome {
+        browser: Browser,
+        page: Option<Page>,
+        headless: bool,
+    },
+    Firefox(Box<FirefoxSession>),
 }
+
+impl BrowserSession {
+    fn headless(&self) -> bool {
+        match self {
+            BrowserSession::Chrome { headless, .. } => *headless,
+            BrowserSession::Firefox(ff) => ff.headless,
+        }
+    }
+
+    fn has_page(&self) -> bool {
+        match self {
+            BrowserSession::Chrome { page, .. } => page.is_some(),
+            BrowserSession::Firefox(ff) => ff.context.is_some(),
+        }
+    }
+}
+
+/// A Firefox-family session: the launched process (isolated profile),
+/// the BiDi websocket, and the one browsing context. The socket sits
+/// behind a tokio mutex so tool calls can clone the handle out of the
+/// server state lock, like the Chrome page clone.
+struct FirefoxSession {
+    child: Child,
+    profile: PathBuf,
+    ws: Arc<tokio::sync::Mutex<FirefoxWs>>,
+    context: Option<String>,
+    headless: bool,
+    next_id: Arc<std::sync::atomic::AtomicU64>,
+}
+
+type FirefoxWs = async_tungstenite::WebSocketStream<async_tungstenite::tokio::ConnectStream>;
 
 /// The one shared tokio runtime the browser tools run on, built once
 /// per process. The MCP server itself is synchronous, so every browser
@@ -2260,13 +2295,15 @@ impl Server {
 
     // -- Browser tools ------------------------------------------------------
     //
-    // Drive a system Chrome/Chromium over CDP through chromiumoxide
-    // (one browser, one page per server process). The MCP server is
+    // Drive a system browser, one page per server process: the
+    // Chromium family (Chrome/Chromium/Brave) over CDP through
+    // chromiumoxide, or the Firefox family over WebDriver BiDi when
+    // no Chromium-family binary exists. The MCP server is
     // synchronous, so each tool runs its async work on the one shared
     // tokio runtime (`browser_runtime`) with a wall-clock timeout, and
     // never holds the state lock while browser work runs. When no
-    // Chrome/Chromium binary is found, every browser tool errors in
-    // plain words naming what is missing and how to install it; nothing
+    // browser binary is found, every browser tool errors in plain
+    // words naming what is missing and how to install it; nothing
     // here installs a browser.
 
     /// The open page, cloned out of the session. Errors when no page
@@ -2276,20 +2313,19 @@ impl Server {
             .state
             .lock()
             .map_err(|_| "server state is poisoned".to_string())?;
-        match locked.browser.as_ref().and_then(|s| s.page.clone()) {
-            Some(page) => Ok(page),
-            None => Err(format!("{tool}: no page is open (call browser-open first)")),
+        match locked.browser.as_ref() {
+            Some(BrowserSession::Chrome {
+                page: Some(page), ..
+            }) => Ok(page.clone()),
+            _ => Err(format!("{tool}: no page is open (call browser-open first)")),
         }
     }
 
-    /// Launch a fresh Chrome and return the session (no page yet).
-    /// `headless=false` needs a display; headless uses Chrome's new
+    /// Launch a fresh browser and return the session (no page yet):
+    /// Chromium family first, Firefox family when none exists.
+    /// `headless=false` needs a display; Chrome headless uses the new
     /// headless mode (the old `--headless` was removed from Chrome).
     fn launch_browser(&self, headless: bool, timeout_secs: u64) -> Result<BrowserSession, String> {
-        let exe = find_chrome().ok_or_else(|| {
-            "browser tools need a Chrome or Chromium binary, and none was found (looked for google-chrome, chromium, and chromium-browser on PATH and in /opt/google/chrome). Install Google Chrome or Chromium and make sure it is on PATH, then call browser-open again."
-                .to_string()
-        })?;
         if !headless
             && std::env::var_os("DISPLAY").is_none()
             && std::env::var_os("WAYLAND_DISPLAY").is_none()
@@ -2299,6 +2335,15 @@ impl Server {
                     .to_string(),
             );
         }
+        let Some(exe) = find_chrome() else {
+            return match find_firefox() {
+                Some(ff) => self.launch_firefox(ff, headless, timeout_secs),
+                None => Err(
+                    "browser tools need a Chrome, Chromium, Brave, or Firefox binary, and none was found (looked for google-chrome, chromium, chromium-browser, brave-browser, brave, brave-origin, brave-origin-nightly, firefox, firefox-esr, librewolf, and waterfox on PATH). Install one of them and make sure it is on PATH, then call browser-open again."
+                        .to_string(),
+                ),
+            };
+        };
         let mut builder = BrowserConfig::builder()
             .chrome_executable(exe)
             .request_timeout(Duration::from_secs(timeout_secs));
@@ -2329,7 +2374,7 @@ impl Server {
                 }
             }
         });
-        Ok(BrowserSession {
+        Ok(BrowserSession::Chrome {
             browser,
             page: None,
             headless,
@@ -2368,9 +2413,12 @@ impl Server {
             locked
                 .browser
                 .as_ref()
-                .is_some_and(|s| s.headless == headless && s.page.is_some())
+                .is_some_and(|s| s.headless() == headless && s.has_page())
         };
         if reuse {
+            if let Some(ff) = self.firefox_handle() {
+                return self.firefox_navigate(&ff, &url, &wait_until, timeout);
+            }
             let page = self.open_page("browser-open")?;
             return self.navigate_page(&page, &url, &wait_until, timeout);
         }
@@ -2381,19 +2429,30 @@ impl Server {
                 .map_err(|_| "server state is poisoned".to_string())?;
             locked.browser.take()
         };
-        if let Some(mut session) = old {
-            let _ = run_browser(timeout, "browser-open: close the old browser", async {
-                session
-                    .browser
-                    .close()
-                    .await
-                    .map_err(|e| format!("browser-open: cannot close the old browser: {e}"))
-            });
+        if let Some(session) = old {
+            let _ = self.close_session(session, timeout);
         }
         let mut session = self.launch_browser(headless, timeout)?;
+        if matches!(session, BrowserSession::Firefox(_)) {
+            // Park the session first so the navigate path can clone
+            // its handle out of state like every other tool.
+            {
+                let mut locked = self
+                    .state
+                    .lock()
+                    .map_err(|_| "server state is poisoned".to_string())?;
+                locked.browser = Some(session);
+            }
+            let ff = self
+                .firefox_handle()
+                .ok_or("browser-open: Firefox session lost".to_string())?;
+            return self.firefox_navigate(&ff, &url, &wait_until, timeout);
+        }
+        let BrowserSession::Chrome { browser, .. } = &mut session else {
+            unreachable!("Firefox handled above");
+        };
         let page = run_browser(timeout, "browser-open: cannot open a page", async {
-            session
-                .browser
+            browser
                 .new_page(url.as_str())
                 .await
                 .map_err(|e| format!("browser-open: cannot open a page: {e}"))
@@ -2405,7 +2464,9 @@ impl Server {
                 .state
                 .lock()
                 .map_err(|_| "server state is poisoned".to_string())?;
-            session.page = Some(page);
+            if let BrowserSession::Chrome { page: slot, .. } = &mut session {
+                *slot = Some(page);
+            }
             locked.browser = Some(session);
         }
         Ok(format!(
@@ -2515,6 +2576,9 @@ impl Server {
         let selector = arg_str(args, "selector")
             .ok_or("browser-click needs a 'selector' argument (string)")?;
         let timeout = arg_i64(args, "timeout").unwrap_or(10).clamp(1, 30) as u64;
+        if let Some(ff) = self.firefox_handle() {
+            return self.firefox_click(&ff, &selector, timeout);
+        }
         let page = self.open_page("browser-click")?;
         let element = run_browser(
             timeout,
@@ -2551,6 +2615,9 @@ impl Server {
         let press_enter = arg_bool(args, "press_enter").unwrap_or(false);
         let clear = arg_bool(args, "clear").unwrap_or(true);
         let timeout = arg_i64(args, "timeout").unwrap_or(10).clamp(1, 30) as u64;
+        if let Some(ff) = self.firefox_handle() {
+            return self.firefox_type(&ff, &selector, &text, clear, press_enter, timeout);
+        }
         let page = self.open_page("browser-type")?;
         let element = run_browser(
             timeout,
@@ -2594,6 +2661,9 @@ impl Server {
     fn tool_browser_read(&self, args: &Json) -> Result<String, String> {
         let selector = arg_str(args, "selector").unwrap_or_else(|| "body".to_string());
         let max_chars = arg_i64(args, "max_chars").unwrap_or(20000).clamp(1, 50000) as usize;
+        if let Some(ff) = self.firefox_handle() {
+            return self.firefox_read(&ff, &selector, max_chars);
+        }
         let page = self.open_page("browser-read")?;
         let (title, url, text) = run_browser(30, "browser-read: cannot read the page", async {
             let title = page
@@ -2638,6 +2708,14 @@ impl Server {
 
     fn browser_screenshot_png(&self, args: &Json) -> Result<(String, String), String> {
         let full_page = arg_bool(args, "full_page").unwrap_or(false);
+        if let Some(ff) = self.firefox_handle() {
+            let png = self.firefox_screenshot(&ff, full_page)?;
+            let path = temp_file("forge-screenshot", "png");
+            fs::write(&path, &png)
+                .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+            let text = format!("saved {} bytes to '{}'", png.len(), path.display());
+            return Ok((text, base64_encode(&png)));
+        }
         let page = self.open_page("browser-screenshot")?;
         let png = run_browser(30, "browser-screenshot: cannot capture the page", async {
             page.screenshot(ScreenshotParams::builder().full_page(full_page).build())
@@ -2660,18 +2738,434 @@ impl Server {
                 .map_err(|_| "server state is poisoned".to_string())?;
             locked.browser.take()
         };
-        let Some(mut session) = session else {
+        let Some(session) = session else {
             return Err("browser-close: no browser is open".to_string());
         };
-        run_browser(10, "browser-close: cannot close the browser", async {
-            session
-                .browser
-                .close()
-                .await
-                .map_err(|e| format!("browser-close: cannot close the browser: {e}"))?;
-            Ok(())
-        })?;
+        self.close_session(session, 10)?;
         Ok("OK: browser closed".to_string())
+    }
+
+    // -- Firefox driver (WebDriver BiDi) -----------------------------------
+    //
+    // Firefox dropped CDP; its automation protocol is WebDriver BiDi:
+    // launch with `--remote-debugging-port`, speak JSON over one
+    // websocket. Same six tools, same result shapes as the Chromium
+    // path. The profile is a fresh temp directory per session, so the
+    // operator's own Firefox is never touched.
+
+    /// Close either engine's session. Firefox also loses its temp
+    /// profile; the process is killed whether or not `session.end`
+    /// answers.
+    fn close_session(&self, session: BrowserSession, timeout: u64) -> Result<(), String> {
+        match session {
+            BrowserSession::Chrome { mut browser, .. } => {
+                run_browser(timeout, "browser-close: cannot close the browser", async {
+                    browser
+                        .close()
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| format!("browser-close: cannot close the browser: {e}"))
+                })
+            }
+            BrowserSession::Firefox(mut ff) => {
+                let ws = ff.ws.clone();
+                let next_id = ff.next_id.clone();
+                let _ = run_browser(timeout, "browser-close: cannot close the browser", async {
+                    let _ = bidi_call(&ws, &next_id, "session.end", json::obj(vec![])).await;
+                    Ok::<(), String>(())
+                });
+                // Best-effort cleanup: the session is already
+                // unreachable, so a failed kill or profile removal
+                // changes nothing the caller can act on.
+                let _ = ff.child.kill();
+                let _ = ff.child.wait();
+                let _ = fs::remove_dir_all(&ff.profile);
+                Ok(())
+            }
+        }
+    }
+
+    /// The Firefox handle cloned out of state, when the open session
+    /// is Firefox with a page. `None` means the Chromium path (or no
+    /// session, which the Chromium path errors on in plain words).
+    fn firefox_handle(&self) -> Option<FirefoxHandle> {
+        let locked = self.state.lock().ok()?;
+        match locked.browser.as_ref() {
+            Some(BrowserSession::Firefox(ff)) => ff.context.as_ref().map(|context| FirefoxHandle {
+                ws: ff.ws.clone(),
+                context: context.clone(),
+                next_id: ff.next_id.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Launch Firefox with BiDi on a free localhost port and an
+    /// isolated temp profile, create the session, and take its first
+    /// browsing context.
+    fn launch_firefox(
+        &self,
+        exe: PathBuf,
+        headless: bool,
+        timeout_secs: u64,
+    ) -> Result<BrowserSession, String> {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .map(|a| a.port())
+            .map_err(|e| format!("browser-open: cannot pick a port for Firefox: {e}"))?;
+        let profile = temp_file("forge-firefox-profile", "dir");
+        fs::create_dir_all(&profile)
+            .map_err(|e| format!("browser-open: cannot create the Firefox profile: {e}"))?;
+        let mut cmd = Command::new(&exe);
+        cmd.arg("--no-remote")
+            .arg("--profile")
+            .arg(&profile)
+            .arg(format!("--remote-debugging-port={port}"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if headless {
+            cmd.arg("--headless");
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("browser-open: Firefox failed to start: {e}"))?;
+        let next_id = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let connected = run_browser(timeout_secs, "browser-open: Firefox failed to start", {
+            let next_id = next_id.clone();
+            async move {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+                let ws = loop {
+                    match async_tungstenite::tokio::connect_async(format!(
+                        "ws://127.0.0.1:{port}/session"
+                    ))
+                    .await
+                    {
+                        Ok((ws, _)) => break ws,
+                        Err(e) => {
+                            if tokio::time::Instant::now() >= deadline {
+                                return Err(format!(
+                                    "browser-open: Firefox BiDi endpoint never answered: {e}"
+                                ));
+                            }
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                        }
+                    }
+                };
+                let ws = Arc::new(tokio::sync::Mutex::new(ws));
+                bidi_call(
+                    &ws,
+                    &next_id,
+                    "session.new",
+                    json::obj(vec![("capabilities", json::obj(vec![]))]),
+                )
+                .await
+                .map_err(|e| format!("browser-open: Firefox session failed: {e}"))?;
+                let tree = bidi_call(&ws, &next_id, "browsingContext.getTree", json::obj(vec![]))
+                    .await
+                    .map_err(|e| format!("browser-open: Firefox has no page: {e}"))?;
+                let context = match tree.get("contexts") {
+                    Some(Json::Arr(contexts)) => contexts
+                        .first()
+                        .and_then(|c| c.get("context"))
+                        .and_then(Json::as_str)
+                        .map(str::to_string),
+                    _ => None,
+                }
+                .ok_or_else(|| "browser-open: Firefox has no page".to_string())?;
+                Ok::<_, String>((ws, context))
+            }
+        });
+        match connected {
+            Ok((ws, context)) => Ok(BrowserSession::Firefox(Box::new(FirefoxSession {
+                child,
+                profile,
+                ws,
+                context: Some(context),
+                headless,
+                next_id,
+            }))),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_dir_all(&profile);
+                Err(e)
+            }
+        }
+    }
+
+    /// Navigate the Firefox page and report the same result line as
+    /// the Chromium path. BiDi's navigate wait is `interactive` for
+    /// domcontentloaded and `complete` for load/networkidle.
+    fn firefox_navigate(
+        &self,
+        ff: &FirefoxHandle,
+        url: &str,
+        wait_until: &str,
+        timeout: u64,
+    ) -> Result<String, String> {
+        let wait = if wait_until == "domcontentloaded" {
+            "interactive"
+        } else {
+            "complete"
+        };
+        let (ws, next_id, context) = (ff.ws.clone(), ff.next_id.clone(), ff.context.clone());
+        let url_owned = url.to_string();
+        run_browser(timeout, "browser-open: navigation failed", async move {
+            bidi_call(
+                &ws,
+                &next_id,
+                "browsingContext.navigate",
+                json::obj(vec![
+                    ("context", Json::Str(context)),
+                    ("url", Json::Str(url_owned.clone())),
+                    ("wait", Json::Str(wait.to_string())),
+                ]),
+            )
+            .await
+            .map_err(|e| format!("browser-open: navigation to {url_owned} failed: {e}"))?;
+            Ok::<(), String>(())
+        })?;
+        let facts = self.firefox_evaluate(
+            ff,
+            "JSON.stringify([document.title, location.href, (performance.getEntriesByType('navigation')[0] || {}).responseStatus || 0])",
+            timeout,
+        )?;
+        let parsed = json::parse(facts.as_str().unwrap_or("[]")).unwrap_or(Json::Arr(vec![]));
+        let (title, final_url, status) = match &parsed {
+            Json::Arr(items) => (
+                items
+                    .first()
+                    .and_then(Json::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                items
+                    .get(1)
+                    .and_then(Json::as_str)
+                    .unwrap_or(url)
+                    .to_string(),
+                match items.get(2) {
+                    Some(Json::Num(n)) => *n as u16,
+                    _ => 0,
+                },
+            ),
+            _ => (String::new(), url.to_string(), 0),
+        };
+        Ok(format!(
+            "OK: status={status} title=\"{}\" url={final_url}",
+            title.replace('\\', "\\\\").replace('"', "\\\"")
+        ))
+    }
+
+    /// Evaluate one expression in the Firefox page; returns the
+    /// result value as Json (strings stay strings).
+    fn firefox_evaluate(
+        &self,
+        ff: &FirefoxHandle,
+        expression: &str,
+        timeout: u64,
+    ) -> Result<Json, String> {
+        let (ws, next_id, context) = (ff.ws.clone(), ff.next_id.clone(), ff.context.clone());
+        let expression = expression.to_string();
+        run_browser(
+            timeout,
+            "browser: cannot evaluate in the page",
+            async move {
+                let result = bidi_call(
+                    &ws,
+                    &next_id,
+                    "script.evaluate",
+                    json::obj(vec![
+                        ("expression", Json::Str(expression)),
+                        ("target", json::obj(vec![("context", Json::Str(context))])),
+                        ("awaitPromise", Json::Bool(true)),
+                    ]),
+                )
+                .await?;
+                if let Some(exception) = result.get("exceptionDetails") {
+                    let text = exception
+                        .get("text")
+                        .and_then(Json::as_str)
+                        .unwrap_or("script error");
+                    return Err(format!("browser: page script failed: {text}"));
+                }
+                Ok(result
+                    .get("result")
+                    .and_then(|r| r.get("value"))
+                    .cloned()
+                    .unwrap_or(Json::Null))
+            },
+        )
+    }
+
+    /// Wait for the selector to match in Firefox, running `action_js`
+    /// (which receives the element as `el`) once it does. Returns
+    /// false on timeout.
+    fn firefox_act(
+        &self,
+        ff: &FirefoxHandle,
+        selector: &str,
+        action_js: &str,
+        timeout: u64,
+    ) -> Result<bool, String> {
+        let find = firefox_find_js(selector);
+        let expression = format!(
+            "(() => {{ const el = {find}; if (!el) return false; {action_js} return true; }})()"
+        );
+        let (ws, next_id, context) = (ff.ws.clone(), ff.next_id.clone(), ff.context.clone());
+        run_browser(
+            timeout + 5,
+            "browser: cannot evaluate in the page",
+            async move {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
+                loop {
+                    let result = bidi_call(
+                        &ws,
+                        &next_id,
+                        "script.evaluate",
+                        json::obj(vec![
+                            ("expression", Json::Str(expression.clone())),
+                            (
+                                "target",
+                                json::obj(vec![("context", Json::Str(context.clone()))]),
+                            ),
+                            ("awaitPromise", Json::Bool(true)),
+                        ]),
+                    )
+                    .await?;
+                    let value = result
+                        .get("result")
+                        .and_then(|r| r.get("value"))
+                        .cloned()
+                        .unwrap_or(Json::Null);
+                    if value.as_bool() == Some(true) {
+                        return Ok(true);
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        return Ok(false);
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            },
+        )
+    }
+
+    fn firefox_click(
+        &self,
+        ff: &FirefoxHandle,
+        selector: &str,
+        timeout: u64,
+    ) -> Result<String, String> {
+        let acted = self.firefox_act(ff, selector, "el.scrollIntoView(); el.click();", timeout)?;
+        if !acted {
+            return Err(format!("browser-click: no element matches '{selector}'"));
+        }
+        let url = self
+            .firefox_evaluate(ff, "location.href", 10)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        Ok(format!("OK: clicked \"{selector}\" (url={url})"))
+    }
+
+    fn firefox_type(
+        &self,
+        ff: &FirefoxHandle,
+        selector: &str,
+        text: &str,
+        clear: bool,
+        press_enter: bool,
+        timeout: u64,
+    ) -> Result<String, String> {
+        let text_js = Json::Str(text.to_string()).to_string_compact();
+        let clear_js = if clear {
+            "if ('value' in el) { el.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})); }"
+        } else {
+            ""
+        };
+        let enter_js = if press_enter {
+            "el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); el.dispatchEvent(new KeyboardEvent('keyup', {key: 'Enter', bubbles: true})); if (el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();"
+        } else {
+            ""
+        };
+        let action = format!(
+            "el.scrollIntoView(); el.focus(); {clear_js} document.execCommand('insertText', false, {text_js}); {enter_js}"
+        );
+        let acted = self.firefox_act(ff, selector, &action, timeout)?;
+        if !acted {
+            return Err(format!("browser-type: no element matches '{selector}'"));
+        }
+        Ok(format!(
+            "OK: typed {} chars into \"{selector}\"",
+            text.chars().count()
+        ))
+    }
+
+    fn firefox_read(
+        &self,
+        ff: &FirefoxHandle,
+        selector: &str,
+        max_chars: usize,
+    ) -> Result<String, String> {
+        let find = firefox_find_js(selector);
+        let expression = format!(
+            "(() => {{ const el = {find}; if (!el) return null; return JSON.stringify([document.title, location.href, el.innerText || el.textContent || '']); }})()"
+        );
+        let value = self.firefox_evaluate(ff, &expression, 30)?;
+        let Some(text) = value.as_str() else {
+            return Err(format!("browser-read: no element matches '{selector}'"));
+        };
+        let parsed = json::parse(text).unwrap_or(Json::Arr(vec![]));
+        let (title, url, body) = match &parsed {
+            Json::Arr(items) => (
+                items
+                    .first()
+                    .and_then(Json::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                items
+                    .get(1)
+                    .and_then(Json::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                items
+                    .get(2)
+                    .and_then(Json::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            ),
+            _ => (String::new(), String::new(), String::new()),
+        };
+        let body: String = body.chars().take(max_chars).collect();
+        Ok(format!("title: {title}\nurl: {url}\n{body}"))
+    }
+
+    fn firefox_screenshot(&self, ff: &FirefoxHandle, full_page: bool) -> Result<Vec<u8>, String> {
+        let (ws, next_id, context) = (ff.ws.clone(), ff.next_id.clone(), ff.context.clone());
+        let origin = if full_page { "document" } else { "viewport" };
+        let data = run_browser(
+            30,
+            "browser-screenshot: cannot capture the page",
+            async move {
+                let result = bidi_call(
+                    &ws,
+                    &next_id,
+                    "browsingContext.captureScreenshot",
+                    json::obj(vec![
+                        ("context", Json::Str(context)),
+                        ("origin", Json::Str(origin.to_string())),
+                    ]),
+                )
+                .await
+                .map_err(|e| format!("browser-screenshot: cannot capture the page: {e}"))?;
+                result
+                    .get("data")
+                    .and_then(Json::as_str)
+                    .map(str::to_string)
+                    .ok_or_else(|| "browser-screenshot: no image data returned".to_string())
+            },
+        )?;
+        base64_decode(&data)
     }
 
     // -- ArtCraft bridge tools ----------------------------------------------
@@ -4433,6 +4927,110 @@ where
     }
 }
 
+/// The Firefox session's clonable parts, for tool calls that run
+/// outside the state lock.
+struct FirefoxHandle {
+    ws: Arc<tokio::sync::Mutex<FirefoxWs>>,
+    context: String,
+    next_id: Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// One WebDriver BiDi command: send, then read until the matching
+/// response id arrives (events in between are skipped). An `error`
+/// response becomes an Err naming it.
+async fn bidi_call(
+    ws: &Arc<tokio::sync::Mutex<FirefoxWs>>,
+    next_id: &Arc<std::sync::atomic::AtomicU64>,
+    method: &str,
+    params: Json,
+) -> Result<Json, String> {
+    use async_tungstenite::tungstenite::Message;
+    let id = next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let request = json::obj(vec![
+        ("id", Json::Num(id as f64)),
+        ("method", Json::Str(method.to_string())),
+        ("params", params),
+    ])
+    .to_string_compact();
+    let mut socket = ws.lock().await;
+    socket
+        .send(Message::Text(request.into()))
+        .await
+        .map_err(|e| format!("Firefox BiDi send failed: {e}"))?;
+    loop {
+        let message = socket
+            .next()
+            .await
+            .ok_or("Firefox BiDi connection closed")?
+            .map_err(|e| format!("Firefox BiDi read failed: {e}"))?;
+        let Message::Text(text) = message else {
+            continue;
+        };
+        let Ok(parsed) = json::parse(&text) else {
+            continue;
+        };
+        if parsed.get("id") != Some(&Json::Num(id as f64)) {
+            continue;
+        }
+        if let Some(error) = parsed.get("error").and_then(Json::as_str) {
+            let detail = parsed.get("message").and_then(Json::as_str).unwrap_or("");
+            return Err(format!("{error}: {detail}"));
+        }
+        return Ok(parsed.get("result").cloned().unwrap_or(Json::Null));
+    }
+}
+
+/// The JS that finds one element for a selector: CSS via
+/// querySelector, `text=...` via the same deepest-match XPath the
+/// Chromium path uses.
+fn firefox_find_js(selector: &str) -> String {
+    if let Some(text) = selector.strip_prefix("text=") {
+        let xpath = format!(
+            "//*[contains(normalize-space(), {}) and not(descendant::*[contains(normalize-space(), {})])]",
+            xpath_literal(text),
+            xpath_literal(text)
+        );
+        format!(
+            "document.evaluate({}, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue",
+            Json::Str(xpath).to_string_compact()
+        )
+    } else {
+        format!(
+            "document.querySelector({})",
+            Json::Str(selector.to_string()).to_string_compact()
+        )
+    }
+}
+
+/// Find a system Firefox-family binary on PATH.
+fn find_firefox() -> Option<PathBuf> {
+    const NAMES: &[&str] = &["firefox", "firefox-esr", "librewolf", "waterfox"];
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for name in NAMES {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    for candidate in [
+        "/usr/bin/firefox",
+        "/usr/lib/firefox/firefox",
+        "/Applications/Firefox.app/Contents/MacOS/firefox",
+        "/Applications/LibreWolf.app/Contents/MacOS/librewolf",
+        "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+        "C:\\Program Files (x86)\\Mozilla Firefox\\firefox.exe",
+    ] {
+        let path = PathBuf::from(candidate);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
 /// Find a system Chrome/Chromium binary, mirroring chromiumoxide's own
 /// detection (PATH names, then the usual install paths). `None` when
 /// there is no browser at all, which the browser tools report in plain
@@ -4447,6 +5045,12 @@ fn find_chrome() -> Option<PathBuf> {
         "google-chrome-dev",
         "chromium",
         "chromium-browser",
+        // Brave is Chromium under the hood and speaks the same CDP;
+        // plenty of machines have Brave and no Chrome at all.
+        "brave-browser",
+        "brave",
+        "brave-origin",
+        "brave-origin-nightly",
     ];
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {

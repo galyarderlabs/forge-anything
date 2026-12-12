@@ -2092,6 +2092,14 @@ fn chrome_present() -> bool {
         "google-chrome-dev",
         "chromium",
         "chromium-browser",
+        "brave-browser",
+        "brave",
+        "brave-origin",
+        "brave-origin-nightly",
+        "firefox",
+        "firefox-esr",
+        "librewolf",
+        "waterfox",
     ];
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
@@ -2240,12 +2248,13 @@ fn mcp_browser_tools_work() {
             response_for(&open_lines, 2)
         );
         assert!(
-            response_for(&open_lines, 2).contains("need a Chrome or Chromium binary"),
+            response_for(&open_lines, 2)
+                .contains("need a Chrome, Chromium, Brave, or Firefox binary"),
             "browser-open without Chrome names what is missing: {}",
             response_for(&open_lines, 2)
         );
         assert!(
-            response_for(&open_lines, 2).contains("Install Google Chrome or Chromium"),
+            response_for(&open_lines, 2).contains("Install one of them"),
             "browser-open without Chrome says how to install it: {}",
             response_for(&open_lines, 2)
         );
