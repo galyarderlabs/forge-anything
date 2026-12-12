@@ -2680,6 +2680,9 @@ impl Server {
                     let _ = bidi_call(&ws, &next_id, "session.end", json::obj(vec![])).await;
                     Ok::<(), String>(())
                 });
+                // Best-effort cleanup: the session is already
+                // unreachable, so a failed kill or profile removal
+                // changes nothing the caller can act on.
                 let _ = ff.child.kill();
                 let _ = ff.child.wait();
                 let _ = fs::remove_dir_all(&ff.profile);
@@ -2915,17 +2918,42 @@ impl Server {
         let expression = format!(
             "(() => {{ const el = {find}; if (!el) return false; {action_js} return true; }})()"
         );
-        let deadline = Instant::now() + Duration::from_secs(timeout);
-        loop {
-            let value = self.firefox_evaluate(ff, &expression, timeout)?;
-            if value.as_bool() == Some(true) {
-                return Ok(true);
-            }
-            if Instant::now() >= deadline {
-                return Ok(false);
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
+        let (ws, next_id, context) = (ff.ws.clone(), ff.next_id.clone(), ff.context.clone());
+        run_browser(
+            timeout + 5,
+            "browser: cannot evaluate in the page",
+            async move {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
+                loop {
+                    let result = bidi_call(
+                        &ws,
+                        &next_id,
+                        "script.evaluate",
+                        json::obj(vec![
+                            ("expression", Json::Str(expression.clone())),
+                            (
+                                "target",
+                                json::obj(vec![("context", Json::Str(context.clone()))]),
+                            ),
+                            ("awaitPromise", Json::Bool(true)),
+                        ]),
+                    )
+                    .await?;
+                    let value = result
+                        .get("result")
+                        .and_then(|r| r.get("value"))
+                        .cloned()
+                        .unwrap_or(Json::Null);
+                    if value.as_bool() == Some(true) {
+                        return Ok(true);
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        return Ok(false);
+                    }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            },
+        )
     }
 
     fn firefox_click(
@@ -4707,7 +4735,14 @@ fn find_firefox() -> Option<PathBuf> {
             }
         }
     }
-    for candidate in ["/usr/bin/firefox", "/usr/lib/firefox/firefox"] {
+    for candidate in [
+        "/usr/bin/firefox",
+        "/usr/lib/firefox/firefox",
+        "/Applications/Firefox.app/Contents/MacOS/firefox",
+        "/Applications/LibreWolf.app/Contents/MacOS/librewolf",
+        "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+        "C:\\Program Files (x86)\\Mozilla Firefox\\firefox.exe",
+    ] {
         let path = PathBuf::from(candidate);
         if path.is_file() {
             return Some(path);
