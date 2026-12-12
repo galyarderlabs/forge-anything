@@ -352,7 +352,10 @@ pub fn ensure_workdir(forge_home: &Path, bundle: Option<&Path>) {
             "# Workflow\n\nIdeas to goal to ship to earn to give back. Plan, build, verify inside the goal-to-ship loop. Evidence before completion: a claim counts only with proof you can check.\n",
         ),
         ("MEMORY.md", "# Project memory\n"),
-        ("USER.md", "# User profile\n\nReplace this example with the real operator.\n\n- Name: replace me\n- What to call them: replace me\n- Timezone: replace me\n- What they care about: replace me\n- Hard rules: replace me\n"),
+        (
+            "USER.md",
+            "# User profile\n\nReplace this example with the real operator.\n\n- Name: replace me\n- What to call them: replace me\n- Timezone: replace me\n- What they care about: replace me\n- Hard rules: replace me\n",
+        ),
     ];
     for (name, content) in files {
         let path = forge_home.join(name);
