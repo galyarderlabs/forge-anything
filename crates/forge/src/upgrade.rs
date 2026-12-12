@@ -1330,6 +1330,20 @@ mod tests {
     }
 
     #[test]
+    fn old_cli_rejecting_plugin_commands_is_recognized() {
+        // codex 0.98.0, found on a real laptop: no plugin subcommand.
+        assert!(cli_lacks_plugin_commands(
+            "codex failed: error: unexpected argument 'marketplace' found"
+        ));
+        assert!(cli_lacks_plugin_commands(
+            "error: unrecognized subcommand 'plugin'"
+        ));
+        assert!(!cli_lacks_plugin_commands(
+            "opencode failed: Error: Plugin is not configured"
+        ));
+    }
+
+    #[test]
     fn plugin_steps_cover_every_harness() {
         let steps = plugin_steps();
         let names: Vec<&str> = steps.iter().map(|s| s.harness).collect();
