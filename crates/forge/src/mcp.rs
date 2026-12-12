@@ -5115,8 +5115,7 @@ fn tool_annotations(name: &str) -> Json {
         | "analyze-javascript-application"
         | "list-jobs"
         | "get-job-output"
-        | "artcraft-list"
-        | "browser-close" => (true, false, true, false),
+        | "artcraft-list" => (true, false, true, false),
         // Reads that reach outside this machine.
         "websearch" | "browser-read" | "browser-screenshot" => (true, false, true, true),
         // Mutations: change files or server state, undoable or bounded.
@@ -6585,6 +6584,10 @@ mod tests {
         assert!(hint("execute", "destructiveHint"));
         assert!(hint("artcraft-call", "destructiveHint"));
         assert!(hint("webfetch", "openWorldHint"));
+        // browser-close ends the session; it must never ride the
+        // read-only auto-allow mapping.
+        assert!(!hint("browser-close", "readOnlyHint"));
+        assert!(hint("browser-close", "destructiveHint"));
         assert!(!hint("read", "openWorldHint"));
     }
 
