@@ -1813,8 +1813,8 @@ fn mcp_memory_tools_work() {
         response_for(&lines, 16)
     );
 
-    // Unknown agent errors; an agent that only exists in the
-    // built-in bundle is refused (the bundle is read-only).
+    // Unknown agent errors; a bundled agent is seeded into the
+    // workdir agents/ on start, so its memory is writable there.
     assert!(
         response_for(&lines, 14).contains("\"isError\":true"),
         "unknown agent errors: {}",
@@ -1826,13 +1826,8 @@ fn mcp_memory_tools_work() {
         response_for(&lines, 14)
     );
     assert!(
-        response_for(&lines, 15).contains("\"isError\":true"),
-        "bundle-only agent errors: {}",
-        response_for(&lines, 15)
-    );
-    assert!(
-        response_for(&lines, 15).contains("read-only"),
-        "bundle-only agent message names the read-only bundle: {}",
+        response_for(&lines, 15).contains("agents/forge-ceo/MEMORY.md"),
+        "bundled agent memory lands in the workdir: {}",
         response_for(&lines, 15)
     );
 

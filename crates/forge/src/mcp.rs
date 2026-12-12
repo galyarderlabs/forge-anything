@@ -306,7 +306,7 @@ pub fn run(args: &[String]) -> ExitCode {
     // and the copy built into the binary, and tools report a missing
     // item as an error instead.
     let layers = rs_source::resolve_layers(source_arg.as_deref());
-    rs_source::ensure_workdir(&layers.forge_home);
+    rs_source::ensure_workdir(&layers.forge_home, layers.bundle.as_deref());
 
     // No project scope found — the home directory is never a repo
     // scope, so a server started from $HOME would otherwise run every
@@ -3985,7 +3985,13 @@ impl Server {
     /// so a server run from a subdirectory reads and writes the
     /// repo-root issues.
     fn issues_dir(&self) -> PathBuf {
-        self.project_dir().join(".agents").join("issues")
+        let project = self.project_dir();
+        if project == self.layers.forge_home {
+            // The workdir is a normal directory: issues live in
+            // `issues/`, not hidden under `.agents/`.
+            return project.join("issues");
+        }
+        project.join(".agents").join("issues")
     }
 
     /// `issue`: file-based issues, one markdown file per issue in
