@@ -420,7 +420,7 @@ forge-anything session-search <query> [--session <id>] [--max-results N]
 | `--old-text <span>` | — | The substring identifying the entry to patch or remove. It must match exactly one entry |
 
 Add rejects an exact duplicate and errors when the file budget is
-exceeded (project 8,000 chars, agent 4,000, user 2,000): free room
+exceeded (project 32,000 chars, agent 16,000, user 8,000): free room
 with `remove` or a shortening `patch` first, then add. A patch that
 would grow the file past the budget errors the same way. Every
 write is snapshotted first and written atomically. Never retain

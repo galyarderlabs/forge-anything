@@ -9,7 +9,7 @@
 //! session id. That trace is the session as the server sees it.
 //! Conversation text lives in the host and is not recorded.
 //!
-//! The database is Forge user state: `~/.forge-anything/state.db`,
+//! The database is Forge user state: `~/forge-anything/state.db`,
 //! WAL mode. A legacy `~/.agents/state.db` moves over on first open.
 //! `FORGE_STATE_DB` overrides the path (tests, operators). CLI
 //! one-shot commands never write records; they only read.
@@ -33,7 +33,7 @@ thread_local! {
 }
 
 /// The state database path: `FORGE_STATE_DB` when set, else
-/// `~/.forge-anything/state.db`.
+/// `~/forge-anything/state.db`.
 pub(crate) fn state_db_path() -> PathBuf {
     if let Some(path) = TEST_DB.with(|cell| cell.borrow().clone()) {
         return path;
@@ -44,7 +44,7 @@ pub(crate) fn state_db_path() -> PathBuf {
         }
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".forge-anything").join("state.db")
+    PathBuf::from(home).join("forge-anything").join("state.db")
 }
 
 fn open() -> Result<Connection, String> {

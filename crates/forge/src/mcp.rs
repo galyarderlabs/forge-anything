@@ -306,6 +306,7 @@ pub fn run(args: &[String]) -> ExitCode {
     // and the copy built into the binary, and tools report a missing
     // item as an error instead.
     let layers = rs_source::resolve_layers(source_arg.as_deref());
+    rs_source::ensure_workdir(&layers.forge_home);
 
     // No project scope found — the home directory is never a repo
     // scope, so a server started from $HOME would otherwise run every

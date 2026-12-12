@@ -144,10 +144,12 @@ pub struct Layers {
     /// not exist on disk; callers skip missing layers. This is the
     /// skills.sh standard directory: skills and commands live here.
     pub user: PathBuf,
-    /// Forge's own user state: `~/.forge-anything`. Agents, `USER.md`,
-    /// and the session database live here, not in the standard
-    /// `.agents` directory. The legacy `~/.agents/agents` and
-    /// `~/.agents/USER.md` locations still read as fallback.
+    /// The Forge workdir: `~/forge-anything`. The visible home of the
+    /// system: `AGENTS.md` rules, `README.md`, `MEMORY.md`, `USER.md`,
+    /// `state.db`, and `agents/<slug>/` with each agent's own
+    /// `SOUL.md` and `MEMORY.md`. Skills stay in the standard
+    /// `.agents` directory. Legacy `~/.forge-anything` and
+    /// `~/.agents` locations migrate or read as fallback.
     pub forge_home: PathBuf,
     /// The copy built into the binary, extracted once to its hash-keyed
     /// cache dir. `None` when extraction fails.
@@ -276,17 +278,66 @@ fn home_dir() -> Option<PathBuf> {
 /// The user scope: `~/.agents` (platform home, same fallbacks as the
 /// cache root). Skills installed by `npx skills add` land here, and
 /// every harness reads them from here.
-/// Forge's own user-state directory: `~/.forge-anything`.
+/// The Forge workdir: `~/forge-anything`, or `FORGE_HOME` when set.
 pub fn forge_home_root() -> PathBuf {
-    if let Some(home) = home_dir() {
-        return home.join(".forge-anything");
-    }
-    if let Ok(local) = env::var("LOCALAPPDATA") {
-        if !local.trim().is_empty() {
-            return Path::new(&local).join(".forge-anything");
+    if let Ok(dir) = env::var("FORGE_HOME") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
         }
     }
-    env::temp_dir().join(".forge-anything")
+    if let Some(home) = home_dir() {
+        return home.join("forge-anything");
+    }
+    env::temp_dir().join("forge-anything")
+}
+
+/// Create the workdir layout when missing: `AGENTS.md` (the rules
+/// for this directory), `README.md`, `MEMORY.md`, `USER.md`, and
+/// `agents/`. Existing files are never overwritten. Legacy state
+/// from `~/.forge-anything` (state.db, USER.md, agents/) moves in.
+pub fn ensure_workdir(forge_home: &Path) {
+    let _ = std::fs::create_dir_all(forge_home.join("agents"));
+    if let Some(home) = home_dir() {
+        let legacy = home.join(".forge-anything");
+        if legacy != forge_home && legacy.is_dir() {
+            for name in ["state.db", "USER.md"] {
+                let from = legacy.join(name);
+                let to = forge_home.join(name);
+                if from.is_file() && !to.exists() {
+                    let _ = std::fs::rename(&from, &to);
+                }
+            }
+            let legacy_agents = legacy.join("agents");
+            if legacy_agents.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(&legacy_agents) {
+                    for entry in entries.flatten() {
+                        let to = forge_home.join("agents").join(entry.file_name());
+                        if !to.exists() {
+                            let _ = std::fs::rename(entry.path(), to);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let files: [(&str, &str); 4] = [
+        (
+            "AGENTS.md",
+            "# AGENTS.md: the Forge workdir\n\nThis directory is the Forge Anything home. Rules:\n\n- `MEMORY.md` is the shared project memory. `USER.md` is the operator profile.\n- `agents/<slug>/` holds one agent: `SOUL.md` (who it is) and `MEMORY.md` (its own memory, never shared).\n- `state.db` is the session database. Do not edit it by hand.\n- Skills live in `~/.agents/skills`, the standard directory, not here.\n- Write memory through the `memory` tool so budgets and snapshots hold.\n",
+        ),
+        (
+            "README.md",
+            "# Forge Anything workdir\n\nThe visible home of your Forge system: rules in `AGENTS.md`, shared memory in `MEMORY.md`, your profile in `USER.md`, one folder per agent under `agents/`, and the session database `state.db`. Skills stay in `~/.agents/skills`.\n",
+        ),
+        ("MEMORY.md", "# Project memory\n"),
+        ("USER.md", "# User profile\n"),
+    ];
+    for (name, content) in files {
+        let path = forge_home.join(name);
+        if !path.exists() {
+            let _ = std::fs::write(path, content);
+        }
+    }
 }
 
 pub fn user_agents_root() -> PathBuf {

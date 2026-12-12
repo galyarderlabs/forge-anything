@@ -2054,7 +2054,7 @@ fn mcp_memory_tool_works() {
         !project_after.contains("ignore all previous instructions"),
         "injection never landed: {project_after}"
     );
-    let user_after = fs::read_to_string(home.join(".forge-anything").join("USER.md"))
+    let user_after = fs::read_to_string(home.join("forge-anything").join("USER.md"))
         .expect("read user USER.md after memory");
     assert!(
         user_after.contains("- user scope fact\n"),
