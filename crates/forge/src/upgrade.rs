@@ -587,26 +587,61 @@ impl Drop for TempDirGuard {
     }
 }
 
-/// True when a command is on PATH.
-fn command_exists(cmd: &str) -> bool {
-    if cfg!(target_os = "windows") {
-        Command::new("where")
-            .arg(cmd)
-            .output()
-            .is_ok_and(|o| o.status.success())
-    } else {
-        Command::new("sh")
-            .arg("-c")
-            .arg(format!("command -v {cmd}"))
-            .output()
-            .is_ok_and(|o| o.status.success())
+/// Resolve a command to a runnable path: PATH first, then the
+/// user bin directories harness CLIs actually install into. A
+/// service or MCP shell often runs without the login shell's PATH
+/// additions (omp lives in ~/.bun/bin, for example), and PATH-only
+/// detection then reports an installed harness as missing.
+fn resolve_command(cmd: &str) -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let candidate = dir.join(cmd);
+            if is_executable(&candidate) {
+                return Some(candidate);
+            }
+        }
     }
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        for dir in [
+            ".bun/bin",
+            ".local/bin",
+            ".cargo/bin",
+            ".npm-global/bin",
+            ".deno/bin",
+            "go/bin",
+        ] {
+            let candidate = home.join(dir).join(cmd);
+            if is_executable(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// True when a command resolves on PATH or in a known user bin dir.
+fn command_exists(cmd: &str) -> bool {
+    resolve_command(cmd).is_some()
 }
 
 /// Run a command and return its stdout, or a one-line error with the
 /// command's stderr when it fails.
 fn run_command(cmd: &str, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(cmd)
+    let resolved = resolve_command(cmd).unwrap_or_else(|| PathBuf::from(cmd));
+    let output = Command::new(&resolved)
         .args(args)
         .output()
         .map_err(|e| format!("cannot run {cmd}: {e}"))?;
