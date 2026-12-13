@@ -2280,7 +2280,11 @@ fn mcp_browser_tools_work() {
     let page_url = format!("http://127.0.0.1:{port}/");
     let requests = vec![
         init.to_string(),
-        tool_call(2, "browser-open", &format!("{{\"url\":\"{page_url}\"}}")),
+        tool_call(
+            2,
+            "browser-open",
+            &format!("{{\"url\":\"{page_url}\",\"headless\":true}}"),
+        ),
         tool_call(3, "browser-read", "{}"),
         tool_call(4, "browser-click", "{\"selector\":\"text=Press me\"}"),
         tool_call(5, "browser-read", "{}"),
@@ -2298,7 +2302,12 @@ fn mcp_browser_tools_work() {
         tool_call(13, "browser-close", "{}"),
     ];
     let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
-    let lines = run_session_cwd(&req_refs, &tmp);
+    let profile = tmp.join("browser-profile");
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &tmp,
+        &[("FORGE_BROWSER_PROFILE", &profile.to_string_lossy())],
+    );
 
     assert!(
         response_for(&lines, 2).contains("OK: status=200"),

@@ -662,7 +662,6 @@ impl BrowserSession {
 /// server state lock, like the Chrome page clone.
 struct FirefoxSession {
     child: Child,
-    profile: PathBuf,
     ws: Arc<tokio::sync::Mutex<FirefoxWs>>,
     context: Option<String>,
     headless: bool,
@@ -2498,10 +2497,7 @@ impl Server {
         timeout_secs: u64,
         prefer: Option<&str>,
     ) -> Result<BrowserSession, String> {
-        if !headless
-            && std::env::var_os("DISPLAY").is_none()
-            && std::env::var_os("WAYLAND_DISPLAY").is_none()
-        {
+        if !headless && !has_display() {
             return Err(
                 "browser-open with headless=false needs a display (no DISPLAY or WAYLAND_DISPLAY set)"
                     .to_string(),
@@ -2534,6 +2530,9 @@ impl Server {
         let mut builder = BrowserConfig::builder()
             .chrome_executable(exe)
             .request_timeout(Duration::from_secs(timeout_secs));
+        if let Ok(dir) = browser_profile_dir("chrome") {
+            builder = builder.user_data_dir(dir);
+        }
         if headless {
             builder = builder.new_headless_mode();
         } else {
@@ -2580,7 +2579,10 @@ impl Server {
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err("browser-open only opens http(s) URLs".to_string());
         }
-        let headless = arg_bool(args, "headless").unwrap_or(true);
+        // A browser the operator can see and take over is the point
+        // on a machine with a screen; headless is for servers.
+        // Explicit headless=true still wins.
+        let headless = arg_bool(args, "headless").unwrap_or(!has_display());
         let wait_until =
             arg_str(args, "wait_until").unwrap_or_else(|| "domcontentloaded".to_string());
         if !matches!(
@@ -2981,7 +2983,7 @@ impl Server {
                 // changes nothing the caller can act on.
                 let _ = ff.child.kill();
                 let _ = ff.child.wait();
-                let _ = fs::remove_dir_all(&ff.profile);
+                // The profile persists so logins survive sessions.
                 Ok(())
             }
         }
@@ -3015,7 +3017,8 @@ impl Server {
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
             .map_err(|e| format!("browser-open: cannot pick a port for Firefox: {e}"))?;
-        let profile = temp_file("forge-firefox-profile", "dir");
+        let profile = browser_profile_dir("firefox")
+            .unwrap_or_else(|_| temp_file("forge-firefox-profile", "dir"));
         fs::create_dir_all(&profile)
             .map_err(|e| format!("browser-open: cannot create the Firefox profile: {e}"))?;
         let mut cmd = Command::new(&exe);
@@ -3081,7 +3084,6 @@ impl Server {
         match connected {
             Ok((ws, context)) => Ok(BrowserSession::Firefox(Box::new(FirefoxSession {
                 child,
-                profile,
                 ws,
                 context: Some(context),
                 headless,
@@ -3090,7 +3092,7 @@ impl Server {
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = fs::remove_dir_all(&profile);
+                // The profile persists; a failed launch must not delete logins.
                 Err(e)
             }
         }
@@ -3406,10 +3408,9 @@ impl Server {
             )
         })?;
         #[cfg(target_os = "linux")]
-        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        if !has_display() {
             return Err(
-                "artcraft-open needs a display (no DISPLAY or WAYLAND_DISPLAY set) — run on a laptop or PC with a screen"
-                    .to_string(),
+                "artcraft-open needs a display — run on a laptop or PC with a screen".to_string(),
             );
         }
         let mut cmd = Command::new(&gui);
@@ -6988,12 +6989,14 @@ fn tools_list() -> Json {
         ),
         tool(
             "browser-open",
-            "Open a URL in the browser (a system Chrome/Chromium over CDP, or Firefox over BiDi with browser=firefox; headless by default). One browser session per server process, one page; a new call reuses the page when the headless setting matches. Destructive, open-world: it loads a page outside the repo. Needs a Chrome/Chromium/Brave or Firefox-family binary installed; without one it errors in plain words.",
+            "Open a URL in the browser (a system Chrome/Chromium over CDP, or Firefox over BiDi with browser=firefox; headed when the machine has a display, headless on a server). One browser session per server process, one page; a new call reuses the page when the headless setting matches. Destructive, open-world: it loads a page outside the repo. Needs a Chrome/Chromium/Brave or Firefox-family binary installed; without one it errors in plain words.",
             vec![
                 ("url", str_prop("The http(s) URL to open.")),
                 (
                     "headless",
-                    bool_prop("Headless Chrome (default true). Headed needs a display."),
+                    bool_prop(
+                        "Headless (default: false when a display exists, true on a server). The window is visible so the operator can watch and take over.",
+                    ),
                 ),
                 (
                     "wait_until",
@@ -7587,6 +7590,61 @@ fn is_executable_file(path: &Path) -> bool {
     {
         path.is_file()
     }
+}
+
+/// Whether this machine has a screen a window can open on:
+/// a non-empty DISPLAY/WAYLAND_DISPLAY on Linux, a desktop
+/// session on macOS and Windows. SSH sessions count as
+/// no screen.
+fn has_display() -> bool {
+    if std::env::var_os("SSH_CONNECTION").is_some() {
+        return false;
+    }
+    let set = |name: &str| {
+        std::env::var(name)
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false)
+    };
+    if set("DISPLAY") || set("WAYLAND_DISPLAY") {
+        return true;
+    }
+    // macOS: a launchd daemon has no window server; a GUI session
+    // carries __CFBundleIdentifier or a login session name.
+    #[cfg(target_os = "macos")]
+    {
+        return set("__CFBundleIdentifier")
+            || set("TERM_SESSION_ID")
+            || set("SSH_TTY") == false && std::env::var_os("XPC_SERVICE_NAME").is_none();
+    }
+    // Windows: services run in the Services session, desktops in
+    // Console or RDP sessions.
+    #[cfg(target_os = "windows")]
+    {
+        return std::env::var("SESSIONNAME")
+            .map(|v| !v.eq_ignore_ascii_case("Services"))
+            .unwrap_or(false);
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// The persistent browser profile under the Forge workdir, so a
+/// login done once in the visible window survives later sessions.
+/// Owner-only on Unix: it holds credentials.
+fn browser_profile_dir(kind: &str) -> Result<PathBuf, String> {
+    let base = match std::env::var_os("FORGE_BROWSER_PROFILE") {
+        Some(dir) => PathBuf::from(dir),
+        None => crate::service::workdir()?.join("browser-profile"),
+    };
+    let dir = base.join(kind);
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("browser-open: cannot create the browser profile: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
+    Ok(dir)
 }
 
 /// Executable `update-*` scripts the operator keeps in
