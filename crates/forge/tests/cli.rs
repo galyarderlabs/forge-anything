@@ -111,7 +111,7 @@ fn write_company_package(dir: &Path, slug: &str, name: &str) {
 fn company_help_lists_the_actions() {
     let out = run_forge(&["company", "--help"]);
     assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
     assert!(text.contains("forge-anything company"));
     assert!(text.contains("import"));
     assert!(text.contains("forge-anything company import --from"));
@@ -977,6 +977,11 @@ fn write_fake_launchctl(dir: &Path) {
 /// A fake `schtasks` that logs its argv. `/query` answers from
 /// FAKE_SCHTASKS_STATE (`Running`, `Ready`, `missing`).
 fn write_fake_schtasks(dir: &Path) {
+    #[cfg(windows)]
+    write_file(
+        &dir.join("schtasks.cmd"),
+        "@echo off\r\necho %* >> \"%FAKE_LOG%\"\r\nset STATE_FILE=%FAKE_LOG%.schtasks-state-%~3\r\nif \"%~1\"==\"/query\" (\r\n  set S=%FAKE_SCHTASKS_STATE%\r\n  if defined FAKE_SCHTASKS_STATEFUL if exist \"%STATE_FILE%\" set /p S=<\"%STATE_FILE%\"\r\n  if \"%S%\"==\"missing\" (echo ERROR: The system cannot find the file specified. 1>&2 & exit /b 1)\r\n  echo TaskName: %~3\r\n  echo Status: %S%\r\n  exit /b 0\r\n)\r\nif \"%~1\"==\"/run\" if defined FAKE_SCHTASKS_STATEFUL echo Running> \"%STATE_FILE%\"\r\nif \"%~1\"==\"/end\" if defined FAKE_SCHTASKS_STATEFUL echo Ready> \"%STATE_FILE%\"\r\nexit /b 0\r\n",
+    );
     write_file(
         &dir.join("schtasks"),
         "#!/bin/bash\necho \"$@\" >> \"$FAKE_LOG\"\n# A stateful run (FAKE_SCHTASKS_STATEFUL=1) models a real task: /end\n# stops it, /run starts it, and /query reports the stored state, so\n# a restart (stop, then start) can be tested. Without it, /query\n# always answers from FAKE_SCHTASKS_STATE and a restart's start step\n# looks like a no-op. The state is one file per task ($3 is the name\n# for /query, /run, and /end).\nSTATE_FILE=\"${FAKE_LOG%.log}.schtasks-state-$3\"\ncase \"$1\" in\n/?) exit 0;;\n/query)\n  S=\"$FAKE_SCHTASKS_STATE\"\n  if [ -n \"$FAKE_SCHTASKS_STATEFUL\" ] && [ -f \"$STATE_FILE\" ]; then S=\"$(cat \"$STATE_FILE\")\"; fi\n  if [ \"$S\" = \"missing\" ]; then echo \"ERROR: The system cannot find the file specified.\" >&2; exit 1; fi\n  echo \"TaskName: $3\"\n  echo \"Status: $S\"\n  exit 0;;\n/create) exit 0;;\n/run) [ -n \"$FAKE_SCHTASKS_STATEFUL\" ] && echo \"Running\" > \"$STATE_FILE\"; exit 0;;\n/end) [ -n \"$FAKE_SCHTASKS_STATEFUL\" ] && echo \"Ready\" > \"$STATE_FILE\"; exit 0;;\n/delete) exit 0;;\nesac\nexit 0\n",
@@ -1366,6 +1371,7 @@ fn deploy_redeploy_hides_the_live_message_when_restart_fails() {
 }
 
 #[test]
+#[cfg(unix)]
 fn lifecycle_launchd_fake_e2e() {
     let tmp = lifecycle_tmp("launchd");
     let fakes = tmp.join("bin");
@@ -1537,6 +1543,7 @@ fn lifecycle_schtasks_fake_e2e() {
 }
 
 #[test]
+#[cfg(unix)]
 fn lifecycle_launchd_restart_restarts_running_services() {
     let tmp = lifecycle_tmp("launchd-restart");
     let fakes = tmp.join("bin");
@@ -1612,6 +1619,7 @@ fn lifecycle_launchd_restart_restarts_running_services() {
 }
 
 #[test]
+#[cfg(unix)]
 fn lifecycle_launchd_restart_starts_stopped_services() {
     let tmp = lifecycle_tmp("launchd-restart-stopped");
     let fakes = tmp.join("bin");
