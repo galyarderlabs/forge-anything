@@ -7441,12 +7441,22 @@ shutil.copyfile(src, sys.argv[1])
 }
 
 fn program_exists(program: &str) -> bool {
-    std::process::Command::new(program)
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok()
+    // PATH lookup only: running --version can hang, and some
+    // managers (winget) do not answer it cleanly.
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let names: Vec<String> = if cfg!(target_os = "windows") {
+        vec![
+            format!("{program}.exe"),
+            format!("{program}.cmd"),
+            format!("{program}.bat"),
+            program.to_string(),
+        ]
+    } else {
+        vec![program.to_string()]
+    };
+    std::env::split_paths(&path_var).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
 }
 
 /// Run a command capturing combined output, capped at `secs`.
@@ -7492,6 +7502,8 @@ fn run_capture(argv: &[&str], secs: u64) -> (bool, String) {
                     .args(["/PID", &pid.to_string(), "/F"])
                     .status();
             }
+            // Reap the waiter thread so a timeout does not leak it.
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
             (false, format!("{}: timed out after {secs}s", argv[0]))
         }
     }
