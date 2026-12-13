@@ -984,7 +984,13 @@ fn write_fake_schtasks(dir: &Path) {
     #[cfg(windows)]
     write_file(
         &dir.join("schtasks.cmd"),
-        "@echo off\r\nsetlocal enabledelayedexpansion\r\necho %* >> \"%FAKE_LOG%\"\r\nset STATE_FILE=%FAKE_LOG%.schtasks-state-%~3\r\nif \"%~1\"==\"/query\" (\r\n  set S=%FAKE_SCHTASKS_STATE%\r\n  if defined FAKE_SCHTASKS_STATEFUL if exist \"%STATE_FILE%\" set /p S=<\"%STATE_FILE%\"\r\n  if \"!S!\"==\"missing\" (echo ERROR: The system cannot find the file specified. 1>&2 & exit /b 1)\r\n  echo TaskName: %~3\r\n  echo Status: !S!\r\n  exit /b 0\r\n)\r\nif \"%~1\"==\"/run\" if defined FAKE_SCHTASKS_STATEFUL echo Running> \"%STATE_FILE%\"\r\nif \"%~1\"==\"/end\" if defined FAKE_SCHTASKS_STATEFUL echo Ready> \"%STATE_FILE%\"\r\nexit /b 0\r\n",
+        // No parenthesized blocks: a nested block inside the /query
+        // block made the missing-task `exit /b 1` never propagate, so
+        // start saw the task as installed. Redirection-first echo
+        // keeps the log lines free of the trailing space
+        // `echo %* >> file` adds, which the exact-line order
+        // assertions compare against.
+        "@echo off\r\nsetlocal enabledelayedexpansion\r\n>>\"%FAKE_LOG%\" echo %*\r\nset \"STATE_FILE=%FAKE_LOG%.schtasks-state-%~3\"\r\nif not \"%~1\"==\"/query\" goto mutate\r\nset \"S=%FAKE_SCHTASKS_STATE%\"\r\nif defined FAKE_SCHTASKS_STATEFUL if exist \"%STATE_FILE%\" set /p S=<\"%STATE_FILE%\"\r\nif \"!S!\"==\"missing\" goto missing\r\necho TaskName: %~3\r\necho Status: !S!\r\nexit /b 0\r\n:missing\r\necho ERROR: The system cannot find the file specified. 1>&2\r\nexit /b 1\r\n:mutate\r\nif \"%~1\"==\"/run\" if defined FAKE_SCHTASKS_STATEFUL >\"%STATE_FILE%\" echo Running\r\nif \"%~1\"==\"/end\" if defined FAKE_SCHTASKS_STATEFUL >\"%STATE_FILE%\" echo Ready\r\nexit /b 0\r\n",
     );
     #[cfg(unix)]
     write_file(
