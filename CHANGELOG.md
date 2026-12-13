@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.11] - 2026-12-13
+
+### Added
+
+- **Packages covers the operator's own update scripts.** Executable `update-*` scripts in `~/.local/bin` and `~/bin` are listed by `outdated` and run by `update`, all at once or one by name. The new `update-scripts` setting (`forge-anything config set update-scripts update-a,update-b`) narrows discovery to the scripts actually in use. Paru, snap, and fwupd joined the manager set.
+
 ## [4.19.10] - 2026-12-13
 
 ### Added
