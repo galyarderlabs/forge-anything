@@ -104,24 +104,13 @@ fn run_session_cwd_env_args(
     lines
 }
 
+/// A path as a JSON-safe string: forward slashes, which Windows
+/// accepts, instead of backslashes that read as JSON escapes.
+fn jp(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
 fn tool_call(id: u32, name: &str, args: &str) -> String {
-    // Windows paths interpolated into the JSON would carry raw
-    // backslashes, which are invalid JSON escapes (\U in \Users).
-    // Forward slashes work in Windows paths, so normalize any
-    // backslash that is not already a JSON escape.
-    let mut fixed = String::with_capacity(args.len());
-    let mut chars = args.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.peek() {
-                Some(n) if "nrtbfu\"/\\".contains(*n) => fixed.push(c),
-                _ => fixed.push('/'),
-            }
-        } else {
-            fixed.push(c);
-        }
-    }
-    let args = &fixed;
     format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"{name}\",\"arguments\":{args}}}}}"
     )
@@ -678,17 +667,17 @@ fn mcp_file_and_workflow_tools_work() {
 
     let requests = vec![
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
-        tool_call(2, "write", &format!("{{\"path\":\"{}\",\"content\":\"alpha\\nbeta\\ngamma\\n\"}}", note.display())),
-        tool_call(3, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
-        tool_call(4, "read", &format!("{{\"path\":\"{}\",\"offset\":2,\"limit\":1}}", note.display())),
-        tool_call(5, "edit", &format!("{{\"path\":\"{}\",\"old\":\"beta\",\"new\":\"BETA\"}}", note.display())),
-        tool_call(6, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
-        tool_call(7, "edit", &format!("{{\"path\":\"{}\",\"old\":\"missing\",\"new\":\"x\"}}", note.display())),
-        tool_call(8, "write", &format!("{{\"path\":\"{}\",\"content\":\"one\\ntwo\\n\"}}", other.display())),
-        tool_call(9, "patch", &format!("{{\"edits\":[{{\"path\":\"{}\",\"old\":\"alpha\",\"new\":\"ALPHA\"}},{{\"path\":\"{}\",\"old\":\"one\",\"new\":\"ONE\"}}]}}", note.display(), other.display())),
-        tool_call(10, "glob", &format!("{{\"pattern\":\"**/*.txt\",\"dir\":\"{}\"}}", tmp.display())),
-        tool_call(11, "grep", &format!("{{\"pattern\":\"ALPHA\",\"dir\":\"{}\"}}", tmp.display())),
-        tool_call(12, "file-diff", &format!("{{\"a\":\"{}\",\"b\":\"{}\"}}", note.display(), other.display())),
+        tool_call(2, "write", &format!("{{\"path\":\"{}\",\"content\":\"alpha\\nbeta\\ngamma\\n\"}}", jp(&note))),
+        tool_call(3, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
+        tool_call(4, "read", &format!("{{\"path\":\"{}\",\"offset\":2,\"limit\":1}}", jp(&note))),
+        tool_call(5, "edit", &format!("{{\"path\":\"{}\",\"old\":\"beta\",\"new\":\"BETA\"}}", jp(&note))),
+        tool_call(6, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
+        tool_call(7, "edit", &format!("{{\"path\":\"{}\",\"old\":\"missing\",\"new\":\"x\"}}", jp(&note))),
+        tool_call(8, "write", &format!("{{\"path\":\"{}\",\"content\":\"one\\ntwo\\n\"}}", jp(&other))),
+        tool_call(9, "patch", &format!("{{\"edits\":[{{\"path\":\"{}\",\"old\":\"alpha\",\"new\":\"ALPHA\"}},{{\"path\":\"{}\",\"old\":\"one\",\"new\":\"ONE\"}}]}}", jp(&note), jp(&other))),
+        tool_call(10, "glob", &format!("{{\"pattern\":\"**/*.txt\",\"dir\":\"{}\"}}", jp(&tmp))),
+        tool_call(11, "grep", &format!("{{\"pattern\":\"ALPHA\",\"dir\":\"{}\"}}", jp(&tmp))),
+        tool_call(12, "file-diff", &format!("{{\"a\":\"{}\",\"b\":\"{}\"}}", jp(&note), jp(&other))),
         tool_call(13, "shell", "{\"command\":\"echo hello-mcp\"}"),
         tool_call(14, "shell", "{\"command\":\"sleep 30\",\"async\":true}"),
         tool_call(15, "session-interrupt", "{\"task_id\":1}"),
@@ -698,22 +687,22 @@ fn mcp_file_and_workflow_tools_work() {
         tool_call(19, "todo", "{\"op\":\"complete\",\"id\":1}"),
         tool_call(20, "todo", "{\"op\":\"list\"}"),
         tool_call(21, "question", "{\"question\":\"which one?\",\"options\":[\"a\",\"b\"]}"),
-        tool_call(22, "plan", &format!("{{\"goal\":\"test plan\",\"name\":\"mcp-test-plan\",\"path\":\"{}\",\"tasks\":[\"do x\"]}}", plan_path.display())),
-        tool_call(23, "artifact", &format!("{{\"path\":\"{}\",\"content\":\"artifact body\"}}", out_path.display())),
+        tool_call(22, "plan", &format!("{{\"goal\":\"test plan\",\"name\":\"mcp-test-plan\",\"path\":\"{}\",\"tasks\":[\"do x\"]}}", jp(&plan_path))),
+        tool_call(23, "artifact", &format!("{{\"path\":\"{}\",\"content\":\"artifact body\"}}", jp(&out_path))),
         tool_call(24, "machine", "{}"),
-        tool_call(25, "lsp", &format!("{{\"op\":\"symbols\",\"path\":\"{}\"}}", code.display())),
-        tool_call(26, "lsp", &format!("{{\"op\":\"references\",\"symbol\":\"hello\",\"path\":\"{}\"}}", tmp.display())),
+        tool_call(25, "lsp", &format!("{{\"op\":\"symbols\",\"path\":\"{}\"}}", jp(&code))),
+        tool_call(26, "lsp", &format!("{{\"op\":\"references\",\"symbol\":\"hello\",\"path\":\"{}\"}}", jp(&tmp))),
         tool_call(27, "session-search", "{\"query\":\"todo\"}"),
         tool_call(28, "mcp-events", "{}"),
         tool_call(29, "mcp-resource", "{\"uri\":\"forge://skills/using-forge-anything\"}"),
         tool_call(30, "subagent", "{\"agent\":\"software-engineer\",\"goal\":\"test goal\"}"),
         tool_call(31, "skill", "{\"name\":\"using-forge-anything\"}"),
-        tool_call(32, "execute", &format!("{{\"calls\":[{{\"tool\":\"read\",\"arguments\":{{\"path\":\"{}\"}}}},{{\"tool\":\"todo\",\"arguments\":{{\"op\":\"list\"}}}}]}}", note.display())),
+        tool_call(32, "execute", &format!("{{\"calls\":[{{\"tool\":\"read\",\"arguments\":{{\"path\":\"{}\"}}}},{{\"tool\":\"todo\",\"arguments\":{{\"op\":\"list\"}}}}]}}", jp(&note))),
         tool_call(33, "forge", "{}"),
         tool_call(34, "image-generate", "{\"prompt\":\"x\"}"),
         tool_call(35, "video-generate", "{\"prompt\":\"x\"}"),
         tool_call(36, "webfetch", "{\"url\":\"ftp://example.com/x\"}"),
-        tool_call(37, "read", &format!("{{\"path\":\"{}\"}}", tmp.join("nonexistent.txt").display())),
+        tool_call(37, "read", &format!("{{\"path\":\"{}\"}}", jp(&tmp.join("nonexistent.txt")))),
         tool_call(38, "no_such_tool", "{}"),
         tool_call(39, "shell", "{\"command\":\"echo async-done\",\"async\":true}"),
         tool_call(40, "shell", "{\"command\":\"sleep 1\"}"),
@@ -2738,7 +2727,7 @@ fn mcp_artcraft_tools_work() {
             "artcraft-call",
             &format!(
                 "{{\"app\":\"wordcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
-                root_a.to_string_lossy()
+                jp(&root_a)
             ),
         ),
         tool_call(
@@ -2746,7 +2735,7 @@ fn mcp_artcraft_tools_work() {
             "artcraft-call",
             &format!(
                 "{{\"app\":\"wordcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
-                root_b.to_string_lossy()
+                jp(&root_b)
             ),
         ),
         tool_call(
@@ -2754,7 +2743,7 @@ fn mcp_artcraft_tools_work() {
             "artcraft-call",
             &format!(
                 "{{\"app\":\"figcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
-                root_c.to_string_lossy()
+                jp(&root_c)
             ),
         ),
         tool_call(
@@ -2767,7 +2756,7 @@ fn mcp_artcraft_tools_work() {
             "artcraft-call",
             &format!(
                 "{{\"app\":\"figcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
-                root_c.to_string_lossy()
+                jp(&root_c)
             ),
         ),
     ];
@@ -3023,20 +3012,20 @@ fn mcp_security_model_opt_in_policy() {
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}".to_string(),
         tool_call(3, "shell", "{\"command\":\"echo hi\"}"),
-        tool_call(4, "write", &format!("{{\"path\":\"{}\",\"content\":\"first\"}}", note.display())),
-        tool_call(5, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(4, "write", &format!("{{\"path\":\"{}\",\"content\":\"first\"}}", jp(&note))),
+        tool_call(5, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
         tool_call(6, "security", "{\"op\":\"list\"}"),
         tool_call(7, "security", "{\"op\":\"approve\",\"id\":1}"),
-        tool_call(8, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
-        tool_call(9, "write", &format!("{{\"path\":\"{}\",\"content\":\"second\"}}", note.display())),
+        tool_call(8, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
+        tool_call(9, "write", &format!("{{\"path\":\"{}\",\"content\":\"second\"}}", jp(&note))),
         tool_call(10, "security", "{\"op\":\"deny\",\"id\":2}"),
-        tool_call(11, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(11, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
         tool_call(12, "security", "{\"op\":\"snapshots\"}"),
         tool_call(13, "security", "{\"op\":\"undo\",\"id\":1}"),
-        tool_call(14, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
-        tool_call(15, "write", &format!("{{\"path\":\"{}\",\"content\":\"key {key} here\"}}", secret.display())),
+        tool_call(14, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
+        tool_call(15, "write", &format!("{{\"path\":\"{}\",\"content\":\"key {key} here\"}}", jp(&secret))),
         tool_call(16, "security", "{\"op\":\"approve\",\"id\":3}"),
-        tool_call(17, "read", &format!("{{\"path\":\"{}\"}}", secret.display())),
+        tool_call(17, "read", &format!("{{\"path\":\"{}\"}}", jp(&secret))),
         tool_call(18, "security", "{\"op\":\"policy\"}"),
         tool_call(19, "forge", "{}"),
     ];
