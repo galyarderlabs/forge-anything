@@ -612,6 +612,7 @@ fn mcp_unit(spec: &ServiceSpec) -> String {
     format!(
         "[Unit]\n\
          Description=Forge Anything MCP server ({})\n\
+         StartLimitIntervalSec=0\n\
          \n\
          [Service]\n\
          ExecStart={} mcp --http --host {} --port {} --public-url https://{}\n\
@@ -642,6 +643,7 @@ fn tunnel_unit(spec: &ServiceSpec) -> String {
         "[Unit]\n\
          Description=Cloudflare Tunnel for Forge Anything MCP ({})\n\
          After={}.service\n\
+         StartLimitIntervalSec=0\n\
          \n\
          [Service]\n\
          ExecStart=/usr/bin/env {} tunnel --config {} run\n\

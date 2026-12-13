@@ -7265,7 +7265,29 @@ fn run_first_stdin(
                         let _ = pipe.write_all(text.as_bytes());
                     }
                 }
-                match child.wait_with_output() {
+                // Desktop helpers can hang forever (wl-paste on an
+                // empty clipboard waits for an offer). Cap each
+                // attempt at 10 seconds and kill the child.
+                let pid = child.id();
+                let (tx, rx) = std::sync::mpsc::channel();
+                let waiter = std::thread::spawn(move || {
+                    let _ = tx.send(child.wait_with_output());
+                });
+                let outcome = match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+                    Ok(result) => result,
+                    Err(_) => {
+                        #[cfg(unix)]
+                        {
+                            let _ = std::process::Command::new("kill")
+                                .arg(pid.to_string())
+                                .status();
+                        }
+                        errors.push(format!("{program}: timed out after 10s"));
+                        continue;
+                    }
+                };
+                let _ = waiter.join();
+                match outcome {
                     Ok(output) if output.status.success() => {
                         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
                     }
