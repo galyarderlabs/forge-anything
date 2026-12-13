@@ -1094,6 +1094,7 @@ impl Server {
             "notify" => self.tool_notify(args),
             "clipboard" => self.tool_clipboard(args),
             "desktop-screenshot" => self.desktop_screenshot_text(args),
+            "packages" => self.tool_packages(args),
             "skills-search" => self.tool_skills_search(args),
             "forge" => self.tool_forge(args),
             "mcp-events" => self.tool_mcp_events(args),
@@ -4077,6 +4078,127 @@ impl Server {
         Ok((text, base64_encode(&png)))
     }
 
+    fn tool_packages(&self, args: &Json) -> Result<String, String> {
+        let op =
+            arg_str(args, "op").ok_or("packages needs an 'op' argument (outdated or update)")?;
+        let only = arg_str(args, "manager");
+        // (name, check command, update command, needs sudo)
+        let managers: Vec<(&str, Vec<&str>, Vec<&str>, bool)> = vec![
+            (
+                "pacman",
+                vec!["checkupdates"],
+                vec!["pacman", "-Syu", "--noconfirm"],
+                true,
+            ),
+            (
+                "yay",
+                vec!["yay", "-Qua"],
+                vec!["yay", "-Syu", "--noconfirm"],
+                false,
+            ),
+            (
+                "apt",
+                vec!["apt", "list", "--upgradable"],
+                vec!["apt-get", "upgrade", "-y"],
+                true,
+            ),
+            (
+                "dnf",
+                vec!["dnf", "check-update"],
+                vec!["dnf", "upgrade", "-y"],
+                true,
+            ),
+            (
+                "brew",
+                vec!["brew", "outdated"],
+                vec!["brew", "upgrade"],
+                false,
+            ),
+            (
+                "winget",
+                vec!["winget", "upgrade"],
+                vec![
+                    "winget",
+                    "upgrade",
+                    "--all",
+                    "--accept-package-agreements",
+                    "--accept-source-agreements",
+                ],
+                false,
+            ),
+            (
+                "flatpak",
+                vec!["flatpak", "remote-ls", "--updates"],
+                vec!["flatpak", "update", "-y"],
+                false,
+            ),
+            (
+                "npm",
+                vec!["npm", "outdated", "-g"],
+                vec!["npm", "update", "-g"],
+                false,
+            ),
+        ];
+        let mut sections = Vec::new();
+        for (name, check, update, sudo) in &managers {
+            if let Some(want) = &only {
+                if want != name {
+                    continue;
+                }
+            }
+            if !program_exists(check[0]) {
+                continue;
+            }
+            match op.as_str() {
+                "outdated" => {
+                    let (ok, out) = run_capture(check, 120);
+                    let body = if out.trim().is_empty() {
+                        "up to date".to_string()
+                    } else {
+                        tail_lines(&out, 40)
+                    };
+                    let _ = ok;
+                    sections.push(format!("## {name}\n{body}"));
+                }
+                "update" => {
+                    if *sudo {
+                        let mut cmd = vec!["sudo", "-n"];
+                        cmd.extend(update.iter());
+                        let (ok, out) = run_capture(&cmd, 900);
+                        if ok {
+                            sections.push(format!("## {name}\nupdated:\n{}", tail_lines(&out, 20)));
+                        } else {
+                            sections.push(format!(
+                                "## {name}\nneeds the operator's sudo password; run: sudo {}",
+                                update.join(" ")
+                            ));
+                        }
+                    } else {
+                        let (ok, out) = run_capture(update, 900);
+                        sections.push(format!(
+                            "## {name}{}\n{}",
+                            if ok {
+                                " updated"
+                            } else {
+                                " update reported issues"
+                            },
+                            tail_lines(&out, 20)
+                        ));
+                    }
+                }
+                other => {
+                    return Err(format!(
+                        "packages op must be outdated or update, got '{other}'"
+                    ));
+                }
+            }
+        }
+        if sections.is_empty() {
+            return Err("no known package manager found on this machine".to_string());
+        }
+        Ok(sections.join("\n\n"))
+    }
+
     fn tool_notify(&self, args: &Json) -> Result<String, String> {
         let title = arg_str(args, "title").ok_or("notify needs a 'title' argument (string)")?;
         let body = arg_str(args, "body").unwrap_or_default();
@@ -6303,6 +6425,7 @@ const TOOL_NAMES: &[&str] = &[
     "notify",
     "clipboard",
     "desktop-screenshot",
+    "packages",
 ];
 
 /// Whether a name is a tool this server carries (`TOOL_NAMES`), for
@@ -6355,7 +6478,7 @@ fn tool_annotations(name: &str) -> Json {
         }
         // Mutations: change files or server state, undoable or bounded.
         "write" | "edit" | "patch" | "artifact" | "plan" | "memory" | "memory-reflect" | "todo"
-        | "scaffold" | "company_import" | "issue" | "notify" | "clipboard" => {
+        | "scaffold" | "company_import" | "issue" | "notify" | "clipboard" | "packages" => {
             (false, false, false, false)
         }
         // Mutations that only stop something: repeating them is harmless.
@@ -6373,7 +6496,7 @@ fn tool_annotations(name: &str) -> Json {
     ])
 }
 
-/// The `tools/list` payload: all 61 tools with their input schemas.
+/// The `tools/list` payload: all 62 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -7243,6 +7366,18 @@ fn tools_list() -> Json {
             )],
             vec![],
         ),
+        tool(
+            "packages",
+            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay, apt, dnf, brew, winget, flatpak, npm global). Op update applies them: user-level managers (flatpak, npm, brew, winget) run directly; system managers (pacman/yay, apt, dnf) run through passwordless sudo when available and otherwise report the exact command for the operator. Optional manager argument limits the work to one manager.",
+            vec![
+                ("op", str_prop("outdated or update.")),
+                (
+                    "manager",
+                    str_prop("Optional: pacman, yay, apt, dnf, brew, winget, flatpak, or npm."),
+                ),
+            ],
+            vec!["op"],
+        ),
     ])
 }
 
@@ -7300,6 +7435,88 @@ shutil.copyfile(src, sys.argv[1])
         Err(String::from_utf8_lossy(&output_run.stderr)
             .trim()
             .to_string())
+    }
+}
+
+fn program_exists(program: &str) -> bool {
+    // PATH lookup only: running --version can hang, and some
+    // managers (winget) do not answer it cleanly.
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let names: Vec<String> = if cfg!(target_os = "windows") {
+        vec![
+            format!("{program}.exe"),
+            format!("{program}.cmd"),
+            format!("{program}.bat"),
+            program.to_string(),
+        ]
+    } else {
+        vec![program.to_string()]
+    };
+    std::env::split_paths(&path_var).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
+}
+
+/// Run a command capturing combined output, capped at `secs`.
+/// Returns (success, output). Package checks exit nonzero for
+/// ordinary states (dnf check-update exits 100 when updates
+/// exist), so callers read the output either way.
+fn run_capture(argv: &[&str], secs: u64) -> (bool, String) {
+    let child = std::process::Command::new(argv[0])
+        .args(&argv[1..])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn();
+    let child = match child {
+        Ok(c) => c,
+        Err(e) => return (false, format!("{}: {e}", argv[0])),
+    };
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(secs)) {
+        Ok(Ok(output)) => {
+            let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+            let err = String::from_utf8_lossy(&output.stderr);
+            if !err.trim().is_empty() {
+                text.push_str(&err);
+            }
+            (output.status.success(), text)
+        }
+        Ok(Err(e)) => (false, format!("{}: {e}", argv[0])),
+        Err(_) => {
+            #[cfg(unix)]
+            {
+                let _ = std::process::Command::new("kill")
+                    .args(["-9", &pid.to_string()])
+                    .status();
+            }
+            #[cfg(windows)]
+            {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/F"])
+                    .status();
+            }
+            // Reap the waiter thread so a timeout does not leak it.
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
+            (false, format!("{}: timed out after {secs}s", argv[0]))
+        }
+    }
+}
+
+fn tail_lines(text: &str, max: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() <= max {
+        text.trim().to_string()
+    } else {
+        format!(
+            "... ({} more lines)\n{}",
+            lines.len() - max,
+            lines[lines.len() - max..].join("\n")
+        )
     }
 }
 
@@ -8165,7 +8382,7 @@ mod tests {
     fn tools_carry_permission_annotations() {
         // Clients categorize permissions from annotations: reads must
         // say read-only, mutations must not, destructive tools must
-        // say so. Without these every client treats all 61 tools as
+        // say so. Without these every client treats all 62 tools as
         // writes and asks on every call.
         let list = tools_list();
         let Json::Arr(tools) = &list else {
@@ -8213,7 +8430,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 61);
+        assert_eq!(TOOL_NAMES.len(), 62);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();
