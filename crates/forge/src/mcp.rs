@@ -4093,6 +4093,24 @@ impl Server {
                 false,
             ),
             (
+                "paru",
+                vec!["paru", "-Qua"],
+                vec!["paru", "-Syu", "--noconfirm"],
+                false,
+            ),
+            (
+                "snap",
+                vec!["snap", "refresh", "--list"],
+                vec!["snap", "refresh"],
+                true,
+            ),
+            (
+                "fwupd",
+                vec!["fwupdmgr", "get-updates"],
+                vec!["fwupdmgr", "update", "-y"],
+                true,
+            ),
+            (
                 "apt",
                 vec!["apt", "list", "--upgradable"],
                 vec!["apt-get", "upgrade", "-y"],
@@ -7363,7 +7381,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "packages",
-            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay, apt, dnf, brew, winget, flatpak, npm global). Op update applies them: user-level managers (flatpak, npm, brew, winget) run directly; system managers (pacman/yay, apt, dnf) run through passwordless sudo when available and otherwise report the exact command for the operator. Optional manager argument limits the work to one manager.",
+            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global). Op update applies them: user-level managers (flatpak, npm, brew, winget) run directly; system managers (pacman/yay, apt, dnf) run through passwordless sudo when available and otherwise report the exact command for the operator. Optional manager argument limits the work to one manager.",
             vec![
                 ("op", str_prop("outdated or update.")),
                 (
