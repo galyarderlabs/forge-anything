@@ -4043,9 +4043,27 @@ impl Server {
                     vec!["-window".into(), "root".into(), path.clone()],
                 ),
                 ("gnome-screenshot", vec!["-f".into(), path.clone()]),
+                (
+                    "spectacle",
+                    vec!["-b".into(), "-n".into(), "-o".into(), path.clone()],
+                ),
             ]
         };
-        run_first(&attempts)?;
+        if let Err(first_error) = run_first(&attempts) {
+            // GNOME 51 closed the shell screenshot API even to
+            // gnome-screenshot itself ("Screenshot is not
+            // allowed", proven on the operator laptop). The
+            // sanctioned path left is the xdg desktop portal,
+            // which shows the operator a permission dialog.
+            #[cfg(target_os = "linux")]
+            {
+                portal_screenshot(&path).map_err(|e| format!("{first_error}; portal: {e}"))?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                return Err(first_error);
+            }
+        }
         let png = fs::read(&output).map_err(|e| {
             format!(
                 "desktop-screenshot: cannot read '{}': {e}",
@@ -7237,6 +7255,54 @@ fn powershell_str(s: &str) -> String {
 }
 
 /// Run the first command that exists and succeeds; return its stdout.
+/// Screenshot through the xdg desktop portal (the only path
+/// GNOME 51 still allows). Runs a small Gio script with python3,
+/// which GNOME desktops ship; the portal may show the operator a
+/// permission dialog, and the captured file is copied to `output`.
+#[cfg(target_os = "linux")]
+fn portal_screenshot(output: &str) -> Result<(), String> {
+    const SCRIPT: &str = r#"
+import gi, shutil, sys
+gi.require_version('Gio', '2.0')
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+loop = GLib.MainLoop()
+result = {}
+def on_response(conn, sender, path, iface, signal, params):
+    code, results = params.unpack()
+    result['code'] = code
+    result['uri'] = results.get('uri', '')
+    loop.quit()
+bus.signal_subscribe('org.freedesktop.portal.Desktop',
+    'org.freedesktop.portal.Request', 'Response', None, None,
+    Gio.DBusSignalFlags.NONE, on_response)
+opts = {'handle_token': GLib.Variant('s', 'forge_shot'),
+        'interactive': GLib.Variant('b', True)}
+bus.call_sync('org.freedesktop.portal.Desktop',
+    '/org/freedesktop/portal/desktop',
+    'org.freedesktop.portal.Screenshot', 'Screenshot',
+    GLib.Variant('(sa{sv})', ('', opts)), GLib.VariantType('(o)'),
+    Gio.DBusCallFlags.NONE, -1, None)
+GLib.timeout_add_seconds(25, loop.quit)
+loop.run()
+if result.get('code') != 0 or not result.get('uri'):
+    sys.exit('portal screenshot denied or timed out')
+src = GLib.filename_from_uri(result['uri'])[0]
+shutil.copyfile(src, sys.argv[1])
+"#;
+    let output_run = std::process::Command::new("python3")
+        .args(["-c", SCRIPT, output])
+        .output()
+        .map_err(|e| format!("python3: {e}"))?;
+    if output_run.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output_run.stderr)
+            .trim()
+            .to_string())
+    }
+}
+
 fn run_first(attempts: &[(&str, Vec<String>)]) -> Result<String, String> {
     run_first_stdin(attempts, None)
 }
