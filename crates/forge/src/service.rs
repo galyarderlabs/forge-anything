@@ -612,6 +612,7 @@ fn mcp_unit(spec: &ServiceSpec) -> String {
     format!(
         "[Unit]\n\
          Description=Forge Anything MCP server ({})\n\
+         StartLimitIntervalSec=0\n\
          \n\
          [Service]\n\
          ExecStart={} mcp --http --host {} --port {} --public-url https://{}\n\
@@ -642,6 +643,7 @@ fn tunnel_unit(spec: &ServiceSpec) -> String {
         "[Unit]\n\
          Description=Cloudflare Tunnel for Forge Anything MCP ({})\n\
          After={}.service\n\
+         StartLimitIntervalSec=0\n\
          \n\
          [Service]\n\
          ExecStart=/usr/bin/env {} tunnel --config {} run\n\
@@ -1149,6 +1151,7 @@ mod tests {
         );
         assert!(mcp.contains("Restart=always"), "{mcp}");
         assert!(mcp.contains("RestartSec=5"), "{mcp}");
+        assert!(mcp.contains("StartLimitIntervalSec=0"), "{mcp}");
         // The server runs in the Forge workdir, not loose in $HOME:
         // that is also what artcraft-call defaults its root to.
         assert!(
@@ -1170,6 +1173,7 @@ mod tests {
         );
         assert!(tunnel.contains("Restart=always"), "{tunnel}");
         assert!(tunnel.contains("RestartSec=5"), "{tunnel}");
+        assert!(tunnel.contains("StartLimitIntervalSec=0"), "{tunnel}");
     }
 
     #[test]
