@@ -1,7 +1,8 @@
 # Forge Anything smoke test (Windows). Mirrors scripts/smoke.sh:
 # structural integrity, manifest parity, marketplace manifest.
 $ErrorActionPreference = "Stop"
-Set-Location (Join-Path $PSScriptRoot "..")
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Definition)
+Set-Location $root
 Write-Host "Starting Forge Smoke Test..."
 $isSource = (Test-Path package.json) -and (Test-Path agents) -and (Test-Path skills) -and (Test-Path commands)
 if ($isSource) {

@@ -909,11 +909,10 @@ fn run_forge_lifecycle(
     extra_env: &[(&str, &str)],
     args: &[&str],
 ) -> std::process::Output {
-    let path = format!(
-        "{}:{}",
-        fakes.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    let path = std::env::join_paths(std::iter::once(fakes.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap_or_default();
     let mut cmd = Command::new(forge_bin());
     cmd.args(args)
         .current_dir(tmp)
@@ -982,7 +981,7 @@ fn write_fake_schtasks(dir: &Path) {
     #[cfg(windows)]
     write_file(
         &dir.join("schtasks.cmd"),
-        "@echo off\r\necho %* >> \"%FAKE_LOG%\"\r\nset STATE_FILE=%FAKE_LOG%.schtasks-state-%~3\r\nif \"%~1\"==\"/query\" (\r\n  set S=%FAKE_SCHTASKS_STATE%\r\n  if defined FAKE_SCHTASKS_STATEFUL if exist \"%STATE_FILE%\" set /p S=<\"%STATE_FILE%\"\r\n  if \"%S%\"==\"missing\" (echo ERROR: The system cannot find the file specified. 1>&2 & exit /b 1)\r\n  echo TaskName: %~3\r\n  echo Status: %S%\r\n  exit /b 0\r\n)\r\nif \"%~1\"==\"/run\" if defined FAKE_SCHTASKS_STATEFUL echo Running> \"%STATE_FILE%\"\r\nif \"%~1\"==\"/end\" if defined FAKE_SCHTASKS_STATEFUL echo Ready> \"%STATE_FILE%\"\r\nexit /b 0\r\n",
+        "@echo off\r\nsetlocal enabledelayedexpansion\r\necho %* >> \"%FAKE_LOG%\"\r\nset STATE_FILE=%FAKE_LOG%.schtasks-state-%~3\r\nif \"%~1\"==\"/query\" (\r\n  set S=%FAKE_SCHTASKS_STATE%\r\n  if defined FAKE_SCHTASKS_STATEFUL if exist \"%STATE_FILE%\" set /p S=<\"%STATE_FILE%\"\r\n  if \"!S!\"==\"missing\" (echo ERROR: The system cannot find the file specified. 1>&2 & exit /b 1)\r\n  echo TaskName: %~3\r\n  echo Status: !S!\r\n  exit /b 0\r\n)\r\nif \"%~1\"==\"/run\" if defined FAKE_SCHTASKS_STATEFUL echo Running> \"%STATE_FILE%\"\r\nif \"%~1\"==\"/end\" if defined FAKE_SCHTASKS_STATEFUL echo Ready> \"%STATE_FILE%\"\r\nexit /b 0\r\n",
     );
     write_file(
         &dir.join("schtasks"),
@@ -2025,6 +2024,11 @@ fn upgrade_check_to_the_current_version_reports_up_to_date() {
 /// because the plugin was set up per docs under the `plugins` key and
 /// is not registered, while `plugin remove` and `plugin add` succeed.
 fn write_fake_opencode(dir: &Path) {
+    #[cfg(windows)]
+    write_file(
+        &dir.join("opencode.cmd"),
+        "@echo off\r\necho %* >> \"%FAKE_LOG%\"\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"update\" (echo Error: Plugin is not configured: %~3 1>&2 & exit /b 1)\r\nexit /b 0\r\n",
+    );
     write_file(
         &dir.join("opencode"),
         "#!/bin/bash\necho \"$@\" >> \"$FAKE_LOG\"\ncase \"$1\" in\nplugin)\n  case \"$2\" in\n  update) echo \"Error: Plugin is not configured: $3\" >&2; exit 1;;\n  remove) exit 0;;\n  add) exit 0;;\n  esac;;\nesac\nexit 0\n",
@@ -2237,7 +2241,7 @@ fn upgrade_plugins_recovers_opencode_not_configured() {
         .env("USERPROFILE", tmp.join("home"))
         .env("APPDATA", tmp.join("xdg"))
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
-        .env("PATH", format!("{}:/usr/bin:/bin", fakes.display()))
+        .env("PATH", std::env::join_paths([fakes.clone()]).unwrap())
         .env("FAKE_LOG", fake_log(&tmp))
         .output()
         .expect("run forge");

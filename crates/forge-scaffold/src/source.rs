@@ -435,6 +435,14 @@ pub fn is_embedded_cache(dir: &Path) -> bool {
 /// Where the extracted embedded source lives: the user's cache dir, with
 /// platform fallbacks and the temp dir as a last resort.
 fn cache_root() -> PathBuf {
+    // Windows first: HOME there may be a POSIX path from Git Bash, and
+    // deep test homes overflow the 260-char path limit on extraction.
+    #[cfg(windows)]
+    if let Ok(local) = env::var("LOCALAPPDATA") {
+        if !local.trim().is_empty() {
+            return Path::new(&local).join("forge-anything");
+        }
+    }
     if let Ok(home) = env::var("HOME") {
         if !home.trim().is_empty() {
             return Path::new(&home).join(".cache").join("forge-anything");
