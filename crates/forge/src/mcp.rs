@@ -4148,7 +4148,7 @@ impl Server {
                 } else {
                     Some(text.as_str())
                 };
-                run_first_stdin(&attempts, stdin)
+                run_first_detached(&attempts, stdin)
                     .map(|_| format!("OK: clipboard set ({} chars)", text.chars().count()))
             }
             other => Err(format!("clipboard op must be read or write, got '{other}'")),
@@ -7239,6 +7239,58 @@ fn powershell_str(s: &str) -> String {
 /// Run the first command that exists and succeeds; return its stdout.
 fn run_first(attempts: &[(&str, Vec<String>)]) -> Result<String, String> {
     run_first_stdin(attempts, None)
+}
+
+/// Clipboard writers (wl-copy, xclip, xsel) stay running to serve
+/// the selection; still running after a grace second means the
+/// clipboard is set, so leave the helper detached instead of
+/// waiting for an exit that only comes when something else copies.
+fn run_first_detached(
+    attempts: &[(&str, Vec<String>)],
+    stdin: Option<&str>,
+) -> Result<String, String> {
+    let mut errors = Vec::new();
+    for (program, args) in attempts {
+        let mut command = std::process::Command::new(program);
+        command
+            .args(args)
+            .stdin(if stdin.is_some() {
+                std::process::Stdio::piped()
+            } else {
+                std::process::Stdio::null()
+            })
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        match command.spawn() {
+            Ok(mut child) => {
+                if let Some(text) = stdin {
+                    use std::io::Write;
+                    if let Some(mut pipe) = child.stdin.take() {
+                        let _ = pipe.write_all(text.as_bytes());
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                match child.try_wait() {
+                    Ok(None) => return Ok(String::new()),
+                    Ok(Some(status)) if status.success() => return Ok(String::new()),
+                    Ok(Some(_)) => {
+                        let mut err = String::new();
+                        if let Some(mut pipe) = child.stderr.take() {
+                            use std::io::Read;
+                            let _ = pipe.read_to_string(&mut err);
+                        }
+                        errors.push(format!("{program}: {}", err.trim()));
+                    }
+                    Err(e) => errors.push(format!("{program}: {e}")),
+                }
+            }
+            Err(e) => errors.push(format!("{program}: {e}")),
+        }
+    }
+    Err(format!(
+        "no working desktop command on this machine ({})",
+        errors.join("; ")
+    ))
 }
 
 fn run_first_stdin(
