@@ -3092,7 +3092,7 @@ impl Server {
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = fs::remove_dir_all(&profile);
+                // The profile persists; a failed launch must not delete logins.
                 Err(e)
             }
         }
@@ -7592,29 +7592,44 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-/// Executable `update-*` scripts the operator keeps in
-/// `~/.local/bin` and `~/bin`, sorted by name.
-/// The persistent browser profile under the Forge workdir, so a
-/// login done once in the visible window survives later sessions.
 /// Whether this machine has a screen a window can open on:
-/// DISPLAY/WAYLAND_DISPLAY on Linux, always on macOS and Windows
-/// desktops.
+/// a non-empty DISPLAY/WAYLAND_DISPLAY on Linux, a desktop
+/// session on macOS and Windows. CI and SSH sessions count as
+/// no screen.
 fn has_display() -> bool {
-    std::env::var_os("DISPLAY").is_some()
-        || std::env::var_os("WAYLAND_DISPLAY").is_some()
+    if std::env::var_os("CI").is_some() || std::env::var_os("SSH_CONNECTION").is_some() {
+        return false;
+    }
+    let set = |name: &str| {
+        std::env::var(name)
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false)
+    };
+    set("DISPLAY")
+        || set("WAYLAND_DISPLAY")
         || cfg!(target_os = "macos")
         || cfg!(target_os = "windows")
 }
 
+/// The persistent browser profile under the Forge workdir, so a
+/// login done once in the visible window survives later sessions.
+/// Owner-only on Unix: it holds credentials.
 fn browser_profile_dir(kind: &str) -> Result<PathBuf, String> {
     let dir = crate::service::workdir()?
         .join("browser-profile")
         .join(kind);
     fs::create_dir_all(&dir)
         .map_err(|e| format!("browser-open: cannot create the browser profile: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
     Ok(dir)
 }
 
+/// Executable `update-*` scripts the operator keeps in
+/// `~/.local/bin` and `~/bin`, sorted by name.
 fn update_scripts() -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
     if let Ok(home) = crate::platform::home_dir() {
