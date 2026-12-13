@@ -628,12 +628,14 @@ fn mcp_help_lists_the_server() {
 
 /// The response line for one request id (the session answers in order,
 /// but looking by id keeps the assertions independent of position).
-fn response_for(lines: &[String], id: u32) -> &str {
+fn response_for(lines: &[String], id: u32) -> String {
+    // Normalize Windows path separators so assertions written with
+    // forward slashes hold on every OS.
     let needle = format!("\"id\":{id}");
     lines
         .iter()
         .find(|l| l.contains(&needle))
-        .map(String::as_str)
+        .map(|l| l.replace("\\\\", "/"))
         .unwrap_or_else(|| panic!("no response with id {id}"))
 }
 
@@ -2101,7 +2103,10 @@ fn chrome_present() -> bool {
             }
         }
     }
-    Path::new("/opt/google/chrome/chrome").is_file()
+    Path::new("C:/Program Files/Google/Chrome/Application/chrome.exe").is_file()
+        || Path::new("C:/Program Files (x86)/Google/Chrome/Application/chrome.exe").is_file()
+        || Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome").is_file()
+        || Path::new("/opt/google/chrome/chrome").is_file()
         || Path::new("/opt/chromium.org/chromium/chromium").is_file()
         || Path::new("/usr/bin/google-chrome").is_file()
         || Path::new("/usr/bin/chromium").is_file()
@@ -2338,7 +2343,7 @@ fn mcp_browser_tools_work() {
             response.contains("saved "),
             "browser-screenshot {id} names the saved file: {response}"
         );
-        let path = screenshot_path(response);
+        let path = screenshot_path(&response);
         let bytes = fs::read(path).expect("read the saved screenshot");
         assert_eq!(
             &bytes[..8],
@@ -2394,26 +2399,50 @@ fn mock_artcraft_cli_dir() -> PathBuf {
         .join("tests")
         .join("fixtures")
         .join("mock-artcraft-mcp.py");
-    let cli = dir.join("wordcraft-cli");
+    let cli = dir.join(if cfg!(windows) {
+        "wordcraft-cli.cmd"
+    } else {
+        "wordcraft-cli"
+    });
     fs::write(
         &cli,
-        format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock.display()),
+        if cfg!(windows) {
+            format!("@echo off\r\npython \"{}\" %*\r\n", mock.display())
+        } else {
+            format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock.display())
+        },
     )
     .expect("write fake wordcraft-cli");
     // FigCraft is the attach-capable fake: the same mock server stands
     // in for its `mcp --attach` server, so the test can prove headless
     // and attach calls for one app get different servers.
-    let fig_cli = dir.join("figcraft-cli");
+    let fig_cli = dir.join(if cfg!(windows) {
+        "figcraft-cli.cmd"
+    } else {
+        "figcraft-cli"
+    });
     fs::write(
         &fig_cli,
-        format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock.display()),
+        if cfg!(windows) {
+            format!("@echo off\r\npython \"{}\" %*\r\n", mock.display())
+        } else {
+            format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock.display())
+        },
     )
     .expect("write fake figcraft-cli");
     let marker = dir.join("opened.txt");
-    let gui = dir.join("wordcraft");
+    let gui = dir.join(if cfg!(windows) {
+        "wordcraft.cmd"
+    } else {
+        "wordcraft"
+    });
     fs::write(
         &gui,
-        format!("#!/bin/sh\necho \"$@\" > {}\n", marker.display()),
+        if cfg!(windows) {
+            format!("@echo off\r\necho %* > \"{}\"\r\n", marker.display())
+        } else {
+            format!("#!/bin/sh\necho \"$@\" > {}\n", marker.display())
+        },
     )
     .expect("write fake wordcraft");
     #[cfg(unix)]
