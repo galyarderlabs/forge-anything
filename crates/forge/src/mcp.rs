@@ -7279,7 +7279,13 @@ fn run_first_stdin(
                         #[cfg(unix)]
                         {
                             let _ = std::process::Command::new("kill")
-                                .arg(pid.to_string())
+                                .args(["-9", &pid.to_string()])
+                                .status();
+                        }
+                        #[cfg(windows)]
+                        {
+                            let _ = std::process::Command::new("taskkill")
+                                .args(["/PID", &pid.to_string(), "/F"])
                                 .status();
                         }
                         errors.push(format!("{program}: timed out after 10s"));

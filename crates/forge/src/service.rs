@@ -1151,6 +1151,7 @@ mod tests {
         );
         assert!(mcp.contains("Restart=always"), "{mcp}");
         assert!(mcp.contains("RestartSec=5"), "{mcp}");
+        assert!(mcp.contains("StartLimitIntervalSec=0"), "{mcp}");
         // The server runs in the Forge workdir, not loose in $HOME:
         // that is also what artcraft-call defaults its root to.
         assert!(
@@ -1172,6 +1173,7 @@ mod tests {
         );
         assert!(tunnel.contains("Restart=always"), "{tunnel}");
         assert!(tunnel.contains("RestartSec=5"), "{tunnel}");
+        assert!(tunnel.contains("StartLimitIntervalSec=0"), "{tunnel}");
     }
 
     #[test]
