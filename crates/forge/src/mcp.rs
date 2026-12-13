@@ -4220,7 +4220,7 @@ impl Server {
         // An allowlist setting narrows discovery to the scripts
         // the operator actually uses; unset means all of them.
         if let Some(allow) =
-            crate::config::resolve(&None, "FORGE_UPDATE_SCRIPTS", &self.media.config)
+            crate::config::resolve(&None, "FORGE_UPDATE_SCRIPTS", &crate::config::load())
         {
             let wanted: Vec<&str> = allow.split(',').map(str::trim).collect();
             scripts.retain(|(name, _)| wanted.contains(&name.as_str()));
