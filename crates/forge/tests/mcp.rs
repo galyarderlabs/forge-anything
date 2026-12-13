@@ -105,6 +105,23 @@ fn run_session_cwd_env_args(
 }
 
 fn tool_call(id: u32, name: &str, args: &str) -> String {
+    // Windows paths interpolated into the JSON would carry raw
+    // backslashes, which are invalid JSON escapes (\U in \Users).
+    // Forward slashes work in Windows paths, so normalize any
+    // backslash that is not already a JSON escape.
+    let mut fixed = String::with_capacity(args.len());
+    let mut chars = args.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.peek() {
+                Some(n) if "nrtbfu\"/\\".contains(*n) => fixed.push(c),
+                _ => fixed.push('/'),
+            }
+        } else {
+            fixed.push(c);
+        }
+    }
+    let args = &fixed;
     format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"{name}\",\"arguments\":{args}}}}}"
     )
