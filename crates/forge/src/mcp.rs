@@ -7594,10 +7594,10 @@ fn is_executable_file(path: &Path) -> bool {
 
 /// Whether this machine has a screen a window can open on:
 /// a non-empty DISPLAY/WAYLAND_DISPLAY on Linux, a desktop
-/// session on macOS and Windows. CI and SSH sessions count as
+/// session on macOS and Windows. SSH sessions count as
 /// no screen.
 fn has_display() -> bool {
-    if std::env::var_os("CI").is_some() || std::env::var_os("SSH_CONNECTION").is_some() {
+    if std::env::var_os("SSH_CONNECTION").is_some() {
         return false;
     }
     let set = |name: &str| {
