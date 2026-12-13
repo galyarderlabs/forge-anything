@@ -1324,7 +1324,7 @@ impl Server {
         if query.is_empty() {
             return Err("skills-search needs a non-empty 'query' argument".to_string());
         }
-        let case_insensitive = arg_bool(args, "case_insensitive").unwrap_or(false);
+        let case_insensitive = arg_bool(args, "case_insensitive").unwrap_or(true);
         let max_results = arg_i64(args, "max_results").unwrap_or(20).clamp(1, 100) as usize;
         let needle = if case_insensitive {
             query.to_lowercase()
@@ -2817,7 +2817,7 @@ impl Server {
             arg_str(args, "selector").ok_or("browser-type needs a 'selector' argument (string)")?;
         let text = arg_str(args, "text").ok_or("browser-type needs a 'text' argument (string)")?;
         let press_enter = arg_bool(args, "press_enter").unwrap_or(false);
-        let clear = arg_bool(args, "clear").unwrap_or(false);
+        let clear = arg_bool(args, "clear").unwrap_or(true);
         let timeout = arg_i64(args, "timeout").unwrap_or(10).clamp(1, 30) as u64;
         if let Some(ff) = self.firefox_handle() {
             return self.firefox_type(&ff, &selector, &text, clear, press_enter, timeout);
