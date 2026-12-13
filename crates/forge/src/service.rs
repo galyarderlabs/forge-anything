@@ -1155,13 +1155,7 @@ mod tests {
         assert!(
             mcp.contains(&format!(
                 "WorkingDirectory={}/forge-anything",
-                home_dir()
-                    .unwrap()
-                    .display()
-                    .to_string()
-                    .replace('\\', "/")
-                    .to_string()
-                    .replace('\\', "/")
+                home_dir().unwrap().display().to_string().replace('\\', "/")
             )),
             "{mcp}"
         );
