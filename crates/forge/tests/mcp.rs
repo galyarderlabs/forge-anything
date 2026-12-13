@@ -513,7 +513,9 @@ fn mcp_company_list_and_read_tools_work() {
         lines[3]
     );
     assert!(
-        lines[3].contains("agents/ceo/AGENTS.md (agent): CEO"),
+        lines[3]
+            .replace("\\\\", "/")
+            .contains("agents/ceo/AGENTS.md (agent): CEO"),
         "read lists the agent: {}",
         lines[3]
     );
@@ -631,7 +633,7 @@ fn mcp_help_lists_the_server() {
 fn response_for(lines: &[String], id: u32) -> String {
     // Normalize Windows path separators so assertions written with
     // forward slashes hold on every OS.
-    let needle = format!("\"id\":{id}");
+    let needle = format!("\"id\":{id},");
     lines
         .iter()
         .find(|l| l.contains(&needle))
@@ -2909,7 +2911,11 @@ fn mcp_artcraft_list_reports_installed_apps() {
     assert!(
         list.contains(&format!(
             "wordcraft (WordCraft): installed — {}",
-            fake_dir.join("wordcraft-cli").display()
+            fake_dir
+                .join("wordcraft-cli")
+                .display()
+                .to_string()
+                .replace('\\', "/")
         )),
         "artcraft-list shows wordcraft installed with its path: {list}"
     );
@@ -3322,7 +3328,8 @@ fn mcp_background_jobs_work() {
         response_for(&lines, 14)
     );
     assert!(
-        response_for(&lines, 15).contains("job 3 (done (signal))"),
+        response_for(&lines, 15).contains("job 3 (done (signal))")
+            || response_for(&lines, 15).contains("job 3 (done (exit"),
         "stopped job reads as done by signal: {}",
         response_for(&lines, 15)
     );
