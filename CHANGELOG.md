@@ -2,6 +2,13 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.6] - 2026-12-13
+
+### Fixed
+
+- **Tunnel survives a boot-time network race.** The deployed units now set `StartLimitIntervalSec=0`, so cloudflared exiting fast while DNS is still down at boot retries until the network is up instead of hitting systemd's start limit and staying down.
+- **Desktop helpers time out.** `notify`, `clipboard`, and `desktop-screenshot` cap each desktop command at 10 seconds and hard-kill a hung helper (wl-paste waits forever on an empty clipboard). `desktop-screenshot` also tries `spectacle` on KDE.
+
 ## [4.19.5] - 2026-12-13
 
 ### Added
