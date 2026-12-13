@@ -4207,6 +4207,43 @@ impl Server {
                 }
             }
         }
+        // The operator's own update scripts (update-multica,
+        // update-hermes, ...) in ~/.local/bin and ~/bin: listed by
+        // outdated, run by update. manager=scripts runs all of
+        // them; manager=<script name> runs just that one.
+        let scripts = update_scripts();
+        let want_scripts = match &only {
+            None => true,
+            Some(w) => w == "scripts" || scripts.iter().any(|(n, _)| n == w),
+        };
+        if want_scripts && !scripts.is_empty() {
+            match op.as_str() {
+                "outdated" => {
+                    let names: Vec<&str> = scripts.iter().map(|(n, _)| n.as_str()).collect();
+                    sections.push(format!("## scripts\n{}", names.join("\n")));
+                }
+                "update" => {
+                    for (name, path) in &scripts {
+                        if let Some(w) = &only {
+                            if w != "scripts" && w != name {
+                                continue;
+                            }
+                        }
+                        let (ok, out) = run_capture(&[&path.to_string_lossy()], 900);
+                        sections.push(format!(
+                            "## {name}{}\n{}",
+                            if ok {
+                                " updated"
+                            } else {
+                                " update reported issues"
+                            },
+                            tail_lines(&out, 20)
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
         if sections.is_empty() {
             return Err("no known package manager found on this machine".to_string());
         }
@@ -7381,7 +7418,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "packages",
-            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global). Op update applies them: user-level managers (flatpak, npm, brew, winget) run directly; system managers (pacman/yay, apt, dnf) run through passwordless sudo when available and otherwise report the exact command for the operator. Optional manager argument limits the work to one manager.",
+            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global). Op update applies them: user-level managers (flatpak, npm, brew, winget) run directly; system managers (pacman/yay, apt, dnf) run through passwordless sudo when available and otherwise report the exact command for the operator. The operator's own update-* scripts in ~/.local/bin and ~/bin are listed by outdated and run by update. Optional manager argument limits the work to one manager, to scripts, or to one script by name.",
             vec![
                 ("op", str_prop("outdated or update.")),
                 (
@@ -7474,6 +7511,27 @@ fn program_exists(program: &str) -> bool {
 /// Returns (success, output). Package checks exit nonzero for
 /// ordinary states (dnf check-update exits 100 when updates
 /// exist), so callers read the output either way.
+/// Executable `update-*` scripts the operator keeps in
+/// `~/.local/bin` and `~/bin`, sorted by name.
+fn update_scripts() -> Vec<(String, PathBuf)> {
+    let mut found = Vec::new();
+    if let Ok(home) = crate::platform::home_dir() {
+        for dir in [home.join(".local/bin"), home.join("bin")] {
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with("update-") && name != "update-all" {
+                        found.push((name, entry.path()));
+                    }
+                }
+            }
+        }
+    }
+    found.sort();
+    found.dedup_by(|a, b| a.0 == b.0);
+    found
+}
+
 fn run_capture(argv: &[&str], secs: u64) -> (bool, String) {
     let child = std::process::Command::new(argv[0])
         .args(&argv[1..])
