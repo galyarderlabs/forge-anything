@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.7] - 2026-12-13
+
+### Fixed
+
+- **Clipboard write reports success.** wl-copy and xclip stay running to serve the selection, so the write no longer waits for them to exit; still running after a grace second means the clipboard is set.
+
 ## [4.19.6] - 2026-12-13
 
 ### Fixed
