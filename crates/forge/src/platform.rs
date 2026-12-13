@@ -11,7 +11,12 @@ use std::process::Command;
 /// The user's home directory: `$HOME` on Unix, `%USERPROFILE%` on
 /// Windows (where HOME is usually unset).
 pub fn home_dir() -> Result<PathBuf, String> {
-    for var in ["HOME", "USERPROFILE"] {
+    let vars: &[&str] = if cfg!(target_os = "windows") {
+        &["USERPROFILE", "HOME"]
+    } else {
+        &["HOME"]
+    };
+    for var in vars {
         if let Ok(dir) = env::var(var) {
             if !dir.is_empty() {
                 return Ok(PathBuf::from(dir));
@@ -63,7 +68,11 @@ pub fn config_dir() -> Result<PathBuf, String> {
 pub fn shell_command(script: &str) -> Command {
     if cfg!(target_os = "windows") {
         let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-Command", script]);
+        cmd.args([
+            "-NoProfile",
+            "-Command",
+            &format!("{script}; exit $LASTEXITCODE"),
+        ]);
         cmd
     } else {
         let mut cmd = Command::new("sh");
@@ -81,7 +90,6 @@ pub fn program_candidates(name: &str) -> Vec<String> {
             format!("{name}.exe"),
             format!("{name}.cmd"),
             format!("{name}.bat"),
-            name.to_string(),
         ]
     } else {
         vec![name.to_string()]

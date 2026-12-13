@@ -6633,7 +6633,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "shell",
-            "Run a command through the local shell (sh -c). Sync by default; async returns a task id.",
+            "Run a command through the local shell (sh -c on Unix, PowerShell on Windows). Sync by default; async returns a task id.",
             vec![
                 ("command", str_prop("The command to run.")),
                 (
