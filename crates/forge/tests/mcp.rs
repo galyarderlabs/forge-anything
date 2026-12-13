@@ -633,10 +633,10 @@ fn mcp_help_lists_the_server() {
 fn response_for(lines: &[String], id: u32) -> String {
     // Normalize Windows path separators so assertions written with
     // forward slashes hold on every OS.
-    let needle = format!("\"id\":{id},");
+    let needles = [format!("\"id\":{id},"), format!("\"id\":{id}}}")];
     lines
         .iter()
-        .find(|l| l.contains(&needle))
+        .find(|l| needles.iter().any(|n| l.contains(n)))
         .map(|l| l.replace("\\\\", "/"))
         .unwrap_or_else(|| panic!("no response with id {id}"))
 }
@@ -2922,7 +2922,11 @@ fn mcp_artcraft_list_reports_installed_apps() {
     assert!(
         list.contains(&format!(
             "figcraft (FigCraft): installed — {}",
-            fake_dir.join("figcraft-cli").display()
+            fake_dir
+                .join("figcraft-cli")
+                .display()
+                .to_string()
+                .replace('\\', "/")
         )),
         "artcraft-list shows figcraft installed with its path: {list}"
     );
