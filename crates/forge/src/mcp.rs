@@ -1324,7 +1324,7 @@ impl Server {
         if query.is_empty() {
             return Err("skills-search needs a non-empty 'query' argument".to_string());
         }
-        let case_insensitive = arg_bool(args, "case_insensitive").unwrap_or(true);
+        let case_insensitive = arg_bool(args, "case_insensitive").unwrap_or(false);
         let max_results = arg_i64(args, "max_results").unwrap_or(20).clamp(1, 100) as usize;
         let needle = if case_insensitive {
             query.to_lowercase()
@@ -2817,7 +2817,7 @@ impl Server {
             arg_str(args, "selector").ok_or("browser-type needs a 'selector' argument (string)")?;
         let text = arg_str(args, "text").ok_or("browser-type needs a 'text' argument (string)")?;
         let press_enter = arg_bool(args, "press_enter").unwrap_or(false);
-        let clear = arg_bool(args, "clear").unwrap_or(true);
+        let clear = arg_bool(args, "clear").unwrap_or(false);
         let timeout = arg_i64(args, "timeout").unwrap_or(10).clamp(1, 30) as u64;
         if let Some(ff) = self.firefox_handle() {
             return self.firefox_type(&ff, &selector, &text, clear, press_enter, timeout);
@@ -7622,7 +7622,7 @@ fn has_display() -> bool {
     {
         return std::env::var("SESSIONNAME")
             .map(|v| !v.eq_ignore_ascii_case("Services"))
-            .unwrap_or(true);
+            .unwrap_or(false);
     }
     #[allow(unreachable_code)]
     false
@@ -7632,9 +7632,11 @@ fn has_display() -> bool {
 /// login done once in the visible window survives later sessions.
 /// Owner-only on Unix: it holds credentials.
 fn browser_profile_dir(kind: &str) -> Result<PathBuf, String> {
-    let dir = crate::service::workdir()?
-        .join("browser-profile")
-        .join(kind);
+    let base = match std::env::var_os("FORGE_BROWSER_PROFILE") {
+        Some(dir) => PathBuf::from(dir),
+        None => crate::service::workdir()?.join("browser-profile"),
+    };
+    let dir = base.join(kind);
     fs::create_dir_all(&dir)
         .map_err(|e| format!("browser-open: cannot create the browser profile: {e}"))?;
     #[cfg(unix)]
