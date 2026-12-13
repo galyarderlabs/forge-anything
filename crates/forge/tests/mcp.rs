@@ -2191,7 +2191,7 @@ fn mcp_computer_tools_work() {
     let empty = tmp.join("empty");
     fs::create_dir_all(&empty).expect("make empty dir");
     let empty_str = empty.to_string_lossy().into_owned();
-    let requests = vec![
+    let requests = [
         init.to_string(),
         tool_call(2, "computer-list", "{}"),
         tool_call(3, "computer-call", "{\"tool\":\"list_windows\"}"),
@@ -2256,7 +2256,7 @@ fn mcp_computer_tools_work() {
             .expect("chmod fake cua-driver");
     }
     let mock_str = mock_dir.to_string_lossy().into_owned();
-    let requests = vec![
+    let requests = [
         init.to_string(),
         tool_call(2, "computer-list", "{}"),
         tool_call(

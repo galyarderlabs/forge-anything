@@ -3632,19 +3632,16 @@ impl Server {
                     .to_string(),
             );
         };
-        let output = Command::new(&driver)
-            .arg("list-tools")
-            .output()
-            .map_err(|e| format!("computer-list: cannot run {}: {e}", driver.display()))?;
-        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if text.is_empty() {
-            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let driver_str = driver.to_string_lossy().into_owned();
+        let (ok, output) = run_capture(&[&driver_str, "list-tools"], 10);
+        let text = output.trim().to_string();
+        if !ok || text.is_empty() {
             return Err(format!(
-                "computer-list: cua-driver list-tools gave no tools{}",
-                if err.is_empty() {
+                "computer-list: cua-driver list-tools failed{}",
+                if text.is_empty() {
                     String::new()
                 } else {
-                    format!(": {err}")
+                    format!(": {text}")
                 }
             ));
         }
@@ -8857,7 +8854,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 62);
+        assert_eq!(TOOL_NAMES.len(), 64);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();
