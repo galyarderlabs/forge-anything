@@ -332,7 +332,7 @@ fn sha256_of(path: &Path) -> Result<String, String> {
         return out
             .split_whitespace()
             .next()
-            .map(|h| h.to_ascii_lowercase())
+            .map(|h| h.trim_start_matches('\\').to_ascii_lowercase())
             .ok_or("sha256sum printed no hash".to_string());
     }
     if command_exists("shasum") {
@@ -340,7 +340,7 @@ fn sha256_of(path: &Path) -> Result<String, String> {
         return out
             .split_whitespace()
             .next()
-            .map(|h| h.to_ascii_lowercase())
+            .map(|h| h.trim_start_matches('\\').to_ascii_lowercase())
             .ok_or("shasum printed no hash".to_string());
     }
     if command_exists("certutil") {
@@ -355,7 +355,7 @@ fn sha256_of(path: &Path) -> Result<String, String> {
                     .collect::<String>()
             })
             .find(|l| l.len() == 64 && l.chars().all(|c| c.is_ascii_hexdigit()))
-            .map(|h| h.to_ascii_lowercase())
+            .map(|h| h.trim_start_matches('\\').to_ascii_lowercase())
             .ok_or("certutil printed no hash".to_string());
     }
     Err("sha256sum, shasum, or certutil is required to verify the download".to_string())
