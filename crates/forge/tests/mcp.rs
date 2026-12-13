@@ -157,7 +157,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         lines[0]
     );
 
-    // tools/list: all 57 tools.
+    // tools/list: all 60 tools.
     for tool in [
         "list_skills",
         "read_skill",
@@ -913,7 +913,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 58"),
+        response_for(&lines, 33).contains("tools: 60"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -3102,9 +3102,9 @@ fn mcp_security_model_opt_in_policy() {
         "policy op reports public mode: {}",
         response_for(&lines, 18)
     );
-    // The tool count is 57.
+    // The tool count is 60.
     assert!(
-        response_for(&lines, 19).contains("tools: 58"),
+        response_for(&lines, 19).contains("tools: 60"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );

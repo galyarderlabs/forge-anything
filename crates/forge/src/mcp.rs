@@ -1091,6 +1091,8 @@ impl Server {
             "list-strings" => self.tool_list_strings(args),
             "analyze-javascript-application" => self.tool_analyze_javascript_application(args),
             "issue" => self.tool_issue(args),
+            "notify" => self.tool_notify(args),
+            "clipboard" => self.tool_clipboard(args),
             "skills-search" => self.tool_skills_search(args),
             "forge" => self.tool_forge(args),
             "mcp-events" => self.tool_mcp_events(args),
@@ -3999,6 +4001,102 @@ impl Server {
     /// tool, like `todo` and `lsp`: `create` / `list` / `get` /
     /// `update` / `status` / `comment`. `list` and `get` only read;
     /// the other ops create or rewrite files in the project.
+    fn tool_notify(&self, args: &Json) -> Result<String, String> {
+        let title = arg_str(args, "title").ok_or("notify needs a 'title' argument (string)")?;
+        let body = arg_str(args, "body").unwrap_or_default();
+        let attempts: Vec<(&str, Vec<String>)> = if cfg!(target_os = "macos") {
+            vec![(
+                "osascript",
+                vec![
+                    "-e".into(),
+                    format!(
+                        "display notification {} with title {}",
+                        applescript_str(&body),
+                        applescript_str(&title)
+                    ),
+                ],
+            )]
+        } else if cfg!(target_os = "windows") {
+            vec![(
+                "powershell",
+                vec![
+                    "-NoProfile".into(),
+                    "-Command".into(),
+                    format!(
+                        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; $t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); $t.GetElementsByTagName('text')[0].AppendChild($t.CreateTextNode({})) > $null; $t.GetElementsByTagName('text')[1].AppendChild($t.CreateTextNode({})) > $null; [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Forge Anything').Show([Windows.UI.Notifications.ToastNotification]::new($t))",
+                        powershell_str(&title),
+                        powershell_str(&body)
+                    ),
+                ],
+            )]
+        } else {
+            vec![("notify-send", vec![title.clone(), body.clone()])]
+        };
+        run_first(&attempts).map(|_| format!("OK: notified '{title}'"))
+    }
+
+    fn tool_clipboard(&self, args: &Json) -> Result<String, String> {
+        let op = arg_str(args, "op").ok_or("clipboard needs an 'op' argument (read or write)")?;
+        match op.as_str() {
+            "read" => {
+                let attempts: Vec<(&str, Vec<String>)> = if cfg!(target_os = "macos") {
+                    vec![("pbpaste", vec![])]
+                } else if cfg!(target_os = "windows") {
+                    vec![(
+                        "powershell",
+                        vec![
+                            "-NoProfile".into(),
+                            "-Command".into(),
+                            "Get-Clipboard".into(),
+                        ],
+                    )]
+                } else {
+                    vec![
+                        ("wl-paste", vec!["--no-newline".into()]),
+                        (
+                            "xclip",
+                            vec!["-selection".into(), "clipboard".into(), "-o".into()],
+                        ),
+                        ("xsel", vec!["--clipboard".into(), "--output".into()]),
+                    ]
+                };
+                run_first(&attempts)
+            }
+            "write" => {
+                let text =
+                    arg_str(args, "text").ok_or("clipboard write needs a 'text' argument")?;
+                let attempts: Vec<(&str, Vec<String>)> = if cfg!(target_os = "macos") {
+                    vec![("pbcopy", vec![])]
+                } else if cfg!(target_os = "windows") {
+                    vec![(
+                        "powershell",
+                        vec![
+                            "-NoProfile".into(),
+                            "-Command".into(),
+                            format!("Set-Clipboard -Value {}", powershell_str(&text)),
+                        ],
+                    )]
+                } else {
+                    vec![
+                        ("wl-copy", vec![]),
+                        ("xclip", vec!["-selection".into(), "clipboard".into()]),
+                        ("xsel", vec!["--clipboard".into(), "--input".into()]),
+                    ]
+                };
+                // Windows carries the text in the command; the rest
+                // read it from stdin.
+                let stdin = if cfg!(target_os = "windows") {
+                    None
+                } else {
+                    Some(text.as_str())
+                };
+                run_first_stdin(&attempts, stdin)
+                    .map(|_| format!("OK: clipboard set ({} chars)", text.chars().count()))
+            }
+            other => Err(format!("clipboard op must be read or write, got '{other}'")),
+        }
+    }
+
     fn tool_issue(&self, args: &Json) -> Result<String, String> {
         let op = arg_str(args, "op")
             .ok_or("issue needs an 'op' argument (create, list, get, update, status, comment)")?;
@@ -6126,6 +6224,8 @@ const TOOL_NAMES: &[&str] = &[
     "artcraft-open",
     "artcraft-call",
     "artcraft-list",
+    "notify",
+    "clipboard",
 ];
 
 /// Whether a name is a tool this server carries (`TOOL_NAMES`), for
@@ -6176,7 +6276,9 @@ fn tool_annotations(name: &str) -> Json {
         "websearch" | "browser-read" | "browser-screenshot" => (true, false, true, true),
         // Mutations: change files or server state, undoable or bounded.
         "write" | "edit" | "patch" | "artifact" | "plan" | "memory" | "memory-reflect" | "todo"
-        | "scaffold" | "company_import" | "issue" => (false, false, false, false),
+        | "scaffold" | "company_import" | "issue" | "notify" | "clipboard" => {
+            (false, false, false, false)
+        }
         // Mutations that only stop something: repeating them is harmless.
         "session-interrupt" | "stop-job" => (false, false, true, false),
         // Destructive or arbitrary: code execution, money, arbitrary
@@ -6192,7 +6294,7 @@ fn tool_annotations(name: &str) -> Json {
     ])
 }
 
-/// The `tools/list` payload: all 58 tools with their input schemas.
+/// The `tools/list` payload: all 60 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -7032,7 +7134,85 @@ fn tools_list() -> Json {
             vec![],
             vec![],
         ),
+        tool(
+            "notify",
+            "Show a desktop notification on the operator's screen (notify-send on Linux, osascript on macOS, PowerShell toast on Windows). Needs title; body optional. Only works when the server runs on the machine with the screen.",
+            vec![
+                ("title", str_prop("The notification title.")),
+                ("body", str_prop("The notification body (optional).")),
+            ],
+            vec!["title"],
+        ),
+        tool(
+            "clipboard",
+            "Read or write the operator's clipboard text (wl-copy/xclip/xsel on Linux, pbcopy/pbpaste on macOS, PowerShell on Windows). Op read returns the text; op write needs text. Only works when the server runs on the machine with the screen.",
+            vec![
+                ("op", str_prop("read or write.")),
+                (
+                    "text",
+                    str_prop("The text to put on the clipboard (for write)."),
+                ),
+            ],
+            vec!["op"],
+        ),
     ])
+}
+
+fn applescript_str(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn powershell_str(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Run the first command that exists and succeeds; return its stdout.
+fn run_first(attempts: &[(&str, Vec<String>)]) -> Result<String, String> {
+    run_first_stdin(attempts, None)
+}
+
+fn run_first_stdin(
+    attempts: &[(&str, Vec<String>)],
+    stdin: Option<&str>,
+) -> Result<String, String> {
+    let mut errors = Vec::new();
+    for (program, args) in attempts {
+        let mut command = std::process::Command::new(program);
+        command
+            .args(args)
+            .stdin(if stdin.is_some() {
+                std::process::Stdio::piped()
+            } else {
+                std::process::Stdio::null()
+            })
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        match command.spawn() {
+            Ok(mut child) => {
+                if let Some(text) = stdin {
+                    use std::io::Write;
+                    if let Some(mut pipe) = child.stdin.take() {
+                        let _ = pipe.write_all(text.as_bytes());
+                    }
+                }
+                match child.wait_with_output() {
+                    Ok(output) if output.status.success() => {
+                        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+                    }
+                    Ok(output) => errors.push(format!(
+                        "{program}: {}",
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    )),
+                    Err(e) => errors.push(format!("{program}: {e}")),
+                }
+            }
+            Err(e) => errors.push(format!("{program}: {e}")),
+        }
+    }
+    Err(format!(
+        "no working desktop command on this machine ({})",
+        errors.join("; ")
+    ))
 }
 
 fn result_response(id: &Json, result: Json) -> Json {
@@ -7510,7 +7690,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 58 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 60 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
@@ -7521,7 +7701,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
      memory, memory-snapshot, memory-reflect, binary-overview, list-strings,\n\
      analyze-javascript-application, issue, skills-search, security,\n\
-     artcraft-open, artcraft-call, artcraft-list. It reads the\n\
+     artcraft-open, artcraft-call, artcraft-list, notify, clipboard. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
@@ -7700,7 +7880,7 @@ mod tests {
     fn tools_carry_permission_annotations() {
         // Clients categorize permissions from annotations: reads must
         // say read-only, mutations must not, destructive tools must
-        // say so. Without these every client treats all 58 tools as
+        // say so. Without these every client treats all 60 tools as
         // writes and asks on every call.
         let list = tools_list();
         let Json::Arr(tools) = &list else {
@@ -7748,7 +7928,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 58);
+        assert_eq!(TOOL_NAMES.len(), 60);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();
