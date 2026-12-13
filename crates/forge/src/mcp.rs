@@ -598,6 +598,7 @@ struct State {
     started: Instant,
     browser: Option<BrowserSession>,
     artcraft: HashMap<(String, bool, String), Arc<Mutex<ArtcraftSession>>>,
+    computer: Option<Arc<Mutex<ArtcraftSession>>>,
 }
 
 impl Default for State {
@@ -622,6 +623,7 @@ impl Default for State {
             started: Instant::now(),
             browser: None,
             artcraft: HashMap::new(),
+            computer: None,
         }
     }
 }
@@ -1077,6 +1079,8 @@ impl Server {
             // `artcraft-list` returns text only, so it needs no
             // `call_tool_outcome` arm: `call_tool` covers it.
             "artcraft-list" => self.tool_artcraft_list(args),
+            "computer-call" => self.tool_computer_call(args),
+            "computer-list" => self.tool_computer_list(args),
             "skill" => self.tool_skill(args),
             "subagent" => self.tool_subagent(args),
             "todo" => self.tool_todo(args),
@@ -1126,6 +1130,10 @@ impl Server {
         if name == "artcraft-call" {
             self.gate(name, args)?;
             return self.tool_artcraft_call_outcome(args);
+        }
+        if name == "computer-call" {
+            self.gate(name, args)?;
+            return self.tool_computer_call_outcome(args);
         }
         if name == "image-generate" {
             self.gate(name, args)?;
@@ -3604,6 +3612,127 @@ impl Server {
         Ok((call.text, call.image_png))
     }
 
+    // -- Computer use (cua-driver bridge) ----------------------------------
+    //
+    // `computer-call` forwards one call to cua-driver's own MCP server
+    // (`cua-driver mcp` over stdio), the same bridge shape as
+    // artcraft-call: one driver for macOS, Windows, and Linux, using
+    // each platform's accessibility and input stack (AX, UIAutomation,
+    // AT-SPI; XTest or virtual-keyboard on Linux, ydotool as the
+    // Wayland fallback). The driver is an external runtime requirement,
+    // like Chrome for the browser tools: when absent, both tools error
+    // in plain words with the install path.
+
+    /// `computer-list`: whether cua-driver is installed, and its tool
+    /// list when it is. Read-only.
+    fn tool_computer_list(&self, _args: &Json) -> Result<String, String> {
+        let Some(driver) = find_cua_driver() else {
+            return Ok(
+                "cua-driver: not installed (looked on PATH, in FORGE_CUA_DRIVER_DIR, and in the usual install locations). Install it from https://cua.ai, then call computer-list again."
+                    .to_string(),
+            );
+        };
+        let output = Command::new(&driver)
+            .arg("list-tools")
+            .output()
+            .map_err(|e| format!("computer-list: cannot run {}: {e}", driver.display()))?;
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if text.is_empty() {
+            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!(
+                "computer-list: cua-driver list-tools gave no tools{}",
+                if err.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {err}")
+                }
+            ));
+        }
+        Ok(format!(
+            "cua-driver: installed — {}\n{text}",
+            driver.display()
+        ))
+    }
+
+    /// `computer-call`: forward one tool call to cua-driver and return
+    /// its result text. The driver server is spawned on first use and
+    /// reused; a dead server is respawned on the next call.
+    fn tool_computer_call(&self, args: &Json) -> Result<String, String> {
+        let (text, _image) = self.computer_call_parts(args)?;
+        Ok(text)
+    }
+
+    /// `computer-call` through `call_tool_outcome`: a driver screenshot
+    /// comes back as image content, the same shape as artcraft-call.
+    fn tool_computer_call_outcome(&self, args: &Json) -> Result<ToolOutcome, String> {
+        let (text, image) = self.computer_call_parts(args)?;
+        match image {
+            Some(base64_png) => Ok(ToolOutcome::Image { text, base64_png }),
+            None => Ok(ToolOutcome::Text(text)),
+        }
+    }
+
+    fn computer_call_parts(&self, args: &Json) -> Result<(String, Option<String>), String> {
+        let tool = arg_str(args, "tool")
+            .ok_or("computer-call needs a 'tool' argument (the cua-driver tool name)")?;
+        let arguments = args.get("arguments").cloned().unwrap_or(Json::Obj(vec![]));
+        if !matches!(arguments, Json::Obj(_)) {
+            return Err("computer-call 'arguments' must be an object".to_string());
+        }
+        let timeout = arg_i64(args, "timeout").unwrap_or(30).clamp(1, 60) as u64;
+        let driver = find_cua_driver().ok_or(
+            "computer-call: cua-driver is not installed (looked on PATH, in FORGE_CUA_DRIVER_DIR, and in the usual install locations). Install it from https://cua.ai, then call computer-call again.",
+        )?;
+        let argv = vec!["mcp".to_string()];
+        let session = {
+            let locked = self
+                .state
+                .lock()
+                .map_err(|_| "server state is poisoned".to_string())?;
+            match &locked.computer {
+                Some(s) => Arc::clone(s),
+                None => {
+                    drop(locked);
+                    let spawned = ArtcraftSession::spawn(&driver, &argv, timeout).map_err(|e| {
+                        format!("computer-call: cannot start cua-driver's MCP server: {e}")
+                    })?;
+                    let arc = Arc::new(Mutex::new(spawned));
+                    let mut locked = self
+                        .state
+                        .lock()
+                        .map_err(|_| "server state is poisoned".to_string())?;
+                    locked.computer = Some(Arc::clone(&arc));
+                    arc
+                }
+            }
+        };
+        let mut session = session
+            .lock()
+            .map_err(|_| "computer session is poisoned".to_string())?;
+        if !session.is_alive() {
+            let spawned = ArtcraftSession::spawn(&driver, &argv, timeout).map_err(|e| {
+                format!("computer-call: cannot restart cua-driver's MCP server: {e}")
+            })?;
+            *session = spawned;
+        }
+        let call = match session.call(&tool, &arguments, timeout) {
+            Ok(call) => call,
+            Err(e) => {
+                drop(session);
+                let mut locked = self
+                    .state
+                    .lock()
+                    .map_err(|_| "server state is poisoned".to_string())?;
+                locked.computer = None;
+                return Err(format!("computer-call: {e}"));
+            }
+        };
+        if call.is_error {
+            return Err(call.text);
+        }
+        Ok((call.text, call.image_png))
+    }
+
     // -- Workflow tools -----------------------------------------------------
 
     /// `skill`: read a skill by name (the OpenCode-named skill tool).
@@ -5914,6 +6043,58 @@ fn artcraft_root_argv(entry: &ArtcraftApp, root: &str) -> Vec<String> {
 /// AppImage form (`<AppImage> --cli mcp`) is NOT searched: there is no
 /// known directory to look in, so a machine with only an AppImage
 /// installed gets the plain-words not-installed error.
+/// Locate the cua-driver binary: FORGE_CUA_DRIVER_DIR first (tests and
+/// explicit installs), then PATH, then the usual install locations per
+/// platform (~/.local/bin, /usr/local/bin, %LOCALAPPDATA%\\Programs\\Cua).
+fn find_cua_driver() -> Option<PathBuf> {
+    let names = [
+        "cua-driver",
+        "cua-driver.exe",
+        "cua-driver.cmd",
+        "cua-driver.bat",
+    ];
+    if let Ok(dir) = std::env::var("FORGE_CUA_DRIVER_DIR") {
+        for name in names {
+            let candidate = PathBuf::from(&dir).join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        return None;
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for name in names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    let mut candidates = vec![
+        "/usr/local/bin/cua-driver".to_string(),
+        "/usr/bin/cua-driver".to_string(),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(format!("{home}/.local/bin/cua-driver"));
+        candidates.push(format!("{home}/.cargo/bin/cua-driver"));
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(format!(
+            "{local}\\Programs\\Cua\\cua-driver\\bin\\cua-driver.exe"
+        ));
+        candidates.push(format!("{local}\\Programs\\Cua\\cua-driver.exe"));
+    }
+    for candidate in candidates {
+        let path = PathBuf::from(candidate);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
 fn find_artcraft_binary(name: &str, mac_app: &str) -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("FORGE_ARTCRAFT_CLI_DIR") {
         for candidate in [
@@ -6532,6 +6713,8 @@ const TOOL_NAMES: &[&str] = &[
     "artcraft-open",
     "artcraft-call",
     "artcraft-list",
+    "computer-call",
+    "computer-list",
     "notify",
     "clipboard",
     "desktop-screenshot",
@@ -6581,7 +6764,8 @@ fn tool_annotations(name: &str) -> Json {
         | "analyze-javascript-application"
         | "list-jobs"
         | "get-job-output"
-        | "artcraft-list" => (true, false, true, false),
+        | "artcraft-list"
+        | "computer-list" => (true, false, true, false),
         // Reads that reach outside this machine.
         "websearch" | "browser-read" | "browser-screenshot" | "desktop-screenshot" => {
             (true, false, true, true)
@@ -6606,7 +6790,7 @@ fn tool_annotations(name: &str) -> Json {
     ])
 }
 
-/// The `tools/list` payload: all 62 tools with their input schemas.
+/// The `tools/list` payload: all 64 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -7451,6 +7635,33 @@ fn tools_list() -> Json {
         tool(
             "artcraft-list",
             "List the 17 ArtCraft apps (FigCraft, WordCraft, and the other Crafting Apps) with installed or not, one line each: which ones artcraft-call can reach. No arguments. Installed means the app's CLI binary was found (PATH, FORGE_ARTCRAFT_CLI_DIR, or the usual install locations); AppImage installs are not auto-detected. Spawns nothing.",
+            vec![],
+            vec![],
+        ),
+        tool(
+            "computer-call",
+            "Drive the operator's real desktop through cua-driver, the cross-platform computer-use driver (macOS, Windows, Linux): list apps and windows, snapshot a window's accessibility tree plus screenshot (get_window_state), click, type_text, press_key, hotkey, scroll, drag, launch_app. Forwards one call to `cua-driver mcp` over stdio and returns its result, image included. The driver is spawned on first use and reused. Needs tool; call computer-list first to see what the driver offers. Only works when the server runs on the machine with the screen; on Linux Wayland, native windows need the driver's Wayland path and input may need ydotool.",
+            vec![
+                (
+                    "tool",
+                    str_prop(
+                        "The cua-driver tool name (e.g. list_windows, get_window_state, click, type_text).",
+                    ),
+                ),
+                (
+                    "arguments",
+                    obj_prop("The driver tool's arguments object (optional, default {})."),
+                ),
+                (
+                    "timeout",
+                    int_prop("Seconds to wait for the driver (default 30, max 60)."),
+                ),
+            ],
+            vec!["tool"],
+        ),
+        tool(
+            "computer-list",
+            "List what cua-driver offers on this machine: whether the driver binary is installed and, when it is, its tools (one line each, from `cua-driver list-tools`). No arguments. Installed means the binary was found on PATH, in FORGE_CUA_DRIVER_DIR, or in the usual install locations. Read-only.",
             vec![],
             vec![],
         ),
@@ -8401,7 +8612,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
      memory, memory-snapshot, memory-reflect, binary-overview, list-strings,\n\
      analyze-javascript-application, issue, skills-search, security,\n\
-     artcraft-open, artcraft-call, artcraft-list, notify, clipboard. It reads the\n\
+     artcraft-open, artcraft-call, artcraft-list, computer-call,\n     computer-list, notify, clipboard, desktop-screenshot, packages. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
@@ -8598,7 +8809,7 @@ mod tests {
     fn tools_carry_permission_annotations() {
         // Clients categorize permissions from annotations: reads must
         // say read-only, mutations must not, destructive tools must
-        // say so. Without these every client treats all 62 tools as
+        // say so. Without these every client treats all 64 tools as
         // writes and asks on every call.
         let list = tools_list();
         let Json::Arr(tools) = &list else {
