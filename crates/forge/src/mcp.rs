@@ -4157,10 +4157,8 @@ impl Server {
                     } else {
                         tail_lines(&out, 40)
                     };
-                    sections.push(format!(
-                        "## {name}{}\n{body}",
-                        if ok { "" } else { " (check reported issues)" }
-                    ));
+                    let _ = ok;
+                    sections.push(format!("## {name}\n{body}"));
                 }
                 "update" => {
                     if *sudo {
