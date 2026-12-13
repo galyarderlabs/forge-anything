@@ -2492,7 +2492,12 @@ impl Server {
     /// Chromium family first, Firefox family when none exists.
     /// `headless=false` needs a display; Chrome headless uses the new
     /// headless mode (the old `--headless` was removed from Chrome).
-    fn launch_browser(&self, headless: bool, timeout_secs: u64) -> Result<BrowserSession, String> {
+    fn launch_browser(
+        &self,
+        headless: bool,
+        timeout_secs: u64,
+        prefer: Option<&str>,
+    ) -> Result<BrowserSession, String> {
         if !headless
             && std::env::var_os("DISPLAY").is_none()
             && std::env::var_os("WAYLAND_DISPLAY").is_none()
@@ -2502,7 +2507,22 @@ impl Server {
                     .to_string(),
             );
         }
+        if prefer == Some("firefox") {
+            return match find_firefox() {
+                Some(ff) => self.launch_firefox(ff, headless, timeout_secs),
+                None => Err(
+                    "browser-open: Firefox was requested but no Firefox, LibreWolf, or Waterfox binary was found on PATH"
+                        .to_string(),
+                ),
+            };
+        }
         let Some(exe) = find_chrome() else {
+            if prefer == Some("chrome") {
+                return Err(
+                    "browser-open: Chrome was requested but no Chrome, Chromium, or Brave binary was found on PATH"
+                        .to_string(),
+                );
+            }
             return match find_firefox() {
                 Some(ff) => self.launch_firefox(ff, headless, timeout_secs),
                 None => Err(
@@ -2572,15 +2592,30 @@ impl Server {
             ));
         }
         let timeout = arg_i64(args, "timeout").unwrap_or(30).clamp(1, 60) as u64;
+        let prefer = arg_str(args, "browser");
+        if let Some(p) = &prefer {
+            if p != "chrome" && p != "firefox" {
+                return Err(format!(
+                    "browser-open: unknown browser '{p}' (chrome, firefox)"
+                ));
+            }
+        }
         let reuse = {
             let locked = self
                 .state
                 .lock()
                 .map_err(|_| "server state is poisoned".to_string())?;
-            locked
-                .browser
-                .as_ref()
-                .is_some_and(|s| s.headless() == headless && s.has_page())
+            locked.browser.as_ref().is_some_and(|s| {
+                s.headless() == headless
+                    && s.has_page()
+                    && match prefer.as_deref() {
+                        Some("firefox") => {
+                            matches!(s, BrowserSession::Firefox(_))
+                        }
+                        Some(_) => matches!(s, BrowserSession::Chrome { .. }),
+                        None => true,
+                    }
+            })
         };
         if reuse {
             if let Some(ff) = self.firefox_handle() {
@@ -2599,7 +2634,7 @@ impl Server {
         if let Some(session) = old {
             let _ = self.close_session(session, timeout);
         }
-        let mut session = self.launch_browser(headless, timeout)?;
+        let mut session = self.launch_browser(headless, timeout, prefer.as_deref())?;
         if matches!(session, BrowserSession::Firefox(_)) {
             // Park the session first so the navigate path can clone
             // its handle out of state like every other tool.
@@ -6953,7 +6988,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "browser-open",
-            "Open a URL in the browser (a system Chrome/Chromium over CDP; headless by default). One browser session per server process, one page; a new call reuses the page when the headless setting matches. Destructive, open-world: it loads a page outside the repo. Needs a Chrome or Chromium binary installed; without one it errors in plain words.",
+            "Open a URL in the browser (a system Chrome/Chromium over CDP, or Firefox over BiDi with browser=firefox; headless by default). One browser session per server process, one page; a new call reuses the page when the headless setting matches. Destructive, open-world: it loads a page outside the repo. Needs a Chrome/Chromium/Brave or Firefox-family binary installed; without one it errors in plain words.",
             vec![
                 ("url", str_prop("The http(s) URL to open.")),
                 (
@@ -6967,6 +7002,12 @@ fn tools_list() -> Json {
                     ),
                 ),
                 ("timeout", int_prop("Seconds to wait (default 30, max 60).")),
+                (
+                    "browser",
+                    str_prop(
+                        "chrome (default when installed) or firefox (Firefox/LibreWolf/Waterfox over BiDi).",
+                    ),
+                ),
             ],
             vec!["url"],
         ),
