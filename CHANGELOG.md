@@ -2,6 +2,17 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.10] - 2026-12-13
+
+### Added
+
+- **Packages tool.** List pending system updates and run them per manager (pacman, yay, apt, dnf, brew, winget, flatpak, npm global). System managers use passwordless sudo when available and otherwise report the exact command to run.
+- **Windows and macOS CI.** The full test suite and a live MCP smoke now run on Windows and macOS, not only the installer.
+
+### Fixed
+
+- **Windows and macOS foundations.** Home from USERPROFILE, config in %APPDATA% and ~/Library/Application Support, PowerShell for the shell tool on Windows, .exe/.cmd/.bat program lookup, Chrome/Brave in Program Files and /Applications, certutil checksum verification, smoke.ps1, and PATH-first service command resolution.
+
 ## [4.19.9] - 2026-12-13
 
 ### Fixed
