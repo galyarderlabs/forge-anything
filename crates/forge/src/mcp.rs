@@ -2517,6 +2517,12 @@ impl Server {
             };
         }
         let Some(exe) = find_chrome() else {
+            if prefer == Some("chrome") {
+                return Err(
+                    "browser-open: Chrome was requested but no Chrome, Chromium, or Brave binary was found on PATH"
+                        .to_string(),
+                );
+            }
             return match find_firefox() {
                 Some(ff) => self.launch_firefox(ff, headless, timeout_secs),
                 None => Err(
@@ -6982,7 +6988,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "browser-open",
-            "Open a URL in the browser (a system Chrome/Chromium over CDP, or Firefox over BiDi with browser=firefox; headless by default). One browser session per server process, one page; a new call reuses the page when the headless setting matches. Destructive, open-world: it loads a page outside the repo. Needs a Chrome or Chromium binary installed; without one it errors in plain words.",
+            "Open a URL in the browser (a system Chrome/Chromium over CDP, or Firefox over BiDi with browser=firefox; headless by default). One browser session per server process, one page; a new call reuses the page when the headless setting matches. Destructive, open-world: it loads a page outside the repo. Needs a Chrome/Chromium/Brave or Firefox-family binary installed; without one it errors in plain words.",
             vec![
                 ("url", str_prop("The http(s) URL to open.")),
                 (
