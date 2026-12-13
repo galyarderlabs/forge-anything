@@ -33,7 +33,7 @@ What ships today:
   (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`,
   `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory-retain`, `memory`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`,
   `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`,
-  `browser-close`, `security`, `artcraft-open`, `artcraft-call`, and `artcraft-list`. Stdio by default, local only; `mcp --http` serves the same tools over HTTP behind a bearer token (plus a minimal OAuth shim for browser-based clients), and `deploy` puts it on the internet through the user's own Cloudflare account. The stdio server opens no socket;
+  `browser-close`, `security`, `artcraft-open`, `artcraft-call`, `artcraft-list`, `notify`, and `clipboard`. Stdio by default, local only; `mcp --http` serves the same tools over HTTP behind a bearer token (plus a minimal OAuth shim for browser-based clients), and `deploy` puts it on the internet through the user's own Cloudflare account. The stdio server opens no socket;
   web tools run through the local shell and curl on the operator's
   own network. It is the distribution: install the MCP and a chatbot
   or an agent gets the tools plus the workflow.

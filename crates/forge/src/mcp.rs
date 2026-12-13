@@ -7690,7 +7690,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 58 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 60 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
@@ -7701,7 +7701,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
      memory, memory-snapshot, memory-reflect, binary-overview, list-strings,\n\
      analyze-javascript-application, issue, skills-search, security,\n\
-     artcraft-open, artcraft-call, artcraft-list. It reads the\n\
+     artcraft-open, artcraft-call, artcraft-list, notify, clipboard. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
