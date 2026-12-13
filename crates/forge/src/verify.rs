@@ -668,7 +668,9 @@ fn check_company_read(project: &Path) -> Result<(), String> {
             "company list does not name Lean Dev Shop: {listing}"
         ));
     }
-    let text = company::read_company(project, "lean-dev-shop").map_err(|(_, message)| message)?;
+    let text = company::read_company(project, "lean-dev-shop")
+        .map_err(|(_, message)| message)?
+        .replace('\\', "/");
     for expected in [
         "Lean Dev Shop builds software.",
         "agents/ceo/AGENTS.md (agent): CEO",
@@ -694,11 +696,13 @@ fn check_http_company_read(server: &HttpServer) -> Result<(), String> {
             "company list does not name Lean Dev Shop: {listing}"
         ));
     }
-    let text = server.tool_text(
-        5,
-        "tools/call",
-        r#"{"name":"read_company","arguments":{"slug":"lean-dev-shop","dir":"my-project-b"}}"#,
-    )?;
+    let text = server
+        .tool_text(
+            5,
+            "tools/call",
+            r#"{"name":"read_company","arguments":{"slug":"lean-dev-shop","dir":"my-project-b"}}"#,
+        )?
+        .replace('\\', "/");
     for expected in [
         "Lean Dev Shop builds software.",
         "agents/ceo/AGENTS.md (agent): CEO",

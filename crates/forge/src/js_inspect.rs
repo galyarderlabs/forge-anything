@@ -818,6 +818,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn analyze_dir_follows_a_symlinked_js_file() {
         let dir = std::env::temp_dir().join("forge-js-test-symlink");
         let _ = std::fs::remove_dir_all(&dir);

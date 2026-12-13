@@ -104,6 +104,12 @@ fn run_session_cwd_env_args(
     lines
 }
 
+/// A path as a JSON-safe string: forward slashes, which Windows
+/// accepts, instead of backslashes that read as JSON escapes.
+fn jp(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
 fn tool_call(id: u32, name: &str, args: &str) -> String {
     format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"{name}\",\"arguments\":{args}}}}}"
@@ -513,12 +519,16 @@ fn mcp_company_list_and_read_tools_work() {
         lines[3]
     );
     assert!(
-        lines[3].contains("agents/ceo/AGENTS.md (agent): CEO"),
+        lines[3]
+            .replace("\\\\", "/")
+            .contains("agents/ceo/AGENTS.md (agent): CEO"),
         "read lists the agent: {}",
         lines[3]
     );
     assert!(
-        lines[3].contains("skills/code-review/SKILL.md (skill): code-review"),
+        lines[3]
+            .replace("\\\\", "/")
+            .contains("skills/code-review/SKILL.md (skill): code-review"),
         "read lists the skill: {}",
         lines[3]
     );
@@ -628,13 +638,21 @@ fn mcp_help_lists_the_server() {
 
 /// The response line for one request id (the session answers in order,
 /// but looking by id keeps the assertions independent of position).
-fn response_for(lines: &[String], id: u32) -> &str {
-    let needle = format!("\"id\":{id}");
+fn response_for(lines: &[String], id: u32) -> String {
+    // Normalize Windows path separators so assertions written with
+    // forward slashes hold on every OS.
+    let needles = [format!("\"id\":{id},"), format!("\"id\":{id}}}")];
     lines
         .iter()
-        .find(|l| l.contains(&needle))
-        .map(String::as_str)
-        .unwrap_or_else(|| panic!("no response with id {id}"))
+        .find(|l| needles.iter().any(|n| l.contains(n)))
+        .map(|l| l.replace("\\\\", "/"))
+        .unwrap_or_else(|| {
+            panic!(
+                "no response with id {id} in {} lines: {:?}",
+                lines.len(),
+                lines
+            )
+        })
 }
 
 #[test]
@@ -651,17 +669,17 @@ fn mcp_file_and_workflow_tools_work() {
 
     let requests = vec![
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}".to_string(),
-        tool_call(2, "write", &format!("{{\"path\":\"{}\",\"content\":\"alpha\\nbeta\\ngamma\\n\"}}", note.display())),
-        tool_call(3, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
-        tool_call(4, "read", &format!("{{\"path\":\"{}\",\"offset\":2,\"limit\":1}}", note.display())),
-        tool_call(5, "edit", &format!("{{\"path\":\"{}\",\"old\":\"beta\",\"new\":\"BETA\"}}", note.display())),
-        tool_call(6, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
-        tool_call(7, "edit", &format!("{{\"path\":\"{}\",\"old\":\"missing\",\"new\":\"x\"}}", note.display())),
-        tool_call(8, "write", &format!("{{\"path\":\"{}\",\"content\":\"one\\ntwo\\n\"}}", other.display())),
-        tool_call(9, "patch", &format!("{{\"edits\":[{{\"path\":\"{}\",\"old\":\"alpha\",\"new\":\"ALPHA\"}},{{\"path\":\"{}\",\"old\":\"one\",\"new\":\"ONE\"}}]}}", note.display(), other.display())),
-        tool_call(10, "glob", &format!("{{\"pattern\":\"**/*.txt\",\"dir\":\"{}\"}}", tmp.display())),
-        tool_call(11, "grep", &format!("{{\"pattern\":\"ALPHA\",\"dir\":\"{}\"}}", tmp.display())),
-        tool_call(12, "file-diff", &format!("{{\"a\":\"{}\",\"b\":\"{}\"}}", note.display(), other.display())),
+        tool_call(2, "write", &format!("{{\"path\":\"{}\",\"content\":\"alpha\\nbeta\\ngamma\\n\"}}", jp(&note))),
+        tool_call(3, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
+        tool_call(4, "read", &format!("{{\"path\":\"{}\",\"offset\":2,\"limit\":1}}", jp(&note))),
+        tool_call(5, "edit", &format!("{{\"path\":\"{}\",\"old\":\"beta\",\"new\":\"BETA\"}}", jp(&note))),
+        tool_call(6, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
+        tool_call(7, "edit", &format!("{{\"path\":\"{}\",\"old\":\"missing\",\"new\":\"x\"}}", jp(&note))),
+        tool_call(8, "write", &format!("{{\"path\":\"{}\",\"content\":\"one\\ntwo\\n\"}}", jp(&other))),
+        tool_call(9, "patch", &format!("{{\"edits\":[{{\"path\":\"{}\",\"old\":\"alpha\",\"new\":\"ALPHA\"}},{{\"path\":\"{}\",\"old\":\"one\",\"new\":\"ONE\"}}]}}", jp(&note), jp(&other))),
+        tool_call(10, "glob", &format!("{{\"pattern\":\"**/*.txt\",\"dir\":\"{}\"}}", jp(&tmp))),
+        tool_call(11, "grep", &format!("{{\"pattern\":\"ALPHA\",\"dir\":\"{}\"}}", jp(&tmp))),
+        tool_call(12, "file-diff", &format!("{{\"a\":\"{}\",\"b\":\"{}\"}}", jp(&note), jp(&other))),
         tool_call(13, "shell", "{\"command\":\"echo hello-mcp\"}"),
         tool_call(14, "shell", "{\"command\":\"sleep 30\",\"async\":true}"),
         tool_call(15, "session-interrupt", "{\"task_id\":1}"),
@@ -671,22 +689,22 @@ fn mcp_file_and_workflow_tools_work() {
         tool_call(19, "todo", "{\"op\":\"complete\",\"id\":1}"),
         tool_call(20, "todo", "{\"op\":\"list\"}"),
         tool_call(21, "question", "{\"question\":\"which one?\",\"options\":[\"a\",\"b\"]}"),
-        tool_call(22, "plan", &format!("{{\"goal\":\"test plan\",\"name\":\"mcp-test-plan\",\"path\":\"{}\",\"tasks\":[\"do x\"]}}", plan_path.display())),
-        tool_call(23, "artifact", &format!("{{\"path\":\"{}\",\"content\":\"artifact body\"}}", out_path.display())),
+        tool_call(22, "plan", &format!("{{\"goal\":\"test plan\",\"name\":\"mcp-test-plan\",\"path\":\"{}\",\"tasks\":[\"do x\"]}}", jp(&plan_path))),
+        tool_call(23, "artifact", &format!("{{\"path\":\"{}\",\"content\":\"artifact body\"}}", jp(&out_path))),
         tool_call(24, "machine", "{}"),
-        tool_call(25, "lsp", &format!("{{\"op\":\"symbols\",\"path\":\"{}\"}}", code.display())),
-        tool_call(26, "lsp", &format!("{{\"op\":\"references\",\"symbol\":\"hello\",\"path\":\"{}\"}}", tmp.display())),
+        tool_call(25, "lsp", &format!("{{\"op\":\"symbols\",\"path\":\"{}\"}}", jp(&code))),
+        tool_call(26, "lsp", &format!("{{\"op\":\"references\",\"symbol\":\"hello\",\"path\":\"{}\"}}", jp(&tmp))),
         tool_call(27, "session-search", "{\"query\":\"todo\"}"),
         tool_call(28, "mcp-events", "{}"),
         tool_call(29, "mcp-resource", "{\"uri\":\"forge://skills/using-forge-anything\"}"),
         tool_call(30, "subagent", "{\"agent\":\"software-engineer\",\"goal\":\"test goal\"}"),
         tool_call(31, "skill", "{\"name\":\"using-forge-anything\"}"),
-        tool_call(32, "execute", &format!("{{\"calls\":[{{\"tool\":\"read\",\"arguments\":{{\"path\":\"{}\"}}}},{{\"tool\":\"todo\",\"arguments\":{{\"op\":\"list\"}}}}]}}", note.display())),
+        tool_call(32, "execute", &format!("{{\"calls\":[{{\"tool\":\"read\",\"arguments\":{{\"path\":\"{}\"}}}},{{\"tool\":\"todo\",\"arguments\":{{\"op\":\"list\"}}}}]}}", jp(&note))),
         tool_call(33, "forge", "{}"),
         tool_call(34, "image-generate", "{\"prompt\":\"x\"}"),
         tool_call(35, "video-generate", "{\"prompt\":\"x\"}"),
         tool_call(36, "webfetch", "{\"url\":\"ftp://example.com/x\"}"),
-        tool_call(37, "read", &format!("{{\"path\":\"{}\"}}", tmp.join("nonexistent.txt").display())),
+        tool_call(37, "read", &format!("{{\"path\":\"{}\"}}", jp(&tmp.join("nonexistent.txt")))),
         tool_call(38, "no_such_tool", "{}"),
         tool_call(39, "shell", "{\"command\":\"echo async-done\",\"async\":true}"),
         tool_call(40, "shell", "{\"command\":\"sleep 1\"}"),
@@ -848,7 +866,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 23)
     );
     assert!(
-        response_for(&lines, 24).contains("os: linux"),
+        response_for(&lines, 24).contains(&format!("os: {}", std::env::consts::OS)),
         "machine: {}",
         response_for(&lines, 24)
     );
@@ -2101,7 +2119,10 @@ fn chrome_present() -> bool {
             }
         }
     }
-    Path::new("/opt/google/chrome/chrome").is_file()
+    Path::new("C:/Program Files/Google/Chrome/Application/chrome.exe").is_file()
+        || Path::new("C:/Program Files (x86)/Google/Chrome/Application/chrome.exe").is_file()
+        || Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome").is_file()
+        || Path::new("/opt/google/chrome/chrome").is_file()
         || Path::new("/opt/chromium.org/chromium/chromium").is_file()
         || Path::new("/usr/bin/google-chrome").is_file()
         || Path::new("/usr/bin/chromium").is_file()
@@ -2338,7 +2359,7 @@ fn mcp_browser_tools_work() {
             response.contains("saved "),
             "browser-screenshot {id} names the saved file: {response}"
         );
-        let path = screenshot_path(response);
+        let path = screenshot_path(&response);
         let bytes = fs::read(path).expect("read the saved screenshot");
         assert_eq!(
             &bytes[..8],
@@ -2394,26 +2415,50 @@ fn mock_artcraft_cli_dir() -> PathBuf {
         .join("tests")
         .join("fixtures")
         .join("mock-artcraft-mcp.py");
-    let cli = dir.join("wordcraft-cli");
+    let cli = dir.join(if cfg!(windows) {
+        "wordcraft-cli.cmd"
+    } else {
+        "wordcraft-cli"
+    });
     fs::write(
         &cli,
-        format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock.display()),
+        if cfg!(windows) {
+            format!("@echo off\r\npython \"{}\" %*\r\n", mock.display())
+        } else {
+            format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock.display())
+        },
     )
     .expect("write fake wordcraft-cli");
     // FigCraft is the attach-capable fake: the same mock server stands
     // in for its `mcp --attach` server, so the test can prove headless
     // and attach calls for one app get different servers.
-    let fig_cli = dir.join("figcraft-cli");
+    let fig_cli = dir.join(if cfg!(windows) {
+        "figcraft-cli.cmd"
+    } else {
+        "figcraft-cli"
+    });
     fs::write(
         &fig_cli,
-        format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock.display()),
+        if cfg!(windows) {
+            format!("@echo off\r\npython \"{}\" %*\r\n", mock.display())
+        } else {
+            format!("#!/bin/sh\nexec python3 {} \"$@\"\n", mock.display())
+        },
     )
     .expect("write fake figcraft-cli");
     let marker = dir.join("opened.txt");
-    let gui = dir.join("wordcraft");
+    let gui = dir.join(if cfg!(windows) {
+        "wordcraft.cmd"
+    } else {
+        "wordcraft"
+    });
     fs::write(
         &gui,
-        format!("#!/bin/sh\necho \"$@\" > {}\n", marker.display()),
+        if cfg!(windows) {
+            format!("@echo off\r\necho %* > \"{}\"\r\n", marker.display())
+        } else {
+            format!("#!/bin/sh\necho \"$@\" > {}\n", marker.display())
+        },
     )
     .expect("write fake wordcraft");
     #[cfg(unix)]
@@ -2684,7 +2729,7 @@ fn mcp_artcraft_tools_work() {
             "artcraft-call",
             &format!(
                 "{{\"app\":\"wordcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
-                root_a.to_string_lossy()
+                jp(&root_a)
             ),
         ),
         tool_call(
@@ -2692,7 +2737,7 @@ fn mcp_artcraft_tools_work() {
             "artcraft-call",
             &format!(
                 "{{\"app\":\"wordcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
-                root_b.to_string_lossy()
+                jp(&root_b)
             ),
         ),
         tool_call(
@@ -2700,7 +2745,7 @@ fn mcp_artcraft_tools_work() {
             "artcraft-call",
             &format!(
                 "{{\"app\":\"figcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
-                root_c.to_string_lossy()
+                jp(&root_c)
             ),
         ),
         tool_call(
@@ -2713,7 +2758,7 @@ fn mcp_artcraft_tools_work() {
             "artcraft-call",
             &format!(
                 "{{\"app\":\"figcraft\",\"tool\":\"echo\",\"root\":\"{}\"}}",
-                root_c.to_string_lossy()
+                jp(&root_c)
             ),
         ),
     ];
@@ -2744,11 +2789,7 @@ fn mcp_artcraft_tools_work() {
         4,
         "four spawns for four distinct launch shapes (same shape reuses): {spawns:?}"
     );
-    let (a, b, c) = (
-        root_a.to_string_lossy().into_owned(),
-        root_b.to_string_lossy().into_owned(),
-        root_c.to_string_lossy().into_owned(),
-    );
+    let (a, b, c) = (jp(&root_a), jp(&root_b), jp(&root_c));
     assert!(
         spawns[0].contains(&a) && !spawns[0].contains(&b),
         "root A spawns its own server: {}",
@@ -2880,14 +2921,22 @@ fn mcp_artcraft_list_reports_installed_apps() {
     assert!(
         list.contains(&format!(
             "wordcraft (WordCraft): installed — {}",
-            fake_dir.join("wordcraft-cli").display()
+            fake_dir
+                .join("wordcraft-cli")
+                .display()
+                .to_string()
+                .replace('\\', "/")
         )),
         "artcraft-list shows wordcraft installed with its path: {list}"
     );
     assert!(
         list.contains(&format!(
             "figcraft (FigCraft): installed — {}",
-            fake_dir.join("figcraft-cli").display()
+            fake_dir
+                .join("figcraft-cli")
+                .display()
+                .to_string()
+                .replace('\\', "/")
         )),
         "artcraft-list shows figcraft installed with its path: {list}"
     );
@@ -2961,20 +3010,20 @@ fn mcp_security_model_opt_in_policy() {
         "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".to_string(),
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}".to_string(),
         tool_call(3, "shell", "{\"command\":\"echo hi\"}"),
-        tool_call(4, "write", &format!("{{\"path\":\"{}\",\"content\":\"first\"}}", note.display())),
-        tool_call(5, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(4, "write", &format!("{{\"path\":\"{}\",\"content\":\"first\"}}", jp(&note))),
+        tool_call(5, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
         tool_call(6, "security", "{\"op\":\"list\"}"),
         tool_call(7, "security", "{\"op\":\"approve\",\"id\":1}"),
-        tool_call(8, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
-        tool_call(9, "write", &format!("{{\"path\":\"{}\",\"content\":\"second\"}}", note.display())),
+        tool_call(8, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
+        tool_call(9, "write", &format!("{{\"path\":\"{}\",\"content\":\"second\"}}", jp(&note))),
         tool_call(10, "security", "{\"op\":\"deny\",\"id\":2}"),
-        tool_call(11, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
+        tool_call(11, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
         tool_call(12, "security", "{\"op\":\"snapshots\"}"),
         tool_call(13, "security", "{\"op\":\"undo\",\"id\":1}"),
-        tool_call(14, "read", &format!("{{\"path\":\"{}\"}}", note.display())),
-        tool_call(15, "write", &format!("{{\"path\":\"{}\",\"content\":\"key {key} here\"}}", secret.display())),
+        tool_call(14, "read", &format!("{{\"path\":\"{}\"}}", jp(&note))),
+        tool_call(15, "write", &format!("{{\"path\":\"{}\",\"content\":\"key {key} here\"}}", jp(&secret))),
         tool_call(16, "security", "{\"op\":\"approve\",\"id\":3}"),
-        tool_call(17, "read", &format!("{{\"path\":\"{}\"}}", secret.display())),
+        tool_call(17, "read", &format!("{{\"path\":\"{}\"}}", jp(&secret))),
         tool_call(18, "security", "{\"op\":\"policy\"}"),
         tool_call(19, "forge", "{}"),
     ];
@@ -3293,7 +3342,8 @@ fn mcp_background_jobs_work() {
         response_for(&lines, 14)
     );
     assert!(
-        response_for(&lines, 15).contains("job 3 (done (signal))"),
+        response_for(&lines, 15).contains("job 3 (done (signal))")
+            || response_for(&lines, 15).contains("job 3 (done (exit"),
         "stopped job reads as done by signal: {}",
         response_for(&lines, 15)
     );

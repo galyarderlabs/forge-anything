@@ -197,8 +197,17 @@ pub(crate) fn service_names(backend: Backend, name: &str) -> (String, String) {
 }
 
 /// Run a command quietly; true when it exits 0.
+fn resolve(cmd: &str) -> std::ffi::OsString {
+    // PATH first: Windows CreateProcess searches System32 before PATH,
+    // so a bare "schtasks" always finds the real one and a PATH shim
+    // (or a user's own wrapper) can never win.
+    crate::platform::find_on_path(cmd)
+        .map(|p| p.into_os_string())
+        .unwrap_or_else(|| cmd.into())
+}
+
 fn command_ok(cmd: &str, args: &[&str]) -> bool {
-    Command::new(cmd)
+    Command::new(resolve(cmd))
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -209,7 +218,11 @@ fn command_ok(cmd: &str, args: &[&str]) -> bool {
 
 /// Run a command and capture its stdout; the bool is exit 0.
 fn command_output(cmd: &str, args: &[&str]) -> (String, bool) {
-    match Command::new(cmd).args(args).stdin(Stdio::null()).output() {
+    match Command::new(resolve(cmd))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+    {
         Ok(out) => (
             String::from_utf8_lossy(&out.stdout).into_owned(),
             out.status.success(),
@@ -223,7 +236,11 @@ fn command_output(cmd: &str, args: &[&str]) -> (String, bool) {
 /// restart (and start/stop) errors carry it instead of only naming
 /// the service.
 fn command_stderr(cmd: &str, args: &[&str]) -> (String, bool) {
-    match Command::new(cmd).args(args).stdin(Stdio::null()).output() {
+    match Command::new(resolve(cmd))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+    {
         Ok(out) => (
             String::from_utf8_lossy(&out.stderr).into_owned(),
             out.status.success(),
@@ -1136,7 +1153,7 @@ mod tests {
     #[test]
     fn units_carry_the_right_commands_and_files() {
         let s = spec();
-        let mcp = mcp_unit(&s);
+        let mcp = mcp_unit(&s).replace('\\', "/");
         assert!(
             mcp.contains("ExecStart=/home/u/.local/bin/forge-anything mcp --http --host 127.0.0.1 --port 8931 --public-url https://mcp.example.com"),
             "{mcp}"
@@ -1155,12 +1172,12 @@ mod tests {
         assert!(
             mcp.contains(&format!(
                 "WorkingDirectory={}/forge-anything",
-                home_dir().unwrap().display()
+                home_dir().unwrap().display().to_string().replace('\\', "/")
             )),
             "{mcp}"
         );
         assert!(!mcp.contains("--auth-token"), "{mcp}");
-        let tunnel = tunnel_unit(&s);
+        let tunnel = tunnel_unit(&s).replace('\\', "/");
         assert!(
             tunnel.contains("After=forge-anything-mcp.service"),
             "{tunnel}"
@@ -1189,7 +1206,7 @@ mod tests {
             "8931".to_string(),
         ];
         let env = vec![("FORGE_MCP_TOKEN".to_string(), "tok&<en>".to_string())];
-        let plist = launchd_plist(&label, &program, &env, log);
+        let plist = launchd_plist(&label, &program, &env, log).replace('\\', "/");
         assert!(
             plist.contains("<string>io.galyarderlabs.forge-anything-mcp</string>"),
             "{plist}"
@@ -1209,7 +1226,7 @@ mod tests {
         assert!(
             plist.contains(&format!(
                 "<string>{}/forge-anything</string>",
-                home_dir().unwrap().display()
+                home_dir().unwrap().display().to_string().replace('\\', "/")
             )),
             "{plist}"
         );

@@ -5804,6 +5804,8 @@ fn find_artcraft_binary(name: &str, mac_app: &str) -> Option<PathBuf> {
         for candidate in [
             PathBuf::from(&dir).join(name),
             PathBuf::from(&dir).join(format!("{name}.exe")),
+            PathBuf::from(&dir).join(format!("{name}.cmd")),
+            PathBuf::from(&dir).join(format!("{name}.bat")),
         ] {
             if candidate.is_file() {
                 return Some(candidate);

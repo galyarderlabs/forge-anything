@@ -876,7 +876,9 @@ mod tests {
         write_test_package(&pkg);
         let target = tmp.join("my-project");
         import_company(&pkg, &target, false).expect("import succeeds");
-        let text = read_company(&target, "lean-dev-shop").expect("read succeeds");
+        let text = read_company(&target, "lean-dev-shop")
+            .expect("read succeeds")
+            .replace('\\', "/");
         assert!(
             text.contains("Lean Dev Shop builds software."),
             "read: {text}"

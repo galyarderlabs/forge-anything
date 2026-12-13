@@ -332,7 +332,7 @@ fn sha256_of(path: &Path) -> Result<String, String> {
         return out
             .split_whitespace()
             .next()
-            .map(|h| h.to_ascii_lowercase())
+            .map(|h| h.trim_start_matches('\\').to_ascii_lowercase())
             .ok_or("sha256sum printed no hash".to_string());
     }
     if command_exists("shasum") {
@@ -340,10 +340,25 @@ fn sha256_of(path: &Path) -> Result<String, String> {
         return out
             .split_whitespace()
             .next()
-            .map(|h| h.to_ascii_lowercase())
+            .map(|h| h.trim_start_matches('\\').to_ascii_lowercase())
             .ok_or("shasum printed no hash".to_string());
     }
-    Err("sha256sum or shasum is required to verify the download".to_string())
+    if command_exists("certutil") {
+        // Windows built-in: certutil -hashfile <file> SHA256 prints the
+        // hash on its own line between two banner lines.
+        let out = run_command("certutil", &["-hashfile", &path_str, "SHA256"])?;
+        return out
+            .lines()
+            .map(|l| {
+                l.chars()
+                    .filter(|c| c.is_ascii_hexdigit())
+                    .collect::<String>()
+            })
+            .find(|l| l.len() == 64 && l.chars().all(|c| c.is_ascii_hexdigit()))
+            .map(|h| h.trim_start_matches('\\').to_ascii_lowercase())
+            .ok_or("certutil printed no hash".to_string());
+    }
+    Err("sha256sum, shasum, or certutil is required to verify the download".to_string())
 }
 
 /// Download a URL to a file with curl, showing a live progress bar.

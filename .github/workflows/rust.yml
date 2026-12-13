@@ -162,3 +162,35 @@ jobs:
         run: |
           ./crates/forge/target/release/forge-anything smoke | tee /tmp/forge-anything-smoke.txt
           grep -q "SMOKE TEST PASSED" /tmp/forge-anything-smoke.txt
+
+  cross-platform:
+    # Windows and macOS run the same test suite and a live MCP smoke,
+    # not just the installer. Headless runners cannot prove notify,
+    # clipboard, or screenshot; everything else must pass here.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Install Rust 1.85 (MSRV)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master
+        with:
+          toolchain: "1.85"
+
+      - name: Test (unit + e2e acceptance)
+        working-directory: crates/forge
+        run: cargo test --locked
+
+      - name: Build release binary
+        working-directory: crates/forge
+        run: cargo build --release --locked
+
+      - name: MCP smoke (tools/list + shell)
+        shell: bash
+        run: |
+          BIN="crates/forge/target/release/forge-anything"
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          python3 scripts/ci-smoke.py "$BIN" || python scripts/ci-smoke.py "$BIN"

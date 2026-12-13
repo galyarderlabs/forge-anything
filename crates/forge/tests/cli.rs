@@ -111,7 +111,7 @@ fn write_company_package(dir: &Path, slug: &str, name: &str) {
 fn company_help_lists_the_actions() {
     let out = run_forge(&["company", "--help"]);
     assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
     assert!(text.contains("forge-anything company"));
     assert!(text.contains("import"));
     assert!(text.contains("forge-anything company import --from"));
@@ -226,7 +226,7 @@ fn company_list_shows_an_imported_company() {
         "list failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
     assert!(
         text.contains("Lean Dev Shop (lean-dev-shop)"),
         "list: {text}"
@@ -245,7 +245,7 @@ fn company_list_on_an_empty_project_says_none() {
     fs::create_dir_all(&target).expect("create target");
     let out = run_forge(&["company", "list", target.to_str().unwrap()]);
     assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
     assert!(text.contains("No companies imported"), "list: {text}");
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -270,7 +270,7 @@ fn company_read_shows_the_body_and_the_manifests() {
         "read failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
     assert!(
         text.contains("Lean Dev Shop builds software."),
         "read: {text}"
@@ -558,6 +558,7 @@ fn removed_commands_are_unknown() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn deploy_help_and_dry_run() {
     let help = run_forge(&["deploy", "--help"]);
     assert_eq!(help.status.code(), Some(0));
@@ -817,7 +818,8 @@ fn verify_http_passes_and_cleans_up() {
     let output = run_forge(&["verify", "--http"]);
     assert!(
         output.status.success(),
-        "verify --http exits 0: {}",
+        "verify --http exits 0: {} {}",
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -908,15 +910,16 @@ fn run_forge_lifecycle(
     extra_env: &[(&str, &str)],
     args: &[&str],
 ) -> std::process::Output {
-    let path = format!(
-        "{}:{}",
-        fakes.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    let path = std::env::join_paths(std::iter::once(fakes.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap_or_default();
     let mut cmd = Command::new(forge_bin());
     cmd.args(args)
         .current_dir(tmp)
         .env("HOME", tmp.join("home"))
+        .env("USERPROFILE", tmp.join("home"))
+        .env("APPDATA", tmp.join("xdg"))
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
         .env("PATH", path);
     for (k, v) in extra_env {
@@ -976,6 +979,20 @@ fn write_fake_launchctl(dir: &Path) {
 /// A fake `schtasks` that logs its argv. `/query` answers from
 /// FAKE_SCHTASKS_STATE (`Running`, `Ready`, `missing`).
 fn write_fake_schtasks(dir: &Path) {
+    // The extensionless bash fake would shadow schtasks.cmd on Windows
+    // and fail to execute, so only write it on unix.
+    #[cfg(windows)]
+    write_file(
+        &dir.join("schtasks.cmd"),
+        // No parenthesized blocks: a nested block inside the /query
+        // block made the missing-task `exit /b 1` never propagate, so
+        // start saw the task as installed. Redirection-first echo
+        // keeps the log lines free of the trailing space
+        // `echo %* >> file` adds, which the exact-line order
+        // assertions compare against.
+        "@echo off\r\nsetlocal enabledelayedexpansion\r\n>>\"%FAKE_LOG%\" echo %*\r\nset \"STATE_FILE=%FAKE_LOG%.schtasks-state-%~3\"\r\nif not \"%~1\"==\"/query\" goto mutate\r\nset \"S=%FAKE_SCHTASKS_STATE%\"\r\nif defined FAKE_SCHTASKS_STATEFUL if exist \"%STATE_FILE%\" set /p S=<\"%STATE_FILE%\"\r\nif \"!S!\"==\"missing\" goto missing\r\necho TaskName: %~3\r\necho Status: !S!\r\nexit /b 0\r\n:missing\r\necho ERROR: The system cannot find the file specified. 1>&2\r\nexit /b 1\r\n:mutate\r\nif \"%~1\"==\"/run\" if defined FAKE_SCHTASKS_STATEFUL >\"%STATE_FILE%\" echo Running\r\nif \"%~1\"==\"/end\" if defined FAKE_SCHTASKS_STATEFUL >\"%STATE_FILE%\" echo Ready\r\nexit /b 0\r\n",
+    );
+    #[cfg(unix)]
     write_file(
         &dir.join("schtasks"),
         "#!/bin/bash\necho \"$@\" >> \"$FAKE_LOG\"\n# A stateful run (FAKE_SCHTASKS_STATEFUL=1) models a real task: /end\n# stops it, /run starts it, and /query reports the stored state, so\n# a restart (stop, then start) can be tested. Without it, /query\n# always answers from FAKE_SCHTASKS_STATE and a restart's start step\n# looks like a no-op. The state is one file per task ($3 is the name\n# for /query, /run, and /end).\nSTATE_FILE=\"${FAKE_LOG%.log}.schtasks-state-$3\"\ncase \"$1\" in\n/?) exit 0;;\n/query)\n  S=\"$FAKE_SCHTASKS_STATE\"\n  if [ -n \"$FAKE_SCHTASKS_STATEFUL\" ] && [ -f \"$STATE_FILE\" ]; then S=\"$(cat \"$STATE_FILE\")\"; fi\n  if [ \"$S\" = \"missing\" ]; then echo \"ERROR: The system cannot find the file specified.\" >&2; exit 1; fi\n  echo \"TaskName: $3\"\n  echo \"Status: $S\"\n  exit 0;;\n/create) exit 0;;\n/run) [ -n \"$FAKE_SCHTASKS_STATEFUL\" ] && echo \"Running\" > \"$STATE_FILE\"; exit 0;;\n/end) [ -n \"$FAKE_SCHTASKS_STATEFUL\" ] && echo \"Ready\" > \"$STATE_FILE\"; exit 0;;\n/delete) exit 0;;\nesac\nexit 0\n",
@@ -1019,7 +1036,9 @@ fn write_fake_curl(dir: &Path) {
 }
 
 fn read_fake_log(tmp: &Path) -> String {
-    fs::read_to_string(fake_log(tmp)).unwrap_or_default()
+    fs::read_to_string(fake_log(tmp))
+        .unwrap_or_default()
+        .replace('"', "")
 }
 
 #[test]
@@ -1060,6 +1079,7 @@ fn lifecycle_without_a_deploy_says_so() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn lifecycle_systemd_fake_e2e() {
     let tmp = lifecycle_tmp("systemd");
     let fakes = tmp.join("bin");
@@ -1170,6 +1190,7 @@ fn lifecycle_systemd_fake_e2e() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn lifecycle_systemd_restart_restarts_running_services() {
     let tmp = lifecycle_tmp("systemd-restart");
     let fakes = tmp.join("bin");
@@ -1225,6 +1246,7 @@ fn lifecycle_systemd_restart_restarts_running_services() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn lifecycle_systemd_restart_starts_stopped_services() {
     let tmp = lifecycle_tmp("systemd-restart-stopped");
     let fakes = tmp.join("bin");
@@ -1269,6 +1291,7 @@ fn lifecycle_systemd_restart_starts_stopped_services() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn deploy_redeploy_prints_live_only_after_a_successful_restart() {
     let tmp = lifecycle_tmp("deploy-restart-ok");
     let fakes = tmp.join("bin");
@@ -1319,6 +1342,7 @@ fn deploy_redeploy_prints_live_only_after_a_successful_restart() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn deploy_redeploy_hides_the_live_message_when_restart_fails() {
     let tmp = lifecycle_tmp("deploy-restart-fail");
     let fakes = tmp.join("bin");
@@ -1360,6 +1384,7 @@ fn deploy_redeploy_hides_the_live_message_when_restart_fails() {
 }
 
 #[test]
+#[cfg(unix)]
 fn lifecycle_launchd_fake_e2e() {
     let tmp = lifecycle_tmp("launchd");
     let fakes = tmp.join("bin");
@@ -1531,6 +1556,7 @@ fn lifecycle_schtasks_fake_e2e() {
 }
 
 #[test]
+#[cfg(unix)]
 fn lifecycle_launchd_restart_restarts_running_services() {
     let tmp = lifecycle_tmp("launchd-restart");
     let fakes = tmp.join("bin");
@@ -1606,6 +1632,7 @@ fn lifecycle_launchd_restart_restarts_running_services() {
 }
 
 #[test]
+#[cfg(unix)]
 fn lifecycle_launchd_restart_starts_stopped_services() {
     let tmp = lifecycle_tmp("launchd-restart-stopped");
     let fakes = tmp.join("bin");
@@ -2009,6 +2036,12 @@ fn upgrade_check_to_the_current_version_reports_up_to_date() {
 /// because the plugin was set up per docs under the `plugins` key and
 /// is not registered, while `plugin remove` and `plugin add` succeed.
 fn write_fake_opencode(dir: &Path) {
+    #[cfg(windows)]
+    write_file(
+        &dir.join("opencode.cmd"),
+        "@echo off\r\necho %* >> \"%FAKE_LOG%\"\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"update\" (echo Error: Plugin is not configured: %~3 1>&2 & exit /b 1)\r\nexit /b 0\r\n",
+    );
+    #[cfg(unix)]
     write_file(
         &dir.join("opencode"),
         "#!/bin/bash\necho \"$@\" >> \"$FAKE_LOG\"\ncase \"$1\" in\nplugin)\n  case \"$2\" in\n  update) echo \"Error: Plugin is not configured: $3\" >&2; exit 1;;\n  remove) exit 0;;\n  add) exit 0;;\n  esac;;\nesac\nexit 0\n",
@@ -2105,6 +2138,7 @@ fn mcp_key_create_refuses_when_a_token_exists() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn mcp_key_rotate_replaces_the_token_and_restarts() {
     let tmp = lifecycle_tmp("mcp-key-rotate");
     let fakes = tmp.join("fakes");
@@ -2155,6 +2189,7 @@ fn mcp_key_rotate_replaces_the_token_and_restarts() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn mcp_key_delete_removes_the_token_and_stops() {
     let tmp = lifecycle_tmp("mcp-key-delete");
     let fakes = tmp.join("fakes");
@@ -2216,8 +2251,10 @@ fn upgrade_plugins_recovers_opencode_not_configured() {
         .args(["upgrade", "--plugins", "--version", &version])
         .current_dir(&tmp)
         .env("HOME", tmp.join("home"))
+        .env("USERPROFILE", tmp.join("home"))
+        .env("APPDATA", tmp.join("xdg"))
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
-        .env("PATH", format!("{}:/usr/bin:/bin", fakes.display()))
+        .env("PATH", std::env::join_paths([fakes.clone()]).unwrap())
         .env("FAKE_LOG", fake_log(&tmp))
         .output()
         .expect("run forge");
@@ -2270,6 +2307,8 @@ fn run_memory_cli(tmp: &PathBuf, args: &[&str]) -> std::process::Output {
         .args(args)
         .current_dir(tmp)
         .env("HOME", tmp.join("home"))
+        .env("USERPROFILE", tmp.join("home"))
+        .env("APPDATA", tmp.join("xdg"))
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
         .output()
         .expect("run forge")
@@ -2427,6 +2466,8 @@ fn run_policy_cli(tmp: &PathBuf, args: &[&str]) -> std::process::Output {
         .args(args)
         .current_dir(tmp)
         .env("HOME", tmp.join("home"))
+        .env("USERPROFILE", tmp.join("home"))
+        .env("APPDATA", tmp.join("xdg"))
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
         // The policy path resolves from FORGE_MCP_POLICY first, so a
         // stray variable in the operator's shell would point the test
