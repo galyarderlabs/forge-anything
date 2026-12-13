@@ -2,6 +2,17 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.13] - 2026-12-14
+
+### Added
+
+- **Visible browser by default.** `browser-open` opens a real window when the machine has a screen, so the work can be watched and taken over; headless is the default only on servers and display-less sessions, or when `headless=true` is asked for. Browser profiles persist under the Forge workdir, so a login done once in the visible window survives later sessions.
+
+### Fixed
+
+- `skills-search` and `browser-type` now use their documented defaults: case-insensitive search and clearing the field before typing.
+- Display detection on macOS and Windows no longer treats daemons, cron jobs, and services as having a screen.
+
 ## [4.19.12] - 2026-12-13
 
 ### Added

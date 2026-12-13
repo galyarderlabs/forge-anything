@@ -1,26 +1,26 @@
 {
-    "author": {
-        "name": "Galyarder Labs",
-        "url": "https://galyarderlabs.com"
-    },
-    "category": "Developer Tools",
-    "description": "Forge anything with AI agents.",
-    "displayName": "Forge Anything",
-    "homepage": "https://github.com/galyarderlabs/forge-anything",
-    "keywords": [
-        "skills",
-        "forge-anything",
-        "ai-agents",
-        "workflow",
-        "agents"
-    ],
-    "license": "GPL-3.0-or-later",
-    "logo": "assets/antigravity-logo.png",
-    "name": "forge-anything",
-    "repository": "https://github.com/galyarderlabs/forge-anything",
-    "suggestedPrompts": [
-        "Help me forge something with AI agents",
-        "Plan and build this with the Forge Anything workflow"
-    ],
-    "version": "4.19.12"
+  "author": {
+    "name": "Galyarder Labs",
+    "url": "https://galyarderlabs.com"
+  },
+  "category": "Developer Tools",
+  "description": "Forge anything with AI agents.",
+  "displayName": "Forge Anything",
+  "homepage": "https://github.com/galyarderlabs/forge-anything",
+  "keywords": [
+    "skills",
+    "forge-anything",
+    "ai-agents",
+    "workflow",
+    "agents"
+  ],
+  "license": "GPL-3.0-or-later",
+  "logo": "assets/antigravity-logo.png",
+  "name": "forge-anything",
+  "repository": "https://github.com/galyarderlabs/forge-anything",
+  "suggestedPrompts": [
+    "Help me forge something with AI agents",
+    "Plan and build this with the Forge Anything workflow"
+  ],
+  "version": "4.19.13"
 }
