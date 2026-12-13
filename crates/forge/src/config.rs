@@ -31,10 +31,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// The ten settings, each as (CLI name, environment variable name),
+/// The eleven settings, each as (CLI name, environment variable name),
 /// in the order the tools document them: key, base URL, model, for
 /// each of image and video, then key and base URL for the web tools.
-pub const SETTINGS: [(&str, &str); 10] = [
+pub const SETTINGS: [(&str, &str); 11] = [
     ("image-api-key", "FORGE_IMAGE_API_KEY"),
     ("image-api-base", "FORGE_IMAGE_API_BASE"),
     ("image-model", "FORGE_IMAGE_MODEL"),
@@ -45,10 +45,11 @@ pub const SETTINGS: [(&str, &str); 10] = [
     ("web-api-base", "FORGE_WEB_API_BASE"),
     ("web-search-model", "FORGE_WEB_SEARCH_MODEL"),
     ("web-fetch-model", "FORGE_WEB_FETCH_MODEL"),
+    ("update-scripts", "FORGE_UPDATE_SCRIPTS"),
 ];
 
 /// The environment variable name for a CLI setting name, or None
-/// when the name is not one of the ten settings.
+/// when the name is not one of the eleven settings.
 pub fn env_name(cli_name: &str) -> Option<&'static str> {
     SETTINGS
         .iter()
@@ -189,7 +190,7 @@ pub fn resolve(
     resolve_with(flag, std::env::var(env_name).ok(), config, env_name)
 }
 
-/// Store one setting. The key must be one of the ten settings; the
+/// Store one setting. The key must be one of the eleven settings; the
 /// value must be non-empty and a single line (a stored value is one
 /// `NAME=value` line, so a newline in it would corrupt the file).
 /// The value is trimmed: a key never means to carry surrounding
@@ -374,7 +375,7 @@ mod tests {
 
     #[test]
     fn settings_map_to_the_eight_env_names() {
-        assert_eq!(SETTINGS.len(), 10);
+        assert_eq!(SETTINGS.len(), 11);
         assert_eq!(env_name("image-api-key"), Some("FORGE_IMAGE_API_KEY"));
         assert_eq!(env_name("image-api-base"), Some("FORGE_IMAGE_API_BASE"));
         assert_eq!(env_name("image-model"), Some("FORGE_IMAGE_MODEL"));
@@ -385,6 +386,7 @@ mod tests {
         assert_eq!(env_name("web-api-base"), Some("FORGE_WEB_API_BASE"));
         assert_eq!(env_name("web-search-model"), Some("FORGE_WEB_SEARCH_MODEL"));
         assert_eq!(env_name("web-fetch-model"), Some("FORGE_WEB_FETCH_MODEL"));
+        assert_eq!(env_name("update-scripts"), Some("FORGE_UPDATE_SCRIPTS"));
         assert_eq!(env_name("bogus-key"), None);
         assert_eq!(env_name("FORGE_IMAGE_API_KEY"), None);
     }

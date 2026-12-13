@@ -4078,6 +4078,11 @@ impl Server {
         let op =
             arg_str(args, "op").ok_or("packages needs an 'op' argument (outdated or update)")?;
         let only = arg_str(args, "manager");
+        if op != "outdated" && op != "update" {
+            return Err(format!(
+                "packages op must be outdated or update, got '{op}'"
+            ));
+        }
         // (name, check command, update command, needs sudo)
         let managers: Vec<(&str, Vec<&str>, Vec<&str>, bool)> = vec![
             (
@@ -4091,6 +4096,24 @@ impl Server {
                 vec!["yay", "-Qua"],
                 vec!["yay", "-Syu", "--noconfirm"],
                 false,
+            ),
+            (
+                "paru",
+                vec!["paru", "-Qua"],
+                vec!["paru", "-Syu", "--noconfirm"],
+                false,
+            ),
+            (
+                "snap",
+                vec!["snap", "refresh", "--list"],
+                vec!["snap", "refresh"],
+                true,
+            ),
+            (
+                "fwupd",
+                vec!["fwupdmgr", "get-updates"],
+                vec!["fwupdmgr", "update", "-y"],
+                true,
             ),
             (
                 "apt",
@@ -4171,6 +4194,62 @@ impl Server {
                         }
                     } else {
                         let (ok, out) = run_capture(update, 900);
+                        sections.push(format!(
+                            "## {name}{}\n{}",
+                            if ok {
+                                " updated"
+                            } else {
+                                " update reported issues"
+                            },
+                            tail_lines(&out, 20)
+                        ));
+                    }
+                }
+                other => {
+                    return Err(format!(
+                        "packages op must be outdated or update, got '{other}'"
+                    ));
+                }
+            }
+        }
+        // The operator's own update scripts (update-multica,
+        // update-hermes, ...) in ~/.local/bin and ~/bin: listed by
+        // outdated, run by update. manager=scripts runs all of
+        // them; manager=<script name> runs just that one.
+        let mut scripts = update_scripts();
+        // An allowlist setting narrows discovery to the scripts
+        // the operator actually uses; unset means all of them.
+        if let Some(allow) =
+            crate::config::resolve(&None, "FORGE_UPDATE_SCRIPTS", &self.media.config)
+        {
+            let wanted: Vec<&str> = allow.split(',').map(str::trim).collect();
+            scripts.retain(|(name, _)| wanted.contains(&name.as_str()));
+        }
+        let want_scripts = match &only {
+            None => true,
+            Some(w) => w == "scripts" || scripts.iter().any(|(n, _)| n == w),
+        };
+        if want_scripts && !scripts.is_empty() {
+            match op.as_str() {
+                "outdated" => {
+                    let names: Vec<&str> = scripts
+                        .iter()
+                        .filter(|(n, _)| match &only {
+                            None => true,
+                            Some(w) => w == "scripts" || w == n,
+                        })
+                        .map(|(n, _)| n.as_str())
+                        .collect();
+                    sections.push(format!("## scripts\n{}", names.join("\n")));
+                }
+                "update" => {
+                    for (name, path) in &scripts {
+                        if let Some(w) = &only {
+                            if w != "scripts" && w != name {
+                                continue;
+                            }
+                        }
+                        let (ok, out) = run_capture(&[&path.to_string_lossy()], 900);
                         sections.push(format!(
                             "## {name}{}\n{}",
                             if ok {
@@ -7363,12 +7442,14 @@ fn tools_list() -> Json {
         ),
         tool(
             "packages",
-            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay, apt, dnf, brew, winget, flatpak, npm global). Op update applies them: user-level managers (flatpak, npm, brew, winget) run directly; system managers (pacman/yay, apt, dnf) run through passwordless sudo when available and otherwise report the exact command for the operator. Optional manager argument limits the work to one manager.",
+            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global). Op update applies them: user-level managers (yay, paru, flatpak, npm, brew, winget) run directly; system managers (pacman, apt, dnf, snap, fwupd) run through passwordless sudo when available and otherwise report the exact command for the operator. The operator's own update-* scripts in ~/.local/bin and ~/bin are listed by outdated and run by update. Optional manager argument limits the work to one manager, to scripts, or to one script by name.",
             vec![
                 ("op", str_prop("outdated or update.")),
                 (
                     "manager",
-                    str_prop("Optional: pacman, yay, apt, dnf, brew, winget, flatpak, or npm."),
+                    str_prop(
+                        "Optional: pacman, yay, paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm, scripts, or one update-* script name.",
+                    ),
                 ),
             ],
             vec!["op"],
@@ -7450,6 +7531,49 @@ fn program_exists(program: &str) -> bool {
         vec![program.to_string()]
     };
     std::env::split_paths(&path_var).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
+}
+
+/// Whether a path is a regular file the operator can execute.
+fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// Executable `update-*` scripts the operator keeps in
+/// `~/.local/bin` and `~/bin`, sorted by name.
+fn update_scripts() -> Vec<(String, PathBuf)> {
+    let mut found = Vec::new();
+    if let Ok(home) = crate::platform::home_dir() {
+        for dir in [home.join(".local/bin"), home.join("bin")] {
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let backup = [".bak", ".old", ".orig", "~"]
+                        .iter()
+                        .any(|suffix| name.ends_with(suffix));
+                    if name.starts_with("update-")
+                        && name != "update-all"
+                        && !backup
+                        && is_executable_file(&entry.path())
+                    {
+                        found.push((name, entry.path()));
+                    }
+                }
+            }
+        }
+    }
+    found.sort();
+    found.dedup_by(|a, b| a.0 == b.0);
+    found
 }
 
 /// Run a command capturing combined output, capped at `secs`.
