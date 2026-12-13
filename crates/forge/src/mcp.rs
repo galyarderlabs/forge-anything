@@ -2497,10 +2497,7 @@ impl Server {
         timeout_secs: u64,
         prefer: Option<&str>,
     ) -> Result<BrowserSession, String> {
-        if !headless
-            && std::env::var_os("DISPLAY").is_none()
-            && std::env::var_os("WAYLAND_DISPLAY").is_none()
-        {
+        if !headless && !has_display() {
             return Err(
                 "browser-open with headless=false needs a display (no DISPLAY or WAYLAND_DISPLAY set)"
                     .to_string(),
@@ -2585,11 +2582,7 @@ impl Server {
         // A browser the operator can see and take over is the point
         // on a machine with a screen; headless is for servers.
         // Explicit headless=true still wins.
-        let has_display = std::env::var_os("DISPLAY").is_some()
-            || std::env::var_os("WAYLAND_DISPLAY").is_some()
-            || cfg!(target_os = "macos")
-            || cfg!(target_os = "windows");
-        let headless = arg_bool(args, "headless").unwrap_or(!has_display);
+        let headless = arg_bool(args, "headless").unwrap_or(!has_display());
         let wait_until =
             arg_str(args, "wait_until").unwrap_or_else(|| "domcontentloaded".to_string());
         if !matches!(
@@ -3415,10 +3408,9 @@ impl Server {
             )
         })?;
         #[cfg(target_os = "linux")]
-        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        if !has_display() {
             return Err(
-                "artcraft-open needs a display (no DISPLAY or WAYLAND_DISPLAY set) — run on a laptop or PC with a screen"
-                    .to_string(),
+                "artcraft-open needs a display — run on a laptop or PC with a screen".to_string(),
             );
         }
         let mut cmd = Command::new(&gui);
@@ -7604,6 +7596,16 @@ fn is_executable_file(path: &Path) -> bool {
 /// `~/.local/bin` and `~/bin`, sorted by name.
 /// The persistent browser profile under the Forge workdir, so a
 /// login done once in the visible window survives later sessions.
+/// Whether this machine has a screen a window can open on:
+/// DISPLAY/WAYLAND_DISPLAY on Linux, always on macOS and Windows
+/// desktops.
+fn has_display() -> bool {
+    std::env::var_os("DISPLAY").is_some()
+        || std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || cfg!(target_os = "macos")
+        || cfg!(target_os = "windows")
+}
+
 fn browser_profile_dir(kind: &str) -> Result<PathBuf, String> {
     let dir = crate::service::workdir()?
         .join("browser-profile")
