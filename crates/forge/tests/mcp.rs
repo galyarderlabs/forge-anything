@@ -526,7 +526,9 @@ fn mcp_company_list_and_read_tools_work() {
         lines[3]
     );
     assert!(
-        lines[3].contains("skills/code-review/SKILL.md (skill): code-review"),
+        lines[3]
+            .replace("\\\\", "/")
+            .contains("skills/code-review/SKILL.md (skill): code-review"),
         "read lists the skill: {}",
         lines[3]
     );
@@ -2787,11 +2789,7 @@ fn mcp_artcraft_tools_work() {
         4,
         "four spawns for four distinct launch shapes (same shape reuses): {spawns:?}"
     );
-    let (a, b, c) = (
-        root_a.to_string_lossy().into_owned(),
-        root_b.to_string_lossy().into_owned(),
-        root_c.to_string_lossy().into_owned(),
-    );
+    let (a, b, c) = (jp(&root_a), jp(&root_b), jp(&root_c));
     assert!(
         spawns[0].contains(&a) && !spawns[0].contains(&b),
         "root A spawns its own server: {}",
