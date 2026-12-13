@@ -4227,7 +4227,14 @@ impl Server {
         if want_scripts && !scripts.is_empty() {
             match op.as_str() {
                 "outdated" => {
-                    let names: Vec<&str> = scripts.iter().map(|(n, _)| n.as_str()).collect();
+                    let names: Vec<&str> = scripts
+                        .iter()
+                        .filter(|(n, _)| match &only {
+                            None => true,
+                            Some(w) => w == "scripts" || w == n,
+                        })
+                        .map(|(n, _)| n.as_str())
+                        .collect();
                     sections.push(format!("## scripts\n{}", names.join("\n")));
                 }
                 "update" => {
@@ -4249,7 +4256,11 @@ impl Server {
                         ));
                     }
                 }
-                _ => {}
+                other => {
+                    return Err(format!(
+                        "packages op must be outdated or update, got '{other}'"
+                    ));
+                }
             }
         }
         if sections.is_empty() {
@@ -7426,12 +7437,14 @@ fn tools_list() -> Json {
         ),
         tool(
             "packages",
-            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global). Op update applies them: user-level managers (flatpak, npm, brew, winget) run directly; system managers (pacman/yay, apt, dnf) run through passwordless sudo when available and otherwise report the exact command for the operator. The operator's own update-* scripts in ~/.local/bin and ~/bin are listed by outdated and run by update. Optional manager argument limits the work to one manager, to scripts, or to one script by name.",
+            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global). Op update applies them: user-level managers (yay, paru, flatpak, npm, brew, winget) run directly; system managers (pacman, apt, dnf, snap, fwupd) run through passwordless sudo when available and otherwise report the exact command for the operator. The operator's own update-* scripts in ~/.local/bin and ~/bin are listed by outdated and run by update. Optional manager argument limits the work to one manager, to scripts, or to one script by name.",
             vec![
                 ("op", str_prop("outdated or update.")),
                 (
                     "manager",
-                    str_prop("Optional: pacman, yay, apt, dnf, brew, winget, flatpak, or npm."),
+                    str_prop(
+                        "Optional: pacman, yay, paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm, scripts, or one update-* script name.",
+                    ),
                 ),
             ],
             vec!["op"],
@@ -7515,10 +7528,21 @@ fn program_exists(program: &str) -> bool {
     std::env::split_paths(&path_var).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
 }
 
-/// Run a command capturing combined output, capped at `secs`.
-/// Returns (success, output). Package checks exit nonzero for
-/// ordinary states (dnf check-update exits 100 when updates
-/// exist), so callers read the output either way.
+/// Whether a path is a regular file the operator can execute.
+fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
 /// Executable `update-*` scripts the operator keeps in
 /// `~/.local/bin` and `~/bin`, sorted by name.
 fn update_scripts() -> Vec<(String, PathBuf)> {
@@ -7528,7 +7552,14 @@ fn update_scripts() -> Vec<(String, PathBuf)> {
             if let Ok(entries) = fs::read_dir(&dir) {
                 for entry in entries.flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    if name.starts_with("update-") && name != "update-all" {
+                    let backup = [".bak", ".old", ".orig", "~"]
+                        .iter()
+                        .any(|suffix| name.ends_with(suffix));
+                    if name.starts_with("update-")
+                        && name != "update-all"
+                        && !backup
+                        && is_executable_file(&entry.path())
+                    {
                         found.push((name, entry.path()));
                     }
                 }
@@ -7540,6 +7571,10 @@ fn update_scripts() -> Vec<(String, PathBuf)> {
     found
 }
 
+/// Run a command capturing combined output, capped at `secs`.
+/// Returns (success, output). Package checks exit nonzero for
+/// ordinary states (dnf check-update exits 100 when updates
+/// exist), so callers read the output either way.
 fn run_capture(argv: &[&str], secs: u64) -> (bool, String) {
     let child = std::process::Command::new(argv[0])
         .args(&argv[1..])
