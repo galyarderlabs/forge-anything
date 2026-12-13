@@ -349,7 +349,11 @@ fn sha256_of(path: &Path) -> Result<String, String> {
         let out = run_command("certutil", &["-hashfile", &path_str, "SHA256"])?;
         return out
             .lines()
-            .map(|l| l.trim().replace(' ', ""))
+            .map(|l| {
+                l.chars()
+                    .filter(|c| c.is_ascii_hexdigit())
+                    .collect::<String>()
+            })
             .find(|l| l.len() == 64 && l.chars().all(|c| c.is_ascii_hexdigit()))
             .map(|h| h.to_ascii_lowercase())
             .ok_or("certutil printed no hash".to_string());

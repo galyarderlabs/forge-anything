@@ -1155,7 +1155,13 @@ mod tests {
         assert!(
             mcp.contains(&format!(
                 "WorkingDirectory={}/forge-anything",
-                home_dir().unwrap().display()
+                home_dir()
+                    .unwrap()
+                    .display()
+                    .to_string()
+                    .replace('\\', "/")
+                    .to_string()
+                    .replace('\\', "/")
             )),
             "{mcp}"
         );
@@ -1209,7 +1215,7 @@ mod tests {
         assert!(
             plist.contains(&format!(
                 "<string>{}/forge-anything</string>",
-                home_dir().unwrap().display()
+                home_dir().unwrap().display().to_string().replace('\\', "/")
             )),
             "{plist}"
         );
