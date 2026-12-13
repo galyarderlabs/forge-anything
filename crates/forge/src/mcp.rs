@@ -662,7 +662,6 @@ impl BrowserSession {
 /// server state lock, like the Chrome page clone.
 struct FirefoxSession {
     child: Child,
-    profile: PathBuf,
     ws: Arc<tokio::sync::Mutex<FirefoxWs>>,
     context: Option<String>,
     headless: bool,
@@ -2534,6 +2533,9 @@ impl Server {
         let mut builder = BrowserConfig::builder()
             .chrome_executable(exe)
             .request_timeout(Duration::from_secs(timeout_secs));
+        if let Ok(dir) = browser_profile_dir("chrome") {
+            builder = builder.user_data_dir(dir);
+        }
         if headless {
             builder = builder.new_headless_mode();
         } else {
@@ -2580,7 +2582,14 @@ impl Server {
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err("browser-open only opens http(s) URLs".to_string());
         }
-        let headless = arg_bool(args, "headless").unwrap_or(true);
+        // A browser the operator can see and take over is the point
+        // on a machine with a screen; headless is for servers.
+        // Explicit headless=true still wins.
+        let has_display = std::env::var_os("DISPLAY").is_some()
+            || std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || cfg!(target_os = "macos")
+            || cfg!(target_os = "windows");
+        let headless = arg_bool(args, "headless").unwrap_or(!has_display);
         let wait_until =
             arg_str(args, "wait_until").unwrap_or_else(|| "domcontentloaded".to_string());
         if !matches!(
@@ -2981,7 +2990,7 @@ impl Server {
                 // changes nothing the caller can act on.
                 let _ = ff.child.kill();
                 let _ = ff.child.wait();
-                let _ = fs::remove_dir_all(&ff.profile);
+                // The profile persists so logins survive sessions.
                 Ok(())
             }
         }
@@ -3015,7 +3024,8 @@ impl Server {
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
             .map_err(|e| format!("browser-open: cannot pick a port for Firefox: {e}"))?;
-        let profile = temp_file("forge-firefox-profile", "dir");
+        let profile = browser_profile_dir("firefox")
+            .unwrap_or_else(|_| temp_file("forge-firefox-profile", "dir"));
         fs::create_dir_all(&profile)
             .map_err(|e| format!("browser-open: cannot create the Firefox profile: {e}"))?;
         let mut cmd = Command::new(&exe);
@@ -3081,7 +3091,6 @@ impl Server {
         match connected {
             Ok((ws, context)) => Ok(BrowserSession::Firefox(Box::new(FirefoxSession {
                 child,
-                profile,
                 ws,
                 context: Some(context),
                 headless,
@@ -6988,12 +6997,14 @@ fn tools_list() -> Json {
         ),
         tool(
             "browser-open",
-            "Open a URL in the browser (a system Chrome/Chromium over CDP, or Firefox over BiDi with browser=firefox; headless by default). One browser session per server process, one page; a new call reuses the page when the headless setting matches. Destructive, open-world: it loads a page outside the repo. Needs a Chrome/Chromium/Brave or Firefox-family binary installed; without one it errors in plain words.",
+            "Open a URL in the browser (a system Chrome/Chromium over CDP, or Firefox over BiDi with browser=firefox; headed when the machine has a display, headless on a server). One browser session per server process, one page; a new call reuses the page when the headless setting matches. Destructive, open-world: it loads a page outside the repo. Needs a Chrome/Chromium/Brave or Firefox-family binary installed; without one it errors in plain words.",
             vec![
                 ("url", str_prop("The http(s) URL to open.")),
                 (
                     "headless",
-                    bool_prop("Headless Chrome (default true). Headed needs a display."),
+                    bool_prop(
+                        "Headless (default: false when a display exists, true on a server). The window is visible so the operator can watch and take over.",
+                    ),
                 ),
                 (
                     "wait_until",
@@ -7591,6 +7602,17 @@ fn is_executable_file(path: &Path) -> bool {
 
 /// Executable `update-*` scripts the operator keeps in
 /// `~/.local/bin` and `~/bin`, sorted by name.
+/// The persistent browser profile under the Forge workdir, so a
+/// login done once in the visible window survives later sessions.
+fn browser_profile_dir(kind: &str) -> Result<PathBuf, String> {
+    let dir = crate::service::workdir()?
+        .join("browser-profile")
+        .join(kind);
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("browser-open: cannot create the browser profile: {e}"))?;
+    Ok(dir)
+}
+
 fn update_scripts() -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
     if let Ok(home) = crate::platform::home_dir() {
