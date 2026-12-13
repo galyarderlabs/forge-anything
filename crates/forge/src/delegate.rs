@@ -15,7 +15,10 @@ pub fn run_script(script: &Path, args: &[String]) -> ExitCode {
     let (program, prefix): (&str, &[&str]) = match ext {
         "py" if cfg!(target_os = "windows") => ("python", &[]),
         "py" => ("python3", &[]),
-        "ps1" => ("powershell", &["-NoProfile", "-File"]),
+        "ps1" => (
+            "powershell",
+            &["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"],
+        ),
         _ => ("bash", &[]),
     };
 

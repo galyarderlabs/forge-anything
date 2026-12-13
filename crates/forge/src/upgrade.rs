@@ -595,9 +595,11 @@ impl Drop for TempDirGuard {
 fn resolve_command(cmd: &str) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
-            let candidate = dir.join(cmd);
-            if is_executable(&candidate) {
-                return Some(candidate);
+            for name in crate::platform::program_candidates(cmd) {
+                let candidate = dir.join(name);
+                if is_executable(&candidate) {
+                    return Some(candidate);
+                }
             }
         }
     }

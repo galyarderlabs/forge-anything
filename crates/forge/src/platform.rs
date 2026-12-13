@@ -71,7 +71,7 @@ pub fn shell_command(script: &str) -> Command {
         cmd.args([
             "-NoProfile",
             "-Command",
-            &format!("{script}; exit $LASTEXITCODE"),
+            &format!("{script}\n; exit $LASTEXITCODE"),
         ]);
         cmd
     } else {
