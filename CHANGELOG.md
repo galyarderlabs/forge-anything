@@ -2,6 +2,16 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.12] - 2026-12-13
+
+### Added
+
+- **browser-open can pick the browser.** `browser=firefox` forces the Firefox BiDi path even when Chrome/Brave is installed; `browser=chrome` is strict and errors when no Chrome-family binary exists. Unset keeps the old order: Chrome family first, Firefox fallback.
+
+### Fixed
+
+- The `update-scripts` setting is read fresh on every `packages` call, so `config set` applies without a server restart.
+
 ## [4.19.11] - 2026-12-13
 
 ### Added
