@@ -7283,11 +7283,46 @@ fn run_first_detached(
                     // done, so still running there means wait for
                     // the real exit instead of claiming success.
                     Ok(None) if cfg!(target_os = "linux") => return Ok(String::new()),
-                    Ok(None) => match child.wait() {
-                        Ok(status) if status.success() => return Ok(String::new()),
-                        Ok(_) => errors.push(format!("{program}: exited with failure")),
-                        Err(e) => errors.push(format!("{program}: {e}")),
-                    },
+                    Ok(None) => {
+                        // Bounded wait for the real exit, same 10s
+                        // cap as the other desktop helpers, keeping
+                        // stderr for the error message.
+                        let pid = child.id();
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_secs(10);
+                        let mut waited = child.try_wait();
+                        while matches!(waited, Ok(None)) && std::time::Instant::now() < deadline {
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                            waited = child.try_wait();
+                        }
+                        match waited {
+                            Ok(Some(status)) if status.success() => return Ok(String::new()),
+                            Ok(Some(_)) => {
+                                let mut err = String::new();
+                                if let Some(mut pipe) = child.stderr.take() {
+                                    use std::io::Read;
+                                    let _ = pipe.read_to_string(&mut err);
+                                }
+                                errors.push(format!("{program}: {}", err.trim()));
+                            }
+                            Ok(None) => {
+                                #[cfg(unix)]
+                                {
+                                    let _ = std::process::Command::new("kill")
+                                        .args(["-9", &pid.to_string()])
+                                        .status();
+                                }
+                                #[cfg(windows)]
+                                {
+                                    let _ = std::process::Command::new("taskkill")
+                                        .args(["/PID", &pid.to_string(), "/F"])
+                                        .status();
+                                }
+                                errors.push(format!("{program}: timed out after 10s"));
+                            }
+                            Err(e) => errors.push(format!("{program}: {e}")),
+                        }
+                    }
                     Ok(Some(status)) if status.success() => return Ok(String::new()),
                     Ok(Some(_)) => {
                         let mut err = String::new();
@@ -7883,12 +7918,12 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn detached_write_treats_a_still_running_helper_as_success() {
         // `sleep` stands in for wl-copy serving the selection: it
         // does not exit, and on Linux that is success, not a hang.
-        let attempts = vec![("sleep", vec!["30".to_string()])];
+        let attempts = vec![("sleep", vec!["5".to_string()])];
         assert!(run_first_detached(&attempts, None).is_ok());
     }
 
