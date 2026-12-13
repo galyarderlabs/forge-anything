@@ -11,10 +11,19 @@ use std::process::{Command, ExitCode};
 /// Run `script` (a `.sh` via bash, a `.py` via python3) with `args`.
 /// Returns the script's exit code (0 when it exits cleanly).
 pub fn run_script(script: &Path, args: &[String]) -> ExitCode {
-    let is_python = script.extension().is_some_and(|e| e == "py");
-    let program = if is_python { "python3" } else { "bash" };
+    let ext = script.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let (program, prefix): (&str, &[&str]) = match ext {
+        "py" if cfg!(target_os = "windows") => ("python", &[]),
+        "py" => ("python3", &[]),
+        "ps1" => (
+            "powershell",
+            &["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"],
+        ),
+        _ => ("bash", &[]),
+    };
 
     match Command::new(program)
+        .args(prefix)
         .arg(script)
         .args(args)
         .stdin(std::process::Stdio::inherit())

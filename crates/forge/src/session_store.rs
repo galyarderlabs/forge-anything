@@ -43,8 +43,8 @@ pub(crate) fn state_db_path() -> PathBuf {
             return PathBuf::from(path);
         }
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join("forge-anything").join("state.db")
+    let home = crate::platform::home_dir().unwrap_or_else(|_| PathBuf::from("."));
+    home.join("forge-anything").join("state.db")
 }
 
 fn open() -> Result<Connection, String> {
@@ -54,8 +54,8 @@ fn open() -> Result<Connection, String> {
 fn open_at(path: &std::path::Path) -> Result<Connection, String> {
     // Migrate the legacy ~/.agents/state.db once.
     if !path.exists() {
-        if let Some(home) = std::env::var_os("HOME") {
-            let legacy = PathBuf::from(home).join(".agents").join("state.db");
+        if let Ok(home) = crate::platform::home_dir() {
+            let legacy = home.join(".agents").join("state.db");
             if legacy.is_file() {
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);

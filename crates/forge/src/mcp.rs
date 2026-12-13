@@ -1715,9 +1715,7 @@ impl Server {
         if arg_bool(args, "async").unwrap_or(false) {
             return self.tool_shell_async(&command);
         }
-        let mut child = Command::new("sh")
-            .arg("-c")
-            .arg(&command)
+        let mut child = crate::platform::shell_command(&command)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1747,9 +1745,7 @@ impl Server {
     /// Start an async shell task: spawn the child, record it, and hand
     /// the wait to a background thread.
     fn tool_shell_async(&self, command: &str) -> Result<String, String> {
-        let child = Command::new("sh")
-            .arg("-c")
-            .arg(command)
+        let child = crate::platform::shell_command(command)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -5471,14 +5467,9 @@ fn firefox_find_js(selector: &str) -> String {
 /// Find a system Firefox-family binary on PATH.
 fn find_firefox() -> Option<PathBuf> {
     const NAMES: &[&str] = &["firefox", "firefox-esr", "librewolf", "waterfox"];
-    if let Ok(path_var) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            for name in NAMES {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
+    for name in NAMES {
+        if let Some(found) = crate::platform::find_on_path(name) {
+            return Some(found);
         }
     }
     for candidate in [
@@ -5518,14 +5509,9 @@ fn find_chrome() -> Option<PathBuf> {
         "brave-origin",
         "brave-origin-nightly",
     ];
-    if let Ok(path_var) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            for name in NAMES {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
+    for name in NAMES {
+        if let Some(found) = crate::platform::find_on_path(name) {
+            return Some(found);
         }
     }
     for candidate in [
@@ -5534,6 +5520,13 @@ fn find_chrome() -> Option<PathBuf> {
         "/usr/bin/google-chrome",
         "/usr/bin/chromium",
         "/usr/bin/chromium-browser",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+        "C:\\Program Files (x86)\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
     ] {
         let path = PathBuf::from(candidate);
         if path.is_file() {
@@ -6763,7 +6756,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "shell",
-            "Run a command through the local shell (sh -c). Sync by default; async returns a task id.",
+            "Run a command through the local shell (sh -c on Unix, PowerShell on Windows). Sync by default; async returns a task id.",
             vec![
                 ("command", str_prop("The command to run.")),
                 (
