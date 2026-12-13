@@ -7612,9 +7612,7 @@ fn has_display() -> bool {
     // carries __CFBundleIdentifier or a login session name.
     #[cfg(target_os = "macos")]
     {
-        return set("__CFBundleIdentifier")
-            || set("TERM_SESSION_ID")
-            || set("SSH_TTY") == false && std::env::var_os("XPC_SERVICE_NAME").is_none();
+        return set("__CFBundleIdentifier") || set("TERM_SESSION_ID");
     }
     // Windows: services run in the Services session, desktops in
     // Console or RDP sessions.
