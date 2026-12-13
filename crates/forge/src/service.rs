@@ -132,9 +132,7 @@ pub fn describe(backend: Backend) -> &'static str {
 
 /// The user's home dir (`$HOME`).
 pub(crate) fn home_dir() -> Result<PathBuf, String> {
-    env::var("HOME")
-        .map(PathBuf::from)
-        .map_err(|_| "HOME is not set".to_string())
+    crate::platform::home_dir()
 }
 
 /// The Forge workdir: a dedicated `forge-anything` folder directly

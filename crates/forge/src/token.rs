@@ -4,7 +4,6 @@
 //! (64 hex chars); OAuth codes and client ids are shorter random hex
 //! strings with a prefix.
 
-use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -51,16 +50,10 @@ pub fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// The per-user config dir for the CLI: `$XDG_CONFIG_HOME/forge-anything`
-/// or `~/.config/forge-anything`.
+/// The per-user config dir; see `platform::config_dir` for the
+/// per-OS locations.
 pub fn config_dir() -> Result<PathBuf, String> {
-    if let Ok(dir) = env::var("XDG_CONFIG_HOME") {
-        if !dir.is_empty() {
-            return Ok(PathBuf::from(dir).join("forge-anything"));
-        }
-    }
-    let home = env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
-    Ok(PathBuf::from(home).join(".config").join("forge-anything"))
+    crate::platform::config_dir()
 }
 
 /// The saved bearer token for a bare `mcp --http` run: the CLI

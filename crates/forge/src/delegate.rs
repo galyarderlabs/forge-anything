@@ -12,7 +12,17 @@ use std::process::{Command, ExitCode};
 /// Returns the script's exit code (0 when it exits cleanly).
 pub fn run_script(script: &Path, args: &[String]) -> ExitCode {
     let is_python = script.extension().is_some_and(|e| e == "py");
-    let program = if is_python { "python3" } else { "bash" };
+    let program = if is_python {
+        if cfg!(target_os = "windows") {
+            "python"
+        } else {
+            "python3"
+        }
+    } else if cfg!(target_os = "windows") {
+        "powershell"
+    } else {
+        "bash"
+    };
 
     match Command::new(program)
         .arg(script)

@@ -67,6 +67,7 @@ mod lifecycle;
 mod mcp;
 mod memory;
 mod oauth;
+mod platform;
 mod policy;
 mod security;
 mod service;
