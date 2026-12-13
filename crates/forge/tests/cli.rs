@@ -818,7 +818,8 @@ fn verify_http_passes_and_cleans_up() {
     let output = run_forge(&["verify", "--http"]);
     assert!(
         output.status.success(),
-        "verify --http exits 0: {}",
+        "verify --http exits 0: {} {}",
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);

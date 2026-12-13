@@ -197,8 +197,17 @@ pub(crate) fn service_names(backend: Backend, name: &str) -> (String, String) {
 }
 
 /// Run a command quietly; true when it exits 0.
+fn resolve(cmd: &str) -> std::ffi::OsString {
+    // PATH first: Windows CreateProcess searches System32 before PATH,
+    // so a bare "schtasks" always finds the real one and a PATH shim
+    // (or a user's own wrapper) can never win.
+    crate::platform::find_on_path(cmd)
+        .map(|p| p.into_os_string())
+        .unwrap_or_else(|| cmd.into())
+}
+
 fn command_ok(cmd: &str, args: &[&str]) -> bool {
-    Command::new(cmd)
+    Command::new(resolve(cmd))
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -209,7 +218,11 @@ fn command_ok(cmd: &str, args: &[&str]) -> bool {
 
 /// Run a command and capture its stdout; the bool is exit 0.
 fn command_output(cmd: &str, args: &[&str]) -> (String, bool) {
-    match Command::new(cmd).args(args).stdin(Stdio::null()).output() {
+    match Command::new(resolve(cmd))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+    {
         Ok(out) => (
             String::from_utf8_lossy(&out.stdout).into_owned(),
             out.status.success(),
@@ -223,7 +236,11 @@ fn command_output(cmd: &str, args: &[&str]) -> (String, bool) {
 /// restart (and start/stop) errors carry it instead of only naming
 /// the service.
 fn command_stderr(cmd: &str, args: &[&str]) -> (String, bool) {
-    match Command::new(cmd).args(args).stdin(Stdio::null()).output() {
+    match Command::new(resolve(cmd))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+    {
         Ok(out) => (
             String::from_utf8_lossy(&out.stderr).into_owned(),
             out.status.success(),
