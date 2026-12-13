@@ -4078,6 +4078,11 @@ impl Server {
         let op =
             arg_str(args, "op").ok_or("packages needs an 'op' argument (outdated or update)")?;
         let only = arg_str(args, "manager");
+        if op != "outdated" && op != "update" {
+            return Err(format!(
+                "packages op must be outdated or update, got '{op}'"
+            ));
+        }
         // (name, check command, update command, needs sudo)
         let managers: Vec<(&str, Vec<&str>, Vec<&str>, bool)> = vec![
             (
