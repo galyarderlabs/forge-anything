@@ -1093,6 +1093,7 @@ impl Server {
             "issue" => self.tool_issue(args),
             "notify" => self.tool_notify(args),
             "clipboard" => self.tool_clipboard(args),
+            "desktop-screenshot" => self.desktop_screenshot_text(args),
             "skills-search" => self.tool_skills_search(args),
             "forge" => self.tool_forge(args),
             "mcp-events" => self.tool_mcp_events(args),
@@ -1133,6 +1134,10 @@ impl Server {
         if name == "video-generate" {
             self.gate(name, args)?;
             return self.tool_video_generate_outcome(args);
+        }
+        if name == "desktop-screenshot" {
+            self.gate(name, args)?;
+            return self.tool_desktop_screenshot(args);
         }
         self.call_tool(name, args).map(ToolOutcome::Text)
     }
@@ -4001,6 +4006,59 @@ impl Server {
     /// tool, like `todo` and `lsp`: `create` / `list` / `get` /
     /// `update` / `status` / `comment`. `list` and `get` only read;
     /// the other ops create or rewrite files in the project.
+    fn tool_desktop_screenshot(&self, args: &Json) -> Result<ToolOutcome, String> {
+        let (text, base64_png) = self.desktop_screenshot_png(args)?;
+        Ok(ToolOutcome::Image { text, base64_png })
+    }
+
+    fn desktop_screenshot_text(&self, args: &Json) -> Result<String, String> {
+        Ok(self.desktop_screenshot_png(args)?.0)
+    }
+
+    fn desktop_screenshot_png(&self, args: &Json) -> Result<(String, String), String> {
+        let output = arg_str(args, "output")
+            .map(|o| absolutize(&o))
+            .unwrap_or_else(|| self.media_output("images", "forge-desktop", "png"));
+        let path = output.to_string_lossy().into_owned();
+        let attempts: Vec<(&str, Vec<String>)> = if cfg!(target_os = "macos") {
+            vec![("screencapture", vec!["-x".into(), path.clone()])]
+        } else if cfg!(target_os = "windows") {
+            vec![(
+                "powershell",
+                vec![
+                    "-NoProfile".into(),
+                    "-Command".into(),
+                    format!(
+                        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save({}, [System.Drawing.Imaging.ImageFormat]::Png)",
+                        powershell_str(&path)
+                    ),
+                ],
+            )]
+        } else {
+            vec![
+                ("grim", vec![path.clone()]),
+                ("scrot", vec!["--overwrite".into(), path.clone()]),
+                (
+                    "import",
+                    vec!["-window".into(), "root".into(), path.clone()],
+                ),
+                ("gnome-screenshot", vec!["-f".into(), path.clone()]),
+            ]
+        };
+        run_first(&attempts)?;
+        let png = fs::read(&output).map_err(|e| {
+            format!(
+                "desktop-screenshot: cannot read '{}': {e}",
+                output.display()
+            )
+        })?;
+        if png.is_empty() {
+            return Err("desktop-screenshot: capture produced an empty file".to_string());
+        }
+        let text = format!("saved {} bytes to '{}'", png.len(), output.display());
+        Ok((text, base64_encode(&png)))
+    }
+
     fn tool_notify(&self, args: &Json) -> Result<String, String> {
         let title = arg_str(args, "title").ok_or("notify needs a 'title' argument (string)")?;
         let body = arg_str(args, "body").unwrap_or_default();
@@ -6226,6 +6284,7 @@ const TOOL_NAMES: &[&str] = &[
     "artcraft-list",
     "notify",
     "clipboard",
+    "desktop-screenshot",
 ];
 
 /// Whether a name is a tool this server carries (`TOOL_NAMES`), for
@@ -6273,7 +6332,9 @@ fn tool_annotations(name: &str) -> Json {
         | "get-job-output"
         | "artcraft-list" => (true, false, true, false),
         // Reads that reach outside this machine.
-        "websearch" | "browser-read" | "browser-screenshot" => (true, false, true, true),
+        "websearch" | "browser-read" | "browser-screenshot" | "desktop-screenshot" => {
+            (true, false, true, true)
+        }
         // Mutations: change files or server state, undoable or bounded.
         "write" | "edit" | "patch" | "artifact" | "plan" | "memory" | "memory-reflect" | "todo"
         | "scaffold" | "company_import" | "issue" | "notify" | "clipboard" => {
@@ -6294,7 +6355,7 @@ fn tool_annotations(name: &str) -> Json {
     ])
 }
 
-/// The `tools/list` payload: all 60 tools with their input schemas.
+/// The `tools/list` payload: all 61 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -7155,6 +7216,15 @@ fn tools_list() -> Json {
             ],
             vec!["op"],
         ),
+        tool(
+            "desktop-screenshot",
+            "Screenshot the operator's whole desktop screen as a PNG image (grim/scrot/import/gnome-screenshot on Linux, screencapture on macOS, PowerShell on Windows), saved under the workdir images/ folder and returned as image content. Optional output path. Only works when the server runs on the machine with the screen. Read-only.",
+            vec![(
+                "output",
+                str_prop("Where to save the PNG (optional; default workdir images/)."),
+            )],
+            vec![],
+        ),
     ])
 }
 
@@ -7880,7 +7950,7 @@ mod tests {
     fn tools_carry_permission_annotations() {
         // Clients categorize permissions from annotations: reads must
         // say read-only, mutations must not, destructive tools must
-        // say so. Without these every client treats all 60 tools as
+        // say so. Without these every client treats all 61 tools as
         // writes and asks on every call.
         let list = tools_list();
         let Json::Arr(tools) = &list else {
@@ -7928,7 +7998,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 60);
+        assert_eq!(TOOL_NAMES.len(), 61);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();

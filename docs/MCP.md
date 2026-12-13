@@ -282,6 +282,7 @@ on top of that set.
 | `artcraft-list` | List the 17 ArtCraft apps with installed or not, one line each: which ones `artcraft-call` can reach. No arguments. Installed means the app's CLI binary was found; AppImage installs are not auto-detected. Spawns nothing. See [ArtCraft apps](#artcraft-apps). |
 | `notify` | Show a desktop notification on the operator's screen. Needs `title`; `body` optional. |
 | `clipboard` | Read or write the operator's clipboard text. Op `read` returns it; op `write` needs `text`. |
+| `desktop-screenshot` | Screenshot the whole desktop screen as PNG, saved under workdir `images/` and returned as image content. Optional `output`. |
 
 ## ArtCraft apps
 
