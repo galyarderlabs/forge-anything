@@ -190,7 +190,7 @@ Restart any active Hermes sessions after installing. The plugin registers the sk
 - Build something: `/plan`, `/research`, `/build-fix`, `/tdd`, `/e2e`, `/review`, `/ship`, `/release`, `/deploy`
 - Keep it healthy: `/finops`, `/triage`, `/docs`, `/seo`, `/marketing`, `/legal`
 
-**The 62 MCP tools are not part of this plugin.** Installing the plugin gives you the skills, the commands, and the bootstrap — it does not give you the Forge Anything MCP server. The server lives in the `forge-anything` binary, not in the plugin. To add it, install the CLI first:
+**The 64 MCP tools are not part of this plugin.** Installing the plugin gives you the skills, the commands, and the bootstrap — it does not give you the Forge Anything MCP server. The server lives in the `forge-anything` binary, not in the plugin. To add it, install the CLI first:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
@@ -206,7 +206,7 @@ mcp_servers:
     args: ["mcp"]
 ```
 
-Restart Hermes after both steps. The full MCP reference, with all 62 tools, is in [docs/MCP.md](MCP.md).
+Restart Hermes after both steps. The full MCP reference, with all 64 tools, is in [docs/MCP.md](MCP.md).
 
 ## Update
 
@@ -270,7 +270,7 @@ Agents start from one source, `.agents/agents/<slug>/SOUL.md`, and `scripts/sync
 
 One server, declared everywhere in the same shape: the `forge-anything` CLI over stdio, local only, command `forge-anything`, args `["mcp"]`. `scripts/sync-agents.py` owns the declarations and `--check` verifies the ones that live elsewhere name the same server.
 
-The server carries 62 tools: the Forge 7 (`list_skills`, `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`, `read_company`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory`, `memory-snapshot`, `memory-reflect`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`, `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`, `browser-close`, `security`, `artcraft-open`, `artcraft-call`, `artcraft-list`, `notify`, and `clipboard`. The stdio server opens no socket; the web tools run through the local shell and curl on the operator's own network. HTTP transport exists too: `forge-anything mcp --http` serves the same tools over HTTP behind a bearer token (with a minimal OAuth 2.1 shim for browser-based clients), and `forge-anything deploy` puts it on the internet through the user's own Cloudflare account; see docs/MCP.md and docs/DEPLOY.md.
+The server carries 64 tools: the Forge 7 (`list_skills`, `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`, `read_company`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory`, `memory-snapshot`, `memory-reflect`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`, `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`, `browser-close`, `security`, `artcraft-open`, `artcraft-call`, `artcraft-list`, `computer-call`, `computer-list`, `notify`, `clipboard`, `desktop-screenshot`, and `packages`. The stdio server opens no socket; the web tools run through the local shell and curl on the operator's own network. HTTP transport exists too: `forge-anything mcp --http` serves the same tools over HTTP behind a bearer token (with a minimal OAuth 2.1 shim for browser-based clients), and `forge-anything deploy` puts it on the internet through the user's own Cloudflare account; see docs/MCP.md and docs/DEPLOY.md.
 
 - **Claude Code:** `.mcp.json` at the plugin root (the manifest pointed at it before the file existed; that dangling reference is fixed now).
 - **OMP:** `mcp.json` at the repo root, Agent Plugins 1.0.0 schema. **Pi:** the `.pi` extension registers the server with `pi.registerMcpServer()` (Pi ≥ 0.99.0); upstream Pi never reads a plugin's `mcp.json`, so `pi install` alone used to bring no MCP server.

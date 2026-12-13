@@ -69,6 +69,7 @@ fn run_session_cwd_env_args(
     // below must see no override, whatever the developer's shell holds.
     // (A test that needs it passes it explicitly via extra_env.)
     cmd.env_remove("FORGE_ARTCRAFT_CLI_DIR");
+    cmd.env_remove("FORGE_CUA_DRIVER_DIR");
     // The security layer keeps its approval queue and undo snapshots
     // under the config dir: point it at a fresh temp dir per session,
     // so tests never write into the operator's real ~/.config.
@@ -931,7 +932,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 62"),
+        response_for(&lines, 33).contains("tools: 64"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -2179,6 +2180,126 @@ fn screenshot_path(response: &str) -> &str {
 }
 
 #[test]
+fn mcp_computer_tools_work() {
+    let tmp = std::env::temp_dir().join(format!("forge-mcp-computer-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("make temp dir");
+    let init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"test\",\"version\":\"0\"}}}}";
+
+    // Not installed: an empty driver dir means no driver, whatever the
+    // machine running the test has installed.
+    let empty = tmp.join("empty");
+    fs::create_dir_all(&empty).expect("make empty dir");
+    let empty_str = empty.to_string_lossy().into_owned();
+    let requests = [
+        init.to_string(),
+        tool_call(2, "computer-list", "{}"),
+        tool_call(3, "computer-call", "{\"tool\":\"list_windows\"}"),
+        tool_call(4, "computer-call", "{}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &tmp,
+        &[("FORGE_CUA_DRIVER_DIR", empty_str.as_str())],
+    );
+    assert!(
+        response_for(&lines, 2).contains("cua-driver: not installed"),
+        "computer-list without the driver says so: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 3).contains("cua-driver is not installed"),
+        "computer-call without the driver errors: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 4).contains("computer-call needs a 'tool'"),
+        "computer-call without a tool errors: {}",
+        response_for(&lines, 4)
+    );
+
+    // Mock driver: list-tools prints, mcp execs the mock MCP server,
+    // so the bridge proves spawn, handshake, call, and image results.
+    let mock_dir =
+        std::env::temp_dir().join(format!("forge-mcp-computer-mock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&mock_dir);
+    fs::create_dir_all(&mock_dir).expect("make mock driver dir");
+    let mock = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("mock-artcraft-mcp.py");
+    let driver = mock_dir.join(if cfg!(windows) {
+        "cua-driver.cmd"
+    } else {
+        "cua-driver"
+    });
+    fs::write(
+        &driver,
+        if cfg!(windows) {
+            format!(
+                "@echo off\r\nif \"%1\"==\"list-tools\" (echo list_windows - list windows& echo click - click) else (python \"{}\" %*)\r\n",
+                mock.display()
+            )
+        } else {
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = list-tools ]; then echo 'list_windows - list windows'; echo 'click - click'; else exec python3 {} \"$@\"; fi\n",
+                mock.display()
+            )
+        },
+    )
+    .expect("write fake cua-driver");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&driver, fs::Permissions::from_mode(0o755))
+            .expect("chmod fake cua-driver");
+    }
+    let mock_str = mock_dir.to_string_lossy().into_owned();
+    let requests = [
+        init.to_string(),
+        tool_call(2, "computer-list", "{}"),
+        tool_call(
+            3,
+            "computer-call",
+            "{\"tool\":\"echo\",\"arguments\":{\"hello\":\"desktop\"}}",
+        ),
+        tool_call(4, "computer-call", "{\"tool\":\"render_page\"}"),
+    ];
+    let req_refs: Vec<&str> = requests.iter().map(String::as_str).collect();
+    let lines = run_session_cwd_env(
+        &req_refs,
+        &tmp,
+        &[("FORGE_CUA_DRIVER_DIR", mock_str.as_str())],
+    );
+    assert!(
+        response_for(&lines, 2).contains("cua-driver: installed"),
+        "computer-list finds the mock driver: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 2).contains("list_windows"),
+        "computer-list shows the driver tools: {}",
+        response_for(&lines, 2)
+    );
+    assert!(
+        response_for(&lines, 3).contains("mock echo:"),
+        "computer-call forwards to the driver: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 3).contains("desktop"),
+        "computer-call forwards the arguments: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        response_for(&lines, 4).contains("\"mimeType\":\"image/png\""),
+        "a driver screenshot comes back as image content: {}",
+        response_for(&lines, 4)
+    );
+}
+
+#[test]
 fn mcp_browser_tools_work() {
     let pid = std::process::id();
     let tmp = std::env::temp_dir().join(format!("forge-mcp-browser-{pid}"));
@@ -3160,9 +3281,9 @@ fn mcp_security_model_opt_in_policy() {
         "policy op reports public mode: {}",
         response_for(&lines, 18)
     );
-    // The tool count is 62.
+    // The tool count is 64.
     assert!(
-        response_for(&lines, 19).contains("tools: 62"),
+        response_for(&lines, 19).contains("tools: 64"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );
