@@ -668,7 +668,9 @@ fn check_company_read(project: &Path) -> Result<(), String> {
             "company list does not name Lean Dev Shop: {listing}"
         ));
     }
-    let text = company::read_company(project, "lean-dev-shop").map_err(|(_, message)| message)?;
+    let text = company::read_company(project, "lean-dev-shop")
+        .map_err(|(_, message)| message)?
+        .replace('\\', "/");
     for expected in [
         "Lean Dev Shop builds software.",
         "agents/ceo/AGENTS.md (agent): CEO",

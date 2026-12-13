@@ -263,6 +263,7 @@ fn run_scaffold(args: &[String]) -> Result<ExitCode, (u8, String)> {
 /// `forge-anything smoke [args...]`: run the repo's smoke-test script.
 fn run_script_command(command: &str, args: &[String]) -> Result<ExitCode, (u8, String)> {
     let script_name = match command {
+        "smoke" if cfg!(target_os = "windows") => "smoke.ps1",
         "smoke" => "smoke.sh",
         _ => unreachable!("command already matched"),
     };

@@ -226,7 +226,7 @@ fn company_list_shows_an_imported_company() {
         "list failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
     assert!(
         text.contains("Lean Dev Shop (lean-dev-shop)"),
         "list: {text}"
@@ -245,7 +245,7 @@ fn company_list_on_an_empty_project_says_none() {
     fs::create_dir_all(&target).expect("create target");
     let out = run_forge(&["company", "list", target.to_str().unwrap()]);
     assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
     assert!(text.contains("No companies imported"), "list: {text}");
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -270,7 +270,7 @@ fn company_read_shows_the_body_and_the_manifests() {
         "read failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
     assert!(
         text.contains("Lean Dev Shop builds software."),
         "read: {text}"
@@ -918,6 +918,8 @@ fn run_forge_lifecycle(
     cmd.args(args)
         .current_dir(tmp)
         .env("HOME", tmp.join("home"))
+        .env("USERPROFILE", tmp.join("home"))
+        .env("APPDATA", tmp.join("xdg"))
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
         .env("PATH", path);
     for (k, v) in extra_env {
@@ -2232,6 +2234,8 @@ fn upgrade_plugins_recovers_opencode_not_configured() {
         .args(["upgrade", "--plugins", "--version", &version])
         .current_dir(&tmp)
         .env("HOME", tmp.join("home"))
+        .env("USERPROFILE", tmp.join("home"))
+        .env("APPDATA", tmp.join("xdg"))
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
         .env("PATH", format!("{}:/usr/bin:/bin", fakes.display()))
         .env("FAKE_LOG", fake_log(&tmp))
@@ -2286,6 +2290,8 @@ fn run_memory_cli(tmp: &PathBuf, args: &[&str]) -> std::process::Output {
         .args(args)
         .current_dir(tmp)
         .env("HOME", tmp.join("home"))
+        .env("USERPROFILE", tmp.join("home"))
+        .env("APPDATA", tmp.join("xdg"))
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
         .output()
         .expect("run forge")
@@ -2443,6 +2449,8 @@ fn run_policy_cli(tmp: &PathBuf, args: &[&str]) -> std::process::Output {
         .args(args)
         .current_dir(tmp)
         .env("HOME", tmp.join("home"))
+        .env("USERPROFILE", tmp.join("home"))
+        .env("APPDATA", tmp.join("xdg"))
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
         // The policy path resolves from FORGE_MCP_POLICY first, so a
         // stray variable in the operator's shell would point the test
