@@ -1030,7 +1030,9 @@ fn write_fake_curl(dir: &Path) {
 }
 
 fn read_fake_log(tmp: &Path) -> String {
-    fs::read_to_string(fake_log(tmp)).unwrap_or_default()
+    fs::read_to_string(fake_log(tmp))
+        .unwrap_or_default()
+        .replace('"', "")
 }
 
 #[test]

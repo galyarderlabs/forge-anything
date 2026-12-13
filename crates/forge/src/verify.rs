@@ -696,11 +696,13 @@ fn check_http_company_read(server: &HttpServer) -> Result<(), String> {
             "company list does not name Lean Dev Shop: {listing}"
         ));
     }
-    let text = server.tool_text(
-        5,
-        "tools/call",
-        r#"{"name":"read_company","arguments":{"slug":"lean-dev-shop","dir":"my-project-b"}}"#,
-    )?;
+    let text = server
+        .tool_text(
+            5,
+            "tools/call",
+            r#"{"name":"read_company","arguments":{"slug":"lean-dev-shop","dir":"my-project-b"}}"#,
+        )?
+        .replace('\\', "/");
     for expected in [
         "Lean Dev Shop builds software.",
         "agents/ceo/AGENTS.md (agent): CEO",
