@@ -4211,7 +4211,15 @@ impl Server {
         // update-hermes, ...) in ~/.local/bin and ~/bin: listed by
         // outdated, run by update. manager=scripts runs all of
         // them; manager=<script name> runs just that one.
-        let scripts = update_scripts();
+        let mut scripts = update_scripts();
+        // An allowlist setting narrows discovery to the scripts
+        // the operator actually uses; unset means all of them.
+        if let Some(allow) =
+            crate::config::resolve(&None, "FORGE_UPDATE_SCRIPTS", &self.media.config)
+        {
+            let wanted: Vec<&str> = allow.split(',').map(str::trim).collect();
+            scripts.retain(|(name, _)| wanted.contains(&name.as_str()));
+        }
         let want_scripts = match &only {
             None => true,
             Some(w) => w == "scripts" || scripts.iter().any(|(n, _)| n == w),
