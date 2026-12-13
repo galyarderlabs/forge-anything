@@ -638,7 +638,13 @@ fn response_for(lines: &[String], id: u32) -> String {
         .iter()
         .find(|l| needles.iter().any(|n| l.contains(n)))
         .map(|l| l.replace("\\\\", "/"))
-        .unwrap_or_else(|| panic!("no response with id {id}"))
+        .unwrap_or_else(|| {
+            panic!(
+                "no response with id {id} in {} lines: {:?}",
+                lines.len(),
+                lines
+            )
+        })
 }
 
 #[test]
