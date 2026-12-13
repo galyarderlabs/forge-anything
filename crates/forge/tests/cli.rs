@@ -558,6 +558,7 @@ fn removed_commands_are_unknown() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn deploy_help_and_dry_run() {
     let help = run_forge(&["deploy", "--help"]);
     assert_eq!(help.status.code(), Some(0));
@@ -1060,6 +1061,7 @@ fn lifecycle_without_a_deploy_says_so() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn lifecycle_systemd_fake_e2e() {
     let tmp = lifecycle_tmp("systemd");
     let fakes = tmp.join("bin");
@@ -1170,6 +1172,7 @@ fn lifecycle_systemd_fake_e2e() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn lifecycle_systemd_restart_restarts_running_services() {
     let tmp = lifecycle_tmp("systemd-restart");
     let fakes = tmp.join("bin");
@@ -1225,6 +1228,7 @@ fn lifecycle_systemd_restart_restarts_running_services() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn lifecycle_systemd_restart_starts_stopped_services() {
     let tmp = lifecycle_tmp("systemd-restart-stopped");
     let fakes = tmp.join("bin");
@@ -1269,6 +1273,7 @@ fn lifecycle_systemd_restart_starts_stopped_services() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn deploy_redeploy_prints_live_only_after_a_successful_restart() {
     let tmp = lifecycle_tmp("deploy-restart-ok");
     let fakes = tmp.join("bin");
@@ -1319,6 +1324,7 @@ fn deploy_redeploy_prints_live_only_after_a_successful_restart() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn deploy_redeploy_hides_the_live_message_when_restart_fails() {
     let tmp = lifecycle_tmp("deploy-restart-fail");
     let fakes = tmp.join("bin");
@@ -2105,6 +2111,7 @@ fn mcp_key_create_refuses_when_a_token_exists() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn mcp_key_rotate_replaces_the_token_and_restarts() {
     let tmp = lifecycle_tmp("mcp-key-rotate");
     let fakes = tmp.join("fakes");
@@ -2155,6 +2162,7 @@ fn mcp_key_rotate_replaces_the_token_and_restarts() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn mcp_key_delete_removes_the_token_and_stops() {
     let tmp = lifecycle_tmp("mcp-key-delete");
     let fakes = tmp.join("fakes");

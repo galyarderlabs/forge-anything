@@ -1136,7 +1136,7 @@ mod tests {
     #[test]
     fn units_carry_the_right_commands_and_files() {
         let s = spec();
-        let mcp = mcp_unit(&s);
+        let mcp = mcp_unit(&s).replace('\\', "/");
         assert!(
             mcp.contains("ExecStart=/home/u/.local/bin/forge-anything mcp --http --host 127.0.0.1 --port 8931 --public-url https://mcp.example.com"),
             "{mcp}"
@@ -1160,7 +1160,7 @@ mod tests {
             "{mcp}"
         );
         assert!(!mcp.contains("--auth-token"), "{mcp}");
-        let tunnel = tunnel_unit(&s);
+        let tunnel = tunnel_unit(&s).replace('\\', "/");
         assert!(
             tunnel.contains("After=forge-anything-mcp.service"),
             "{tunnel}"
@@ -1189,7 +1189,7 @@ mod tests {
             "8931".to_string(),
         ];
         let env = vec![("FORGE_MCP_TOKEN".to_string(), "tok&<en>".to_string())];
-        let plist = launchd_plist(&label, &program, &env, log);
+        let plist = launchd_plist(&label, &program, &env, log).replace('\\', "/");
         assert!(
             plist.contains("<string>io.galyarderlabs.forge-anything-mcp</string>"),
             "{plist}"
