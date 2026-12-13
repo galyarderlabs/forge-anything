@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.8] - 2026-12-13
+
+### Fixed
+
+- **Clipboard write waits properly off Linux.** Detached success now applies only to Linux selection servers; pbcopy and PowerShell are waited on with a 10-second bound and their error output kept.
+
 ## [4.19.7] - 2026-12-13
 
 ### Fixed
