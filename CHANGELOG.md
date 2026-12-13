@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.9] - 2026-12-13
+
+### Fixed
+
+- **Desktop screenshot on GNOME 51.** GNOME closed its shell screenshot API even to gnome-screenshot, so on Linux the tool now falls back to the xdg desktop portal, which shows a permission dialog. Other desktops keep capturing directly.
+
 ## [4.19.8] - 2026-12-13
 
 ### Fixed
