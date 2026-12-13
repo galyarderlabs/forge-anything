@@ -495,14 +495,32 @@ fn ensure_embedded() -> Result<PathBuf, String> {
     match fs::rename(&staging, &dir) {
         Ok(()) => Ok(dir),
         Err(_) => {
-            let _ = fs::remove_dir_all(&staging);
-            if is_source(&dir) {
-                Ok(dir)
-            } else {
-                Err(format!(
-                    "cannot place the extracted source at '{}'",
-                    dir.display()
-                ))
+            // A concurrent process may be placing its own extraction:
+            // Windows rename onto an existing dir fails, so poll for
+            // the winner instead of giving up immediately.
+            for _ in 0..50 {
+                if is_source(&dir) {
+                    let _ = fs::remove_dir_all(&staging);
+                    return Ok(dir);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            // Nobody won: a stale partial dir is in the way. Clear it
+            // and place ours.
+            let _ = fs::remove_dir_all(&dir);
+            match fs::rename(&staging, &dir) {
+                Ok(()) => Ok(dir),
+                Err(_) => {
+                    let _ = fs::remove_dir_all(&staging);
+                    if is_source(&dir) {
+                        Ok(dir)
+                    } else {
+                        Err(format!(
+                            "cannot place the extracted source at '{}'",
+                            dir.display()
+                        ))
+                    }
+                }
             }
         }
     }
