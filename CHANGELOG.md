@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.5] - 2026-12-13
+
+### Added
+
+- **Desktop screenshot tool.** `desktop-screenshot` captures the whole screen as PNG (grim/scrot/import/gnome-screenshot on Linux, screencapture on macOS, PowerShell on Windows), saved under the workdir `images/` folder and returned as image content. Tool count is now 61.
+
 ## [4.19.4] - 2026-12-13
 
 ### Added
