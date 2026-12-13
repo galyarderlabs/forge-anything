@@ -283,7 +283,7 @@ on top of that set.
 | `notify` | Show a desktop notification on the operator's screen. Needs `title`; `body` optional. |
 | `clipboard` | Read or write the operator's clipboard text. Op `read` returns it; op `write` needs `text`. |
 | `desktop-screenshot` | Screenshot the whole desktop screen as PNG, saved under workdir `images/` and returned as image content. Optional `output`. |
-| `packages` | Package updates: op `outdated` lists pending updates per detected manager (pacman/yay, apt, dnf, brew, winget, flatpak, npm); op `update` applies them, reporting the sudo command when a password is needed. |
+| `packages` | Package updates: op `outdated` lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global) plus the operator's own executable `update-*` scripts in `~/.local/bin` and `~/bin`; op `update` applies them, reporting the sudo command when a password is needed. The `manager` argument limits the work to one manager, to `scripts`, or to one script by name; the `update-scripts` config setting narrows the script list to the ones in use. |
 
 ## ArtCraft apps
 

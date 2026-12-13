@@ -218,20 +218,27 @@ forge-anything config <action> [options]
 | --- | --- |
 | `set <key> <value>` | Store one setting |
 | `get <key>` | Show whether one setting is set (masked, never the full value) |
-| `list` | Show all ten settings (masked or not set) |
+| `list` | Show all eleven settings (masked or not set) |
 | `unset <key>` | Remove one setting |
 
 Settings (key, base URL, model, for each of image and video, then
 key, base URL, and the search/fetch models for the web endpoint):
 `image-api-key`, `image-api-base`, `image-model`, `video-api-key`,
 `video-api-base`, `video-model`, `web-api-key`, `web-api-base`,
-`web-search-model`, `web-fetch-model`. The web settings point
+`web-search-model`, `web-fetch-model`, `update-scripts`. The web settings point
 `websearch`/`webfetch` at an OpenAI-compatible gateway
 (`{base}/search`, `{base}/web/fetch`); the two models are separate
 because gateways route search and fetch to different providers.
 Unset, they use the built-in search engines and a direct fetch.
 
+`update-scripts` is a comma-separated allowlist of the operator's
+own `update-*` scripts (in `~/.local/bin` and `~/bin`) that the MCP
+`packages` tool may list and run; unset, every executable
+`update-*` script there counts.
+
 Settings are stored in `~/.config/forge-anything/config.env`
+(`%APPDATA%\forge-anything\config.env` on Windows,
+`~/Library/Application Support/forge-anything/config.env` on macOS)
 (mode 0600) and read by `forge-anything mcp` and
 `forge-anything deploy` when neither a flag nor an environment
 variable is given. Precedence: flag beats variable, variable beats
@@ -243,11 +250,12 @@ the service.
 
 ```bash
 forge-anything config set image-api-key <key>
-forge-anything config set image-base http://127.0.0.1:20128/v1
+forge-anything config set image-api-base http://127.0.0.1:20128/v1
 forge-anything config set web-api-base http://127.0.0.1:20128/v1
 forge-anything config set web-api-key <key>
 forge-anything config set web-search-model <search-provider>
 forge-anything config set web-fetch-model <fetch-provider>
+forge-anything config set update-scripts update-multica,update-hermes
 forge-anything config get image-api-key
 forge-anything config list
 forge-anything config unset image-api-key
