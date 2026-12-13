@@ -2280,7 +2280,7 @@ fn mcp_browser_tools_work() {
     let page_url = format!("http://127.0.0.1:{port}/");
     let requests = vec![
         init.to_string(),
-        tool_call(2, "browser-open", &format!("{{\"url\":\"{page_url}\"}}")),
+        tool_call(2, "browser-open", &format!("{{\"url\":\"{page_url}\",\"headless\":true}}")),
         tool_call(3, "browser-read", "{}"),
         tool_call(4, "browser-click", "{\"selector\":\"text=Press me\"}"),
         tool_call(5, "browser-read", "{}"),

@@ -7605,10 +7605,27 @@ fn has_display() -> bool {
             .map(|v| !v.trim().is_empty())
             .unwrap_or(false)
     };
-    set("DISPLAY")
-        || set("WAYLAND_DISPLAY")
-        || cfg!(target_os = "macos")
-        || cfg!(target_os = "windows")
+    if set("DISPLAY") || set("WAYLAND_DISPLAY") {
+        return true;
+    }
+    // macOS: a launchd daemon has no window server; a GUI session
+    // carries __CFBundleIdentifier or a login session name.
+    #[cfg(target_os = "macos")]
+    {
+        return set("__CFBundleIdentifier")
+            || set("TERM_SESSION_ID")
+            || set("SSH_TTY") == false && std::env::var_os("XPC_SERVICE_NAME").is_none();
+    }
+    // Windows: services run in the Services session, desktops in
+    // Console or RDP sessions.
+    #[cfg(target_os = "windows")]
+    {
+        return std::env::var("SESSIONNAME")
+            .map(|v| !v.eq_ignore_ascii_case("Services"))
+            .unwrap_or(true);
+    }
+    #[allow(unreachable_code)]
+    false
 }
 
 /// The persistent browser profile under the Forge workdir, so a
