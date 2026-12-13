@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.19.14] - 2026-12-14
+
+### Added
+
+- **Computer use via cua-driver.** `computer-call` forwards one call to cua-driver's MCP server (`cua-driver mcp` over stdio) to drive the real desktop on macOS, Windows, and Linux: list apps and windows, snapshot a window's accessibility tree plus screenshot, click, type, press keys, scroll, drag, launch apps. `computer-list` reports whether the driver is installed and lists its tools. Same bridge shape as ArtCraft; when the driver is absent both tools error in plain words. Tool count 62 to 64.
+
 ## [4.19.13] - 2026-12-14
 
 ### Added
