@@ -848,7 +848,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 23)
     );
     assert!(
-        response_for(&lines, 24).contains(concat!("os: ", std::env::consts::OS)),
+        response_for(&lines, 24).contains(&format!("os: {}", std::env::consts::OS)),
         "machine: {}",
         response_for(&lines, 24)
     );
