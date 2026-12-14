@@ -22,7 +22,7 @@ Using an AI agent shouldn't be just generating code, and the agent shouldn't be 
 
 ## Why Forge Anything
 
-Left to itself, an AI agent takes the shortest path and stops at a draft. It has no rules for what comes after the code, no clean place to start, no way to reach the tools and people it needs, and no way to ship. It gets confused about what to do next, and the work ends at a draft, not at a shipped thing.
+Left to itself, an AI agent takes the shortest path and stops at a draft. It has no rules for what comes after the first output, no clean place to start, no way to reach the tools and people it needs, and no way to turn work into income. It gets confused about what to do next, and the work ends at a draft, not at something shipped, sold, and given back.
 
 Forge Anything is the whole system, not one piece: skills that say how each job is done, agents that do the work with judgment, and commands that start it. The rules and the workflow hold them together. The scaffold starts clean, the CLI builds, serves, and checks, the MCP carries it to any agent or chatbot, and the plugins put it in the harness the agent already uses. One system, from ideas to shipped work, earned from and given back, in the company and in life. It is the standard underneath the rest: the same foundation serves a company operation, a personal setup, or a plain chatbot that becomes agentic the moment it connects.
 
@@ -32,11 +32,13 @@ It covers the whole company and life, not just code: product, growth, security, 
 
 One flow, five stages:
 
-1. **Ideas**: turn sparks into something worth building.
+1. **Ideas**: turn a spark into something worth doing, a product, a service, a piece of content, a system for your own life.
 2. **Goal**: say what you want, in plain words. The work gets a plan, with the rules and the workflow that fit it.
-3. **Ship**: the agent plans it, builds it, checks every claim against evidence, and ships it. Distribution is where the build loop ends.
-4. **Earn**: price it, sell it, collect it.
+3. **Ship**: the agent plans it, builds it, checks every claim against evidence, and puts it in front of people. Distribution is where the build loop ends, not a draft in a folder.
+4. **Earn**: price it, sell it, collect it. Work that cannot earn is a hobby; the flow treats income as a stage, not an afterthought.
 5. **Give back**: return what you earned, in whatever form fits (skills, content, tools, time, money), so the next person has hope to start and the next cycle starts at Ideas.
+
+The same flow runs a company operation and a personal life. Engineering is one department of seventeen, not the whole point.
 
 Three pieces do the work:
 
