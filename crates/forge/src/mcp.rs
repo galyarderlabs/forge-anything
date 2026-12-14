@@ -406,6 +406,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     let security =
         crate::security::Security::new(policy, crate::token::config_dir().ok(), token.clone());
+    spawn_scheduler(&layers.forge_home, &security.policy);
     let server = Server::with_security(layers, media, security);
     if http {
         let token = token.expect("HTTP mode resolves a token above");
@@ -1098,6 +1099,9 @@ impl Server {
             "clipboard" => self.tool_clipboard(args),
             "desktop-screenshot" => self.desktop_screenshot_text(args),
             "packages" => self.tool_packages(args),
+            "skill-create" => self.tool_skill_create(args),
+            "skill-patch" => self.tool_skill_patch(args),
+            "schedule" => self.tool_schedule(args),
             "skills-search" => self.tool_skills_search(args),
             "forge" => self.tool_forge(args),
             "mcp-events" => self.tool_mcp_events(args),
@@ -1559,6 +1563,201 @@ impl Server {
                     String::new()
                 }
             }
+        }
+    }
+
+    /// Where `skill-create` writes: the project scope's
+    /// `.agents/skills` when a repo scope exists, else the Forge
+    /// workdir's `.agents/skills` (created on demand). Never the
+    /// bundle: that copy is read-only by design.
+    fn skill_write_dir(&self) -> PathBuf {
+        match &self.layers.repo {
+            Some(repo) => repo.join(".agents").join("skills"),
+            None => self.layers.forge_home.join(".agents").join("skills"),
+        }
+    }
+
+    /// `skill-create`: write a new SKILL.md with validated
+    /// frontmatter. Refuses overwrite in every layer, so a created
+    /// skill never silently shadows a bundled or user one.
+    fn tool_skill_create(&self, args: &Json) -> Result<String, String> {
+        let name = arg_str(args, "name").ok_or("skill-create needs a 'name' argument (string)")?;
+        let description = arg_str(args, "description")
+            .ok_or("skill-create needs a 'description' argument (string)")?;
+        let body = arg_str(args, "body").ok_or("skill-create needs a 'body' argument (string)")?;
+        validate_skill_slug(&name)?;
+        if description.trim().is_empty() || description.contains('\n') {
+            return Err("skill-create description must be one non-empty line".to_string());
+        }
+        if body.trim().is_empty() {
+            return Err("skill-create body must not be empty".to_string());
+        }
+        let rel = Path::new(&name).join("SKILL.md");
+        if self.layers.find_kind_file("skills", &rel).is_some() {
+            return Err(format!(
+                "skill '{name}' already exists; use skill-patch to change it"
+            ));
+        }
+        let dir = self.skill_write_dir().join(&name);
+        let file = dir.join("SKILL.md");
+        if file.exists() {
+            return Err(format!(
+                "skill '{name}' already exists at '{}'; use skill-patch to change it",
+                file.display()
+            ));
+        }
+        let content = format!(
+            "---\nname: {name}\ndescription: \"{}\"\n---\n{}\n",
+            description.replace('\\', "\\\\").replace('"', "\\\""),
+            body.trim()
+        );
+        let (fm_name, fm_desc) = parse_frontmatter(&content);
+        if fm_name.as_deref() != Some(name.as_str()) || fm_desc.is_none() {
+            return Err("skill-create frontmatter did not validate".to_string());
+        }
+        fs::create_dir_all(&dir).map_err(|e| format!("cannot create '{}': {e}", dir.display()))?;
+        fs::write(&file, &content)
+            .map_err(|e| format!("cannot write '{}': {e}", file.display()))?;
+        Ok(format!("created skill '{name}' at '{}'", file.display()))
+    }
+
+    /// `skill-patch`: exact-text replacement in the winning layer's
+    /// SKILL.md, same safety as `edit`, with the frontmatter
+    /// re-validated before anything is written.
+    fn tool_skill_patch(&self, args: &Json) -> Result<String, String> {
+        let name = arg_str(args, "name").ok_or("skill-patch needs a 'name' argument (string)")?;
+        let old = arg_str(args, "old").ok_or("skill-patch needs an 'old' argument (string)")?;
+        let new = arg_str(args, "new").ok_or("skill-patch needs a 'new' argument (string)")?;
+        validate_skill_slug(&name)?;
+        let rel = Path::new(&name).join("SKILL.md");
+        let Some(file) = self.layers.find_kind_file("skills", &rel) else {
+            return Err(format!(
+                "skill '{name}' not found in any of: {}. Use list_skills to see the available skills.",
+                self.layer_dirs_desc("skills")
+            ));
+        };
+        let text = fs::read_to_string(&file)
+            .map_err(|e| format!("cannot read '{}': {e}", file.display()))?;
+        let matches = text.matches(&old).count();
+        if matches != 1 {
+            return Err(format!(
+                "'{}' contains the old text {matches} times; it must match exactly once",
+                file.display()
+            ));
+        }
+        let out = text.replacen(&old, &new, 1);
+        let (fm_name, fm_desc) = parse_frontmatter(&out);
+        if fm_name.is_none() || fm_desc.is_none() {
+            return Err(
+                "skill-patch refused: the result would lose its frontmatter name or description"
+                    .to_string(),
+            );
+        }
+        self.snapshot_before("skill-patch", &file)?;
+        fs::write(&file, &out).map_err(|e| format!("cannot write '{}': {e}", file.display()))?;
+        Ok(format!("patched skill '{name}' at '{}'", file.display()))
+    }
+
+    /// `schedule`: create, list, or remove local scheduled jobs.
+    /// Storage is `schedules.json` in the Forge workdir; the
+    /// background thread (`spawn_scheduler`) runs due jobs while
+    /// this server process runs and appends to `schedules.log`.
+    fn tool_schedule(&self, args: &Json) -> Result<String, String> {
+        let op = arg_str(args, "op").ok_or("schedule needs an 'op' argument (string)")?;
+        let store = self.layers.forge_home.join("schedules.json");
+        match op.as_str() {
+            "list" => {
+                let jobs = load_schedules(&store)?;
+                if jobs.is_empty() {
+                    return Ok("no scheduled jobs".to_string());
+                }
+                Ok(jobs
+                    .iter()
+                    .map(|j| {
+                        let when = match (&j.cron, j.interval_minutes) {
+                            (Some(c), _) => format!("cron {c} (UTC)"),
+                            (None, Some(m)) => format!("every {m} minutes"),
+                            _ => "unscheduled".to_string(),
+                        };
+                        let what = match (&j.command, &j.checklist) {
+                            (Some(c), _) => format!("command: {c}"),
+                            (None, Some(c)) => format!("checklist: {c}"),
+                            _ => "nothing".to_string(),
+                        };
+                        format!("{}: {when}; {what}", j.name)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            "create" => {
+                let name =
+                    arg_str(args, "name").ok_or("schedule create needs a 'name' argument")?;
+                if name.trim().is_empty() || name.contains('\n') {
+                    return Err("schedule name must be one non-empty line".to_string());
+                }
+                let cron = arg_str(args, "cron");
+                let interval = arg_i64(args, "interval_minutes");
+                match (&cron, interval) {
+                    (Some(c), None) => {
+                        parse_cron(c)?;
+                    }
+                    (None, Some(m)) if m >= 1 => {}
+                    (None, Some(_)) => {
+                        return Err("interval_minutes must be at least 1".to_string());
+                    }
+                    _ => {
+                        return Err(
+                            "schedule create needs exactly one of cron or interval_minutes"
+                                .to_string(),
+                        );
+                    }
+                };
+                let command = arg_str(args, "command");
+                let checklist = arg_str(args, "checklist");
+                match (&command, &checklist) {
+                    (Some(c), None) if !c.trim().is_empty() => {}
+                    (None, Some(c)) if !c.trim().is_empty() => {}
+                    _ => {
+                        return Err(
+                            "schedule create needs exactly one of command or checklist".to_string()
+                        );
+                    }
+                };
+                let mut jobs = load_schedules(&store)?;
+                if jobs.iter().any(|j| j.name == name) {
+                    return Err(format!(
+                        "scheduled job '{name}' already exists; remove it first"
+                    ));
+                }
+                jobs.push(ScheduledJob {
+                    name: name.clone(),
+                    cron,
+                    interval_minutes: interval,
+                    command,
+                    checklist,
+                    last_run_epoch: None,
+                });
+                save_schedules(&store, &jobs)?;
+                Ok(format!(
+                    "scheduled job '{name}' created; it runs while this server process runs, results in '{}'",
+                    self.layers.forge_home.join("schedules.log").display()
+                ))
+            }
+            "remove" => {
+                let name =
+                    arg_str(args, "name").ok_or("schedule remove needs a 'name' argument")?;
+                let mut jobs = load_schedules(&store)?;
+                let before = jobs.len();
+                jobs.retain(|j| j.name != name);
+                if jobs.len() == before {
+                    return Err(format!("no scheduled job '{name}'"));
+                }
+                save_schedules(&store, &jobs)?;
+                Ok(format!("scheduled job '{name}' removed"))
+            }
+            other => Err(format!(
+                "schedule op must be create, list, or remove, not '{other}'"
+            )),
         }
     }
 
@@ -6767,6 +6966,9 @@ const TOOL_NAMES: &[&str] = &[
     "clipboard",
     "desktop-screenshot",
     "packages",
+    "skill-create",
+    "skill-patch",
+    "schedule",
 ];
 
 /// Whether a name is a tool this server carries (`TOOL_NAMES`), for
@@ -6820,9 +7022,8 @@ fn tool_annotations(name: &str) -> Json {
         }
         // Mutations: change files or server state, undoable or bounded.
         "write" | "edit" | "patch" | "artifact" | "plan" | "memory" | "memory-reflect" | "todo"
-        | "scaffold" | "company_import" | "issue" | "notify" | "clipboard" | "packages" => {
-            (false, false, false, false)
-        }
+        | "scaffold" | "company_import" | "issue" | "notify" | "clipboard" | "packages"
+        | "skill-create" | "skill-patch" => (false, false, false, false),
         // Mutations that only stop something: repeating them is harmless.
         "session-interrupt" | "stop-job" => (false, false, true, false),
         // Destructive or arbitrary: code execution, money, arbitrary
@@ -6838,7 +7039,7 @@ fn tool_annotations(name: &str) -> Json {
     ])
 }
 
-/// The `tools/list` payload: all 64 tools with their input schemas.
+/// The `tools/list` payload: all 67 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -7780,6 +7981,51 @@ fn tools_list() -> Json {
             ],
             vec!["op"],
         ),
+        tool(
+            "skill-create",
+            "Create a new skill: writes .agents/skills/<name>/SKILL.md in the project scope (or the Forge workdir when no project scope exists) with validated frontmatter. Needs name (lowercase slug: letters, digits, hyphens), description, and body (the workflow text). Refuses to overwrite an existing skill; use skill-patch to change one.",
+            vec![
+                ("name", str_prop("Skill slug, e.g. deploy-checklist.")),
+                (
+                    "description",
+                    str_prop("One line: what the skill does and when to use it."),
+                ),
+                ("body", str_prop("The workflow text after the frontmatter.")),
+            ],
+            vec!["name", "description", "body"],
+        ),
+        tool(
+            "skill-patch",
+            "Patch an existing skill's SKILL.md by exact-text replacement: old must match exactly once, same safety as edit. The frontmatter must still carry a name and description after the patch, or nothing is written. Searches the skill layers in priority order and patches the copy that wins.",
+            vec![
+                ("name", str_prop("Skill slug.")),
+                ("old", str_prop("Exact text to replace (must match once).")),
+                ("new", str_prop("Replacement text.")),
+            ],
+            vec!["name", "old", "new"],
+        ),
+        tool(
+            "schedule",
+            "Local scheduled jobs, stored in the Forge workdir (schedules.json) and run by a background thread while this server process runs; results append to schedules.log in the workdir. Op create needs name plus cron (5 fields, matched in UTC) or interval_minutes, and command (shell) or checklist (path to a HEARTBEAT.md-style file whose unchecked items are logged). Op list shows jobs. Op remove needs name. Creating a job that runs shell follows the shell policy at run time: denied or ask-gated shell means the run is skipped and logged.",
+            vec![
+                ("op", str_prop("create, list, or remove.")),
+                ("name", str_prop("Job name (unique).")),
+                (
+                    "cron",
+                    str_prop("5-field cron expression, matched in UTC, e.g. '0 7 * * *'."),
+                ),
+                (
+                    "interval_minutes",
+                    int_prop("Run every N minutes instead of cron."),
+                ),
+                ("command", str_prop("Shell command to run.")),
+                (
+                    "checklist",
+                    str_prop("Path to a checklist file to log unchecked items from."),
+                ),
+            ],
+            vec!["op"],
+        ),
     ])
 }
 
@@ -8452,6 +8698,371 @@ fn arg_arr<'a>(args: &'a Json, key: &str) -> Option<&'a [Json]> {
 /// Validate a skill/command name: a bare name, never a path, so a
 /// tool call cannot escape the source directory. A trailing `.md` is
 /// accepted for commands.
+/// A skill slug: lowercase letters, digits, and hyphens, starting
+/// with a letter or digit and not ending with a hyphen. Matches the
+/// existing skill directory names.
+fn validate_skill_slug(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid skill name '{name}': expected a lowercase slug (letters, digits, hyphens)"
+        ))
+    }
+}
+
+/// One scheduled job, as stored in `schedules.json`.
+#[derive(Debug, Clone, PartialEq)]
+struct ScheduledJob {
+    name: String,
+    cron: Option<String>,
+    interval_minutes: Option<i64>,
+    command: Option<String>,
+    checklist: Option<String>,
+    last_run_epoch: Option<i64>,
+}
+
+fn load_schedules(store: &Path) -> Result<Vec<ScheduledJob>, String> {
+    let text = match fs::read_to_string(store) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot read '{}': {e}", store.display())),
+    };
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let parsed =
+        json::parse(&text).map_err(|e| format!("'{}' is not valid JSON: {e}", store.display()))?;
+    let Json::Arr(items) = &parsed else {
+        return Err(format!(
+            "'{}' must hold a JSON array of jobs",
+            store.display()
+        ));
+    };
+    let mut jobs = Vec::new();
+    for item in items {
+        let name = item
+            .get("name")
+            .and_then(Json::as_str)
+            .ok_or_else(|| format!("a job in '{}' has no name", store.display()))?
+            .to_string();
+        jobs.push(ScheduledJob {
+            name,
+            cron: item.get("cron").and_then(Json::as_str).map(str::to_string),
+            interval_minutes: match item.get("interval_minutes") {
+                Some(Json::Num(n)) => Some(*n as i64),
+                _ => None,
+            },
+            command: item
+                .get("command")
+                .and_then(Json::as_str)
+                .map(str::to_string),
+            checklist: item
+                .get("checklist")
+                .and_then(Json::as_str)
+                .map(str::to_string),
+            last_run_epoch: match item.get("last_run_epoch") {
+                Some(Json::Num(n)) => Some(*n as i64),
+                _ => None,
+            },
+        });
+    }
+    Ok(jobs)
+}
+
+fn save_schedules(store: &Path, jobs: &[ScheduledJob]) -> Result<(), String> {
+    if let Some(parent) = store.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create '{}': {e}", parent.display()))?;
+    }
+    let items: Vec<Json> = jobs
+        .iter()
+        .map(|j| {
+            let mut fields = vec![("name", Json::Str(j.name.clone()))];
+            if let Some(c) = &j.cron {
+                fields.push(("cron", Json::Str(c.clone())));
+            }
+            if let Some(m) = j.interval_minutes {
+                fields.push(("interval_minutes", Json::Num(m as f64)));
+            }
+            if let Some(c) = &j.command {
+                fields.push(("command", Json::Str(c.clone())));
+            }
+            if let Some(c) = &j.checklist {
+                fields.push(("checklist", Json::Str(c.clone())));
+            }
+            if let Some(t) = j.last_run_epoch {
+                fields.push(("last_run_epoch", Json::Num(t as f64)));
+            }
+            json::obj(fields)
+        })
+        .collect();
+    fs::write(store, Json::Arr(items).to_string_compact())
+        .map_err(|e| format!("cannot write '{}': {e}", store.display()))
+}
+
+/// One parsed 5-field cron expression (minute hour day month
+/// weekday), each field the set of matching values.
+#[derive(Debug, PartialEq)]
+struct CronExpr {
+    minute: Vec<u32>,
+    hour: Vec<u32>,
+    day: Vec<u32>,
+    month: Vec<u32>,
+    weekday: Vec<u32>,
+}
+
+fn parse_cron_field(field: &str, lo: u32, hi: u32, label: &str) -> Result<Vec<u32>, String> {
+    let mut values = Vec::new();
+    for part in field.split(',') {
+        let (range, step) = match part.split_once('/') {
+            Some((r, s)) => (
+                r,
+                s.parse::<u32>()
+                    .map_err(|_| format!("cron {label} step '{s}' is not a number"))?,
+            ),
+            None => (part, 1),
+        };
+        if step == 0 {
+            return Err(format!("cron {label} step must be at least 1"));
+        }
+        let (start, end) = if range == "*" {
+            (lo, hi)
+        } else if let Some((a, b)) = range.split_once('-') {
+            (
+                a.parse::<u32>()
+                    .map_err(|_| format!("cron {label} value '{a}' is not a number"))?,
+                b.parse::<u32>()
+                    .map_err(|_| format!("cron {label} value '{b}' is not a number"))?,
+            )
+        } else {
+            let v = range
+                .parse::<u32>()
+                .map_err(|_| format!("cron {label} value '{range}' is not a number"))?;
+            (v, v)
+        };
+        if start < lo || end > hi || start > end {
+            return Err(format!(
+                "cron {label} range {start}-{end} is outside {lo}-{hi}"
+            ));
+        }
+        let mut v = start;
+        while v <= end {
+            if !values.contains(&v) {
+                values.push(v);
+            }
+            v += step;
+        }
+    }
+    values.sort_unstable();
+    Ok(values)
+}
+
+fn parse_cron(expr: &str) -> Result<CronExpr, String> {
+    let fields: Vec<&str> = expr.split_whitespace().collect();
+    if fields.len() != 5 {
+        return Err(format!(
+            "cron expression needs 5 fields (minute hour day month weekday), got {}: '{expr}'",
+            fields.len()
+        ));
+    }
+    Ok(CronExpr {
+        minute: parse_cron_field(fields[0], 0, 59, "minute")?,
+        hour: parse_cron_field(fields[1], 0, 23, "hour")?,
+        day: parse_cron_field(fields[2], 1, 31, "day")?,
+        month: parse_cron_field(fields[3], 1, 12, "month")?,
+        // Weekday 0 and 7 are both Sunday; normalize 7 to 0.
+        weekday: parse_cron_field(fields[4], 0, 7, "weekday")?
+            .into_iter()
+            .map(|d| if d == 7 { 0 } else { d })
+            .collect(),
+    })
+}
+
+/// UTC calendar fields for an epoch second, computed without a date
+/// library (civil-from-days algorithm). Returns
+/// (minute, hour, day, month, weekday) with weekday 0 = Sunday.
+fn utc_fields(epoch: i64) -> (u32, u32, u32, u32, u32) {
+    let days = epoch.div_euclid(86_400);
+    let secs = epoch.rem_euclid(86_400);
+    let weekday = (days + 4).rem_euclid(7) as u32; // 1970-01-01 was Thursday.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let _year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
+    (
+        (secs / 60 % 60) as u32,
+        (secs / 3600) as u32,
+        day,
+        month,
+        weekday,
+    )
+}
+
+/// Whether a job is due at `now` (epoch seconds). Interval jobs are
+/// due when never run or when the interval has elapsed since the
+/// last run. Cron jobs are due when the current UTC minute matches
+/// and the job has not already run in that minute.
+fn job_due(job: &ScheduledJob, now: i64) -> bool {
+    if let Some(minutes) = job.interval_minutes {
+        return match job.last_run_epoch {
+            None => true,
+            Some(last) => now - last >= minutes * 60,
+        };
+    }
+    let Some(expr) = &job.cron else {
+        return false;
+    };
+    let Ok(cron) = parse_cron(expr) else {
+        return false;
+    };
+    if let Some(last) = job.last_run_epoch {
+        if last / 60 == now / 60 {
+            return false;
+        }
+    }
+    let (minute, hour, day, month, weekday) = utc_fields(now);
+    cron.minute.contains(&minute)
+        && cron.hour.contains(&hour)
+        && cron.day.contains(&day)
+        && cron.month.contains(&month)
+        && cron.weekday.contains(&weekday)
+}
+
+/// The unchecked checklist items (`- [ ] ...`) in a HEARTBEAT.md
+/// style file, one per line.
+fn unchecked_items(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let t = line.trim();
+            t.strip_prefix("- [ ]")
+                .or_else(|| t.strip_prefix("* [ ]"))
+                .map(|rest| rest.trim().to_string())
+        })
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+/// Run one due job and return the log text. Shell jobs follow the
+/// shell policy: anything but allow skips the run. Checklist jobs
+/// log their unchecked items. Never panics; every failure is text.
+fn run_scheduled_job(job: &ScheduledJob, policy: &crate::security::Policy) -> String {
+    if let Some(command) = &job.command {
+        match policy.verdict("shell") {
+            crate::security::Verdict::Allow => {}
+            verdict => {
+                let gate = match verdict {
+                    crate::security::Verdict::Ask => "ask",
+                    _ => "deny",
+                };
+                return format!("skipped: shell is {gate}-gated by policy");
+            }
+        }
+        let spawned = crate::platform::shell_command(command)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut child = match spawned {
+            Ok(c) => c,
+            Err(e) => return format!("cannot run shell: {e}"),
+        };
+        let start = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    if start.elapsed().as_secs() >= 120 {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return "timed out after 120s".to_string();
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return format!("shell wait failed: {e}"),
+            }
+        };
+        let (stdout, stderr) = drain_child(&mut child);
+        return format_shell_result(status.code(), &stdout, &stderr);
+    }
+    if let Some(checklist) = &job.checklist {
+        let path = absolutize(checklist);
+        return match fs::read_to_string(&path) {
+            Ok(text) => {
+                let items = unchecked_items(&text);
+                if items.is_empty() {
+                    "checklist: nothing unchecked".to_string()
+                } else {
+                    format!(
+                        "checklist: {} unchecked\n{}",
+                        items.len(),
+                        items
+                            .iter()
+                            .map(|i| format!("- [ ] {i}"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    )
+                }
+            }
+            Err(e) => format!("cannot read checklist '{}': {e}", path.display()),
+        };
+    }
+    "nothing to run".to_string()
+}
+
+/// The scheduler thread: every 30 seconds, load `schedules.json`
+/// from the workdir, run due jobs one at a time, stamp their last
+/// run, and append results to `schedules.log`. Runs only while the
+/// server process runs; tool calls never wait on it.
+fn spawn_scheduler(forge_home: &Path, policy: &crate::security::Policy) {
+    let home = forge_home.to_path_buf();
+    let policy = policy.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(30));
+            let store = home.join("schedules.json");
+            let Ok(mut jobs) = load_schedules(&store) else {
+                continue;
+            };
+            if jobs.is_empty() {
+                continue;
+            }
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let mut changed = false;
+            for job in jobs.iter_mut() {
+                if !job_due(job, now) {
+                    continue;
+                }
+                let result = run_scheduled_job(job, &policy);
+                job.last_run_epoch = Some(now);
+                changed = true;
+                let log = home.join("schedules.log");
+                if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&log) {
+                    let _ = writeln!(file, "[{now}] {}: {result}", job.name);
+                }
+            }
+            if changed {
+                let _ = save_schedules(&store, &jobs);
+            }
+        }
+    });
+}
+
 fn clean_name(name: &str, kind: &str) -> Result<String, String> {
     let base = name.strip_suffix(".md").unwrap_or(name);
     if base.is_empty()
@@ -8905,6 +9516,155 @@ mod tests {
         dir
     }
 
+    fn layers_in(dir: &Path) -> rs_source::Layers {
+        rs_source::Layers {
+            repo: Some(dir.to_path_buf()),
+            user: dir.join("user-agents"),
+            forge_home: dir.join("forge-home"),
+            bundle: None,
+        }
+    }
+
+    #[test]
+    fn skill_create_writes_validated_skill_and_refuses_overwrite() {
+        let dir = scratch_dir("skill-create");
+        let server = Server::new(layers_in(&dir), MediaConfig::default());
+        let args = json::parse(
+            "{\"name\":\"deploy-checklist\",\"description\":\"Use when deploying.\",\"body\":\"## Steps\\n1. Check.\"}",
+        )
+        .unwrap();
+        let out = server.tool_skill_create(&args).unwrap();
+        assert!(out.contains("created skill"), "{out}");
+        let file = dir.join(".agents/skills/deploy-checklist/SKILL.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let (name, desc) = parse_frontmatter(&text);
+        assert_eq!(name.as_deref(), Some("deploy-checklist"));
+        assert_eq!(desc.as_deref(), Some("Use when deploying."));
+        // Second create refuses.
+        assert!(server.tool_skill_create(&args).is_err());
+        // Bad slug and empty description refuse.
+        let bad =
+            json::parse("{\"name\":\"Bad Name\",\"description\":\"x\",\"body\":\"y\"}").unwrap();
+        assert!(server.tool_skill_create(&bad).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skill_patch_exact_once_and_frontmatter_guard() {
+        let dir = scratch_dir("skill-patch");
+        let server = Server::new(layers_in(&dir), MediaConfig::default());
+        let create = json::parse(
+            "{\"name\":\"notes\",\"description\":\"Use for notes.\",\"body\":\"step one\"}",
+        )
+        .unwrap();
+        server.tool_skill_create(&create).unwrap();
+        let patch =
+            json::parse("{\"name\":\"notes\",\"old\":\"step one\",\"new\":\"step two\"}").unwrap();
+        server.tool_skill_patch(&patch).unwrap();
+        let file = dir.join(".agents/skills/notes/SKILL.md");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("step two"));
+        // Removing the description line is refused, file unchanged.
+        let strip = json::parse(
+            "{\"name\":\"notes\",\"old\":\"description: \\\"Use for notes.\\\"\\n\",\"new\":\"\"}",
+        )
+        .unwrap();
+        assert!(server.tool_skill_patch(&strip).is_err());
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("description")
+        );
+        // Missing skill errors plainly.
+        let missing = json::parse("{\"name\":\"nope\",\"old\":\"a\",\"new\":\"b\"}").unwrap();
+        assert!(server.tool_skill_patch(&missing).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cron_parsing_and_due_logic() {
+        let cron = parse_cron("0 7 * * 1-5").unwrap();
+        assert_eq!(cron.minute, vec![0]);
+        assert_eq!(cron.hour, vec![7]);
+        assert_eq!(cron.weekday, vec![1, 2, 3, 4, 5]);
+        assert_eq!(
+            parse_cron("*/15 * * * *").unwrap().minute,
+            vec![0, 15, 30, 45]
+        );
+        assert_eq!(parse_cron("0 0 * * 7").unwrap().weekday, vec![0]);
+        assert!(parse_cron("0 7 * *").is_err());
+        assert!(parse_cron("61 * * * *").is_err());
+        assert!(parse_cron("0 7 * * mon").is_err());
+        // 2026-12-14 07:00:00 UTC is a Monday.
+        let monday_7am = 1_797_231_600;
+        assert_eq!(utc_fields(monday_7am), (0, 7, 14, 12, 1));
+        let job = ScheduledJob {
+            name: "brief".to_string(),
+            cron: Some("0 7 * * 1-5".to_string()),
+            interval_minutes: None,
+            command: Some("echo hi".to_string()),
+            checklist: None,
+            last_run_epoch: None,
+        };
+        assert!(job_due(&job, monday_7am));
+        assert!(!job_due(&job, monday_7am + 3600));
+        let ran = ScheduledJob {
+            last_run_epoch: Some(monday_7am),
+            ..job.clone()
+        };
+        assert!(!job_due(&ran, monday_7am + 30));
+        // Interval jobs.
+        let interval = ScheduledJob {
+            cron: None,
+            interval_minutes: Some(30),
+            ..job
+        };
+        assert!(job_due(&interval, monday_7am));
+        let ran = ScheduledJob {
+            last_run_epoch: Some(monday_7am),
+            ..interval
+        };
+        assert!(!job_due(&ran, monday_7am + 29 * 60));
+        assert!(job_due(&ran, monday_7am + 30 * 60));
+    }
+
+    #[test]
+    fn schedule_store_round_trip_and_tool_ops() {
+        let dir = scratch_dir("schedule");
+        let server = Server::new(layers_in(&dir), MediaConfig::default());
+        let create = json::parse(
+            "{\"op\":\"create\",\"name\":\"brief\",\"interval_minutes\":60,\"command\":\"echo hi\"}",
+        )
+        .unwrap();
+        server.tool_schedule(&create).unwrap();
+        // Duplicate name refuses; bad cron refuses.
+        assert!(server.tool_schedule(&create).is_err());
+        let bad = json::parse(
+            "{\"op\":\"create\",\"name\":\"x\",\"cron\":\"nope\",\"command\":\"echo\"}",
+        )
+        .unwrap();
+        assert!(server.tool_schedule(&bad).is_err());
+        let list = json::parse("{\"op\":\"list\"}").unwrap();
+        let out = server.tool_schedule(&list).unwrap();
+        assert!(out.contains("brief: every 60 minutes"), "{out}");
+        // Storage round-trips through the file.
+        let store = dir.join("forge-home/schedules.json");
+        let jobs = load_schedules(&store).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].command.as_deref(), Some("echo hi"));
+        let remove = json::parse("{\"op\":\"remove\",\"name\":\"brief\"}").unwrap();
+        server.tool_schedule(&remove).unwrap();
+        assert!(load_schedules(&store).unwrap().is_empty());
+        assert!(server.tool_schedule(&remove).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checklist_unchecked_items() {
+        let items =
+            unchecked_items("# Heartbeat\n- [ ] check mail\n- [x] done\n* [ ] ping\nplain\n");
+        assert_eq!(items, vec!["check mail".to_string(), "ping".to_string()]);
+    }
+
     #[test]
     fn grep_regex_mode_matches_patterns_and_literal_stays_default() {
         let dir = scratch_dir("grep-regex");
@@ -9220,7 +9980,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 64);
+        assert_eq!(TOOL_NAMES.len(), 67);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();

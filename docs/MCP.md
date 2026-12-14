@@ -311,6 +311,10 @@ projects in one call share a 60-second budget.
 | `desktop-screenshot` | Screenshot the whole desktop screen as PNG, saved under workdir `images/` and returned as image content. Optional `output`. |
 | `packages` | Package updates: op `outdated` lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global) plus the operator's own executable `update-*` scripts in `~/.local/bin` and `~/bin`; op `update` applies them, reporting the sudo command when a password is needed. The `manager` argument limits the work to one manager, to `scripts`, or to one script by name; the `update-scripts` config setting narrows the script list to the ones in use. |
 
+| `skill-create` | Create a new skill: writes `.agents/skills/<name>/SKILL.md` in the project scope (or the Forge workdir when no project scope exists) with validated frontmatter. Needs `name` (lowercase slug), `description` (one line), and `body`. Refuses to overwrite an existing skill in any layer. |
+| `skill-patch` | Patch an existing skill's SKILL.md by exact-text replacement (`old` must match exactly once, same safety as `edit`). The frontmatter must still carry a name and description after the patch, or nothing is written. |
+| `schedule` | Local scheduled jobs in the Forge workdir (`schedules.json`), run by a background thread while the server process runs; results append to `schedules.log`. Op `create` needs `name` plus `cron` (5 fields, matched in UTC) or `interval_minutes`, and `command` (shell) or `checklist` (a HEARTBEAT.md-style file whose unchecked items are logged). Op `list` shows jobs; op `remove` needs `name`. Shell jobs follow the shell policy at run time: denied or ask-gated shell skips the run and logs it. Jobs do not run while the server is stopped. |
+
 ## ArtCraft apps
 
 ArtCraft's Crafting Apps (FigCraft, WordCraft, and fifteen more) are

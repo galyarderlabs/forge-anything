@@ -27,13 +27,13 @@ What ships today:
   `company`, `mcp`, `deploy`, `config`, `start`, `stop`, `status`, `smoke`, `verify`, `version`, `help`. `forge-anything scaffold` drops a tidy repo
   into a folder. `forge-anything company import` copies an agent-company package into
   a project. `forge-anything mcp` runs the MCP server. `forge-anything deploy` puts the MCP server on the internet through the user's own Cloudflare account. `forge-anything config` stores the image/video settings once, so `mcp` and `deploy` read them without flags. `forge-anything start`, `stop`, and `status` manage the services `deploy` installed, on the service backend for the OS.
-- **The MCP** (`forge-anything mcp`). 64 tools: the Forge 7 (`list_skills`,
+- **The MCP** (`forge-anything mcp`). 67 tools: the Forge 7 (`list_skills`,
   `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`,
   `read_company`), the OpenCode set of 24
   (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`,
   `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory-retain`, `memory`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`,
   `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`,
-  `browser-close`, `security`, `artcraft-open`, `artcraft-call`, `artcraft-list`, `computer-call`, `computer-list`, `notify`, `clipboard`, `desktop-screenshot`, and `packages`. Stdio by default, local only; `mcp --http` serves the same tools over HTTP behind a bearer token (plus a minimal OAuth shim for browser-based clients), and `deploy` puts it on the internet through the user's own Cloudflare account. The stdio server opens no socket;
+  `browser-close`, `security`, `artcraft-open`, `artcraft-call`, `artcraft-list`, `computer-call`, `computer-list`, `notify`, `clipboard`, `desktop-screenshot`, `packages`, `skill-create`, `skill-patch`, and `schedule`. Stdio by default, local only; `mcp --http` serves the same tools over HTTP behind a bearer token (plus a minimal OAuth shim for browser-based clients), and `deploy` puts it on the internet through the user's own Cloudflare account. The stdio server opens no socket;
   web tools run through the local shell and curl on the operator's
   own network. It is the distribution: install the MCP and a chatbot
   or an agent gets the tools plus the workflow.
@@ -60,12 +60,13 @@ The next work, in order:
    round trip.
 2. **Regex search.** `grep` grows from literal substring to regular
    expressions with case and context options.
-3. **Skill self-authoring.** `skill-create` and `skill-patch` let the
-   agent save a proven workflow as a SKILL.md, with structure
+3. **Skill self-authoring.** Done: `skill-create` and `skill-patch`
+   let the agent save a proven workflow as a SKILL.md, with structure
    validation, instead of relearning it every session.
-4. **Cron and heartbeat.** A local scheduler in the server runs
-   periodic checks in the background, so the agent works between chat
-   turns without an omnichannel gateway.
+4. **Cron and heartbeat.** Done: the `schedule` tool plus a local
+   scheduler thread in the server run periodic checks in the
+   background while the server process runs, so the agent works
+   between chat turns without an omnichannel gateway.
 
 Heavier candidates (tree-sitter AST editing, prompt-injection taint
 tracking, isolated subagent spawner, multi-file checkpoints) wait
@@ -88,9 +89,9 @@ What is not there yet:
 
 An honest audit of where the system stands, and what holds it back:
 
-- **Reactive.** Everything runs when a chat turn calls it. There is no
-  scheduler, heartbeat, or file watcher yet, so nothing works between
-  turns. The cron and heartbeat pillar above closes this.
+- **Reactive, partly closed.** The `schedule` tool runs periodic
+  jobs between turns while the server process runs. There is still
+  no file watcher, and nothing runs while the server is stopped.
 - **Code intelligence is text-based.** `lsp` is grep over the code,
   not a language server. `grep` is literal substring only. `edit`
   needs an exact text match, so an indentation difference fails the
@@ -104,9 +105,9 @@ An honest audit of where the system stands, and what holds it back:
   memory into the main context; it does not run an isolated worker.
   An isolated spawner waits behind evidence that context runs out
   before tasks finish.
-- **Skills are read-only.** The agent can list, search, and read
-  skills but cannot write or fix one after solving a hard problem.
-  Skill self-authoring closes this.
+- **Skills were read-only.** Closed by `skill-create` and
+  `skill-patch`: the agent can now save and fix a skill after
+  solving a hard problem, with frontmatter validation.
 - **Two background process systems.** `shell` with async plus
   `task-status`, and `start-job` plus `get-job-output`, overlap, and
   neither can wait for a readiness pattern or an open port. A unified
