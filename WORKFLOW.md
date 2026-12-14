@@ -3,6 +3,8 @@
 The workflow turns ideas into reviewed, shipped, earned-from work, and back into values. The flow is Ideas, Goal, Ship, Earn, Give back; the goal-to-ship loop inside it is Goal, Plan, Build, Verify, Ship, and it ends at distribution. Coding is one
 surface; the workflow covers the whole company and life, not just code.
 
+Under the flow sits the chain it serves: intention, story, goals, dream, hope. An intention worth keeping becomes a story, the story becomes checkable goals, the goals serve the dream, and give back is where hope passes to the next person. A phase that cannot say which link of the chain it serves is probably the wrong work.
+
 ## How the pieces fit
 
 The agent gets the workflow two ways. Through a harness plugin, the

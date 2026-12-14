@@ -28,6 +28,10 @@ Forge Anything is the whole system, not one piece: skills that say how each job 
 
 It covers the whole company and life, not just code: product, growth, security, infrastructure, legal and finance, and knowledge, alongside engineering. The pieces fit together and give back closes the cycle, so the work ships instead of sitting as a draft.
 
+## Why it exists
+
+Under the flow there is a chain: intention, story, goals, dream, hope. Work starts from an intention worth keeping, becomes a story someone can follow, turns into goals that can be checked, serves a dream bigger than the task, and ends by giving the next person hope to start. The workflow below is how that chain gets executed; without the chain, the workflow is just engineering.
+
 ## How it works
 
 One flow, five stages:
