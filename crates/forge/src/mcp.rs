@@ -830,6 +830,184 @@ fn jobs_dir() -> PathBuf {
     std::env::temp_dir().join("forge-jobs")
 }
 
+/// Deterministic readiness conditions for `start-job`: every given
+/// condition must hold, then `settle_ms` passes, before the call
+/// returns ready. Bounded by `timeout_secs`; a process that exits
+/// first fails fast instead of burning the whole timeout.
+struct WaitSpec {
+    regex: Option<regex::Regex>,
+    port: Option<u16>,
+    settle_ms: u64,
+    timeout_secs: u64,
+}
+
+impl WaitSpec {
+    fn active(&self) -> bool {
+        self.regex.is_some() || self.port.is_some() || self.settle_ms > 0
+    }
+}
+
+fn parse_wait_spec(args: &Json) -> Result<WaitSpec, String> {
+    let regex = match arg_str(args, "wait_for_regex") {
+        Some(pattern) => Some(
+            regex::Regex::new(&pattern)
+                .map_err(|e| format!("wait_for_regex is not a valid regular expression: {e}"))?,
+        ),
+        None => None,
+    };
+    let port = match arg_i64(args, "wait_for_port") {
+        Some(p) if (1..=65535).contains(&p) => Some(p as u16),
+        Some(p) => return Err(format!("wait_for_port {p} is not a TCP port (1-65535)")),
+        None => None,
+    };
+    Ok(WaitSpec {
+        regex,
+        port,
+        settle_ms: arg_i64(args, "settle_ms").unwrap_or(0).clamp(0, 60_000) as u64,
+        timeout_secs: arg_i64(args, "wait_timeout").unwrap_or(30).clamp(1, 300) as u64,
+    })
+}
+
+/// One poll of the wait conditions.
+enum WaitPoll {
+    /// All conditions hold.
+    Ready,
+    /// Not yet; keep waiting.
+    Pending,
+    /// The process exited before the conditions held (exit code).
+    Exited(Option<i32>),
+}
+
+enum WaitOutcome {
+    Ready,
+    Exited(Option<i32>),
+    TimedOut,
+}
+
+/// The wait loop, with the poll injected so it is unit-testable
+/// without a real process. Polls every 50 ms until ready, exited, or
+/// the deadline passes; on ready, `settle_ms` passes and one last
+/// poll confirms the process did not die during the settle.
+fn wait_until<F: FnMut() -> WaitPoll>(spec: &WaitSpec, mut poll: F) -> WaitOutcome {
+    let deadline = Instant::now() + Duration::from_secs(spec.timeout_secs);
+    loop {
+        match poll() {
+            WaitPoll::Ready => {
+                if spec.settle_ms > 0 {
+                    std::thread::sleep(Duration::from_millis(spec.settle_ms));
+                    if let WaitPoll::Exited(code) = poll() {
+                        return WaitOutcome::Exited(code);
+                    }
+                }
+                return WaitOutcome::Ready;
+            }
+            WaitPoll::Exited(code) => return WaitOutcome::Exited(code),
+            WaitPoll::Pending => {
+                if Instant::now() >= deadline {
+                    return WaitOutcome::TimedOut;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+/// Is something accepting TCP connections on 127.0.0.1:`port`?
+fn port_open(port: u16) -> bool {
+    use std::net::{SocketAddr, TcpStream};
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
+}
+
+/// Outline entries (headings, declarations) outside `lines[start..end]`,
+/// capped so a huge file cannot flood the response.
+fn outline_outside(lines: &[&str], start: usize, end: usize) -> String {
+    const MAX_ENTRIES: usize = 50;
+    let mut entries: Vec<String> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if (start..end).contains(&i) {
+            continue;
+        }
+        let trimmed = line.trim();
+        let is_heading = trimmed.starts_with('#')
+            && trimmed.chars().nth(1).is_some_and(|c| c == '#' || c == ' ');
+        let is_decl = [
+            "fn ",
+            "pub fn ",
+            "async fn ",
+            "pub async fn ",
+            "struct ",
+            "pub struct ",
+            "enum ",
+            "pub enum ",
+            "trait ",
+            "pub trait ",
+            "impl ",
+            "class ",
+            "def ",
+            "function ",
+            "const ",
+            "pub const ",
+            "interface ",
+            "type ",
+        ]
+        .iter()
+        .any(|kw| trimmed.starts_with(kw));
+        if is_heading || is_decl {
+            let text: String = trimmed.chars().take(100).collect();
+            entries.push(format!("{}: {text}", i + 1));
+            if entries.len() >= MAX_ENTRIES {
+                entries.push("... (outline capped)".to_string());
+                break;
+            }
+        }
+    }
+    entries.join("\n")
+}
+
+/// Shape one output stream: when it is large, keep the error and
+/// stack lines plus the tail instead of a blind head cut, which is
+/// where the actual failure usually hides. Small output is returned
+/// unchanged (None).
+fn shape_output(text: &str) -> Option<String> {
+    const MAX_CHARS: usize = 12_000;
+    const MAX_LINES: usize = 200;
+    let lines: Vec<&str> = text.lines().collect();
+    if text.len() <= MAX_CHARS && lines.len() <= MAX_LINES {
+        return None;
+    }
+    let is_error = |line: &str| {
+        let lower = line.to_ascii_lowercase();
+        ["error", "panic", "fail", "exception", "traceback", "fatal"]
+            .iter()
+            .any(|kw| lower.contains(kw))
+            || line.trim_start().starts_with("at ")
+            || line.contains("--> ")
+            || line.trim_start().starts_with("File \"")
+    };
+    let mut kept: Vec<String> = Vec::new();
+    let error_lines: Vec<&&str> = lines.iter().filter(|l| is_error(l)).take(40).collect();
+    if !error_lines.is_empty() {
+        kept.push(format!(
+            "--- error and stack lines ({} shown) ---",
+            error_lines.len()
+        ));
+        kept.extend(error_lines.iter().map(|l| l.chars().take(300).collect()));
+    }
+    let tail_start = lines.len().saturating_sub(40);
+    kept.push(format!(
+        "--- last {} of {} lines ---",
+        lines.len() - tail_start,
+        lines.len()
+    ));
+    kept.extend(
+        lines[tail_start..]
+            .iter()
+            .map(|l| l.chars().take(300).collect::<String>()),
+    );
+    Some(kept.join("\n"))
+}
+
 impl Server {
     fn serve(&self) {
         let stdin = std::io::stdin();
@@ -1527,7 +1705,23 @@ impl Server {
         } else {
             (start + limit as usize).min(lines.len())
         };
-        Ok(lines[start..end].join("\n"))
+        let mut out = lines[start..end].join("\n");
+        // Structure-aware shaping: a partial read of a large file
+        // carries an outline of what sits outside the returned range,
+        // so the caller keeps a map of the whole file.
+        if lines.len() > 200 && (start > 0 || end < lines.len()) {
+            let outline = outline_outside(&lines, start, end);
+            if !outline.is_empty() {
+                out.push_str(&format!(
+                    "\n--- outline outside lines {}-{} of {} ---\n{}",
+                    start + 1,
+                    end,
+                    lines.len(),
+                    outline
+                ));
+            }
+        }
+        Ok(out)
     }
 
     /// Snapshot a file's current bytes before a mutation, so `security`
@@ -2168,6 +2362,7 @@ impl Server {
                 return Err(format!("start-job cwd '{dir}' is not a directory"));
             }
         }
+        let wait = parse_wait_spec(args)?;
         let dir = jobs_dir();
         fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create job log dir '{}': {e}", dir.display()))?;
@@ -2303,10 +2498,52 @@ impl Server {
                 }
             }
         });
-        Ok(format!(
-            "job {id} started: {label}\nlog: {}",
-            log_path.display()
-        ))
+        let mut out = format!("job {id} started: {label}\nlog: {}", log_path.display());
+        if wait.active() {
+            // The unified runner path: block until the readiness
+            // conditions hold (all of them), the process exits, or
+            // the bounded timeout passes. The job keeps running in
+            // every case; the note says which outcome happened.
+            let state = Arc::clone(&self.state);
+            let log_for_wait = log_path.clone();
+            let outcome = wait_until(&wait, || {
+                let exited = {
+                    let locked = match state.lock() {
+                        Ok(l) => l,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    match locked.jobs.get(&id) {
+                        Some(JobState::Done { code, .. }) => Some(*code),
+                        Some(JobState::Running { .. }) => None,
+                        None => Some(None),
+                    }
+                };
+                let regex_ok = wait.regex.as_ref().is_none_or(|re| {
+                    read_last_lines(&log_for_wait, 500).is_ok_and(|tail| re.is_match(&tail))
+                });
+                let port_ok = wait.port.is_none_or(port_open);
+                if regex_ok && port_ok {
+                    return WaitPoll::Ready;
+                }
+                match exited {
+                    Some(code) => WaitPoll::Exited(code),
+                    None => WaitPoll::Pending,
+                }
+            });
+            out.push_str(&match outcome {
+                WaitOutcome::Ready => "\nwait: ready".to_string(),
+                WaitOutcome::Exited(code) => format!(
+                    "\nwait: failed, process exited ({}) before the conditions held",
+                    code.map(|c| c.to_string())
+                        .unwrap_or_else(|| "signal".to_string())
+                ),
+                WaitOutcome::TimedOut => format!(
+                    "\nwait: timed out after {}s, job still running",
+                    wait.timeout_secs
+                ),
+            });
+        }
+        Ok(out)
     }
 
     /// `get-job-output`: the status and recent output of a background
@@ -7102,14 +7339,36 @@ fn drain_child(child: &mut Child) -> (String, String) {
     (stdout, stderr)
 }
 
-/// One shell result as text: exit code, stdout, stderr.
+/// One shell result as text: exit code, stdout, stderr. Large
+/// output is shaped (error and stack lines plus the tail) and the
+/// full log is saved to a session buffer file named in the result,
+/// so nothing is lost to a blind truncation.
 fn format_shell_result(code: Option<i32>, stdout: &str, stderr: &str) -> String {
+    let shaped_out = shape_output(stdout);
+    let shaped_err = shape_output(stderr);
+    let mut note = String::new();
+    if shaped_out.is_some() || shaped_err.is_some() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join("forge-shell");
+        let path = dir.join(format!(
+            "shell-{}-{}.log",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        if fs::create_dir_all(&dir).is_ok()
+            && fs::write(&path, format!("stdout:\n{stdout}\nstderr:\n{stderr}")).is_ok()
+        {
+            note = format!("\nfull log: {}", path.display());
+        }
+    }
     format!(
-        "exit {}:\nstdout:\n{}\nstderr:\n{}",
+        "exit {}:\nstdout:\n{}\nstderr:\n{}{}",
         code.map(|c| c.to_string())
             .unwrap_or_else(|| "signal".to_string()),
-        stdout,
-        stderr
+        shaped_out.as_deref().unwrap_or(stdout),
+        shaped_err.as_deref().unwrap_or(stderr),
+        note
     )
 }
 
@@ -7556,7 +7815,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "read",
-            "Read a file's text, optionally a line range (1-based offset, up to limit lines).",
+            "Read a file's text, optionally a line range (1-based offset, up to limit lines). A partial read of a large file appends an outline of the headings and declarations outside the returned range.",
             vec![
                 (
                     "path",
@@ -7695,7 +7954,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "start-job",
-            "Start a long-running shell command in the background and return a job id at once (non-blocking). The command runs as <shell> -c <command> (default shell sh) with stdout and stderr written to a log file under the temp dir; read the log with get-job-output, list jobs with list-jobs, stop one with stop-job. Jobs live in memory only and do not survive a server restart. For a command that must finish before you continue, use shell instead.",
+            "Start a long-running shell command in the background and return a job id (the unified process runner). The command runs as <shell> -c <command> (default shell sh) with stdout and stderr written to a log file under the temp dir; read the log with get-job-output, list jobs with list-jobs, stop one with stop-job. Optional readiness wait: wait_for_regex (pattern in the log), wait_for_port (TCP port open on localhost), and settle_ms must all hold before the call returns ready, bounded by wait_timeout seconds; a process that exits first fails fast. Jobs live in memory only and do not survive a server restart. For a command that must finish before you continue, use shell instead.",
             vec![
                 ("command", str_prop("The command to run.")),
                 (
@@ -7709,6 +7968,24 @@ fn tools_list() -> Json {
                 (
                     "label",
                     str_prop("A display name for the job (default: the command)."),
+                ),
+                (
+                    "wait_for_regex",
+                    str_prop("Block until this regular expression matches the job log."),
+                ),
+                (
+                    "wait_for_port",
+                    int_prop("Block until this TCP port accepts connections on 127.0.0.1."),
+                ),
+                (
+                    "settle_ms",
+                    int_prop(
+                        "Milliseconds to wait after the conditions hold (default 0, max 60000).",
+                    ),
+                ),
+                (
+                    "wait_timeout",
+                    int_prop("Seconds to wait for readiness (default 30, max 300)."),
                 ),
             ],
             vec!["command"],
@@ -9976,6 +10253,124 @@ mod tests {
         let missing = json::parse("{\"name\":\"nope\",\"old\":\"a\",\"new\":\"b\"}").unwrap();
         assert!(server.tool_skill_patch(&missing).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wait_spec_parsing_and_validation() {
+        let ok = json::parse(
+            "{\"wait_for_regex\":\"ready [0-9]+\",\"wait_for_port\":8080,\"settle_ms\":250,\"wait_timeout\":10}",
+        )
+        .unwrap();
+        let spec = parse_wait_spec(&ok).unwrap();
+        assert!(spec.active());
+        assert_eq!(spec.port, Some(8080));
+        assert_eq!(spec.settle_ms, 250);
+        assert!(spec.regex.unwrap().is_match("ready 42"));
+        let bad = json::parse("{\"wait_for_regex\":\"[\" }").unwrap();
+        assert!(parse_wait_spec(&bad).is_err());
+        let bad_port = json::parse("{\"wait_for_port\":70000}").unwrap();
+        assert!(parse_wait_spec(&bad_port).is_err());
+        let none = json::parse("{}").unwrap();
+        assert!(!parse_wait_spec(&none).unwrap().active());
+    }
+
+    #[test]
+    fn wait_until_ready_exited_and_timeout() {
+        let spec = WaitSpec {
+            regex: None,
+            port: None,
+            settle_ms: 0,
+            timeout_secs: 1,
+        };
+        let mut calls = 0;
+        let outcome = wait_until(&spec, || {
+            calls += 1;
+            if calls >= 3 {
+                WaitPoll::Ready
+            } else {
+                WaitPoll::Pending
+            }
+        });
+        assert!(matches!(outcome, WaitOutcome::Ready));
+        // Fast-fail on exit, no timeout burn.
+        let outcome = wait_until(&spec, || WaitPoll::Exited(Some(1)));
+        assert!(matches!(outcome, WaitOutcome::Exited(Some(1))));
+        // Timeout when never ready.
+        let fast = WaitSpec {
+            timeout_secs: 0,
+            ..WaitSpec {
+                regex: None,
+                port: None,
+                settle_ms: 0,
+                timeout_secs: 0,
+            }
+        };
+        let outcome = wait_until(&fast, || WaitPoll::Pending);
+        assert!(matches!(outcome, WaitOutcome::TimedOut));
+        // Dying during settle is an exit, not ready.
+        let settle = WaitSpec {
+            regex: None,
+            port: None,
+            settle_ms: 10,
+            timeout_secs: 5,
+        };
+        let mut calls = 0;
+        let outcome = wait_until(&settle, || {
+            calls += 1;
+            if calls == 1 {
+                WaitPoll::Ready
+            } else {
+                WaitPoll::Exited(Some(2))
+            }
+        });
+        assert!(matches!(outcome, WaitOutcome::Exited(Some(2))));
+    }
+
+    #[test]
+    fn port_open_detects_listener() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(port_open(port));
+        drop(listener);
+        assert!(!port_open(port));
+    }
+
+    #[test]
+    fn outline_lists_declarations_outside_range() {
+        let mut lines: Vec<&str> = vec!["# Title", "fn alpha() {}", "body"];
+        lines.extend(std::iter::repeat_n("filler", 210));
+        lines.push("pub struct Beta;");
+        lines.push("## Section");
+        let outline = outline_outside(&lines, 2, 100);
+        assert!(outline.contains("1: # Title"), "{outline}");
+        assert!(outline.contains("fn alpha"), "{outline}");
+        assert!(outline.contains("pub struct Beta"), "{outline}");
+        assert!(outline.contains("## Section"), "{outline}");
+        assert!(!outline.contains("filler"), "{outline}");
+    }
+
+    #[test]
+    fn shape_output_keeps_errors_and_tail() {
+        assert!(shape_output("small").is_none());
+        let mut text = String::from("error: boom in the middle\n");
+        for i in 0..400 {
+            text.push_str(&format!("noise line {i}\n"));
+        }
+        text.push_str("final line\n");
+        let shaped = shape_output(&text).unwrap();
+        assert!(shaped.contains("error: boom"), "{shaped}");
+        assert!(shaped.contains("final line"), "{shaped}");
+        assert!(!shaped.contains("noise line 10\n"), "{shaped}");
+        assert!(shaped.len() < text.len());
+        // format_shell_result names the full log when shaping.
+        let result = format_shell_result(Some(1), &text, "");
+        assert!(result.contains("full log:"), "{result}");
+        assert!(result.contains("error: boom"), "{result}");
+        // Small results are unchanged.
+        assert_eq!(
+            format_shell_result(Some(0), "hi\n", ""),
+            "exit 0:\nstdout:\nhi\n\nstderr:\n"
+        );
     }
 
     #[test]

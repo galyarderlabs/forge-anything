@@ -106,15 +106,14 @@ An honest audit of where the system stands, and what holds it back:
 - **Skills were read-only.** Closed by `skill-create` and
   `skill-patch`: the agent can now save and fix a skill after
   solving a hard problem, with frontmatter validation.
-- **Two background process systems.** `shell` with async plus
-  `task-status`, and `start-job` plus `get-job-output`, overlap, and
-  neither can wait for a readiness pattern or an open port. A unified
-  runner with deterministic wait conditions is the fix, after the
-  four pillars.
-- **Output shaping is blunt.** `read` and `shell` truncate by hard
-  character and line limits, which can cut the one error line that
-  matters. Structure-aware truncation (symbol outline, error summary
-  plus tail) is the fix.
+- **Unified process runner, shipped.** `start-job` takes
+  deterministic readiness conditions (`wait_for_regex`,
+  `wait_for_port`, `settle_ms`, bounded `wait_timeout`, fast-fail on
+  exit). `shell` async plus `task-status` stays for compatibility.
+- **Output shaping, shipped.** A partial `read` of a large file
+  appends an outline outside the returned range; large `shell`
+  output keeps error and stack lines plus the tail, with the full
+  log saved to a session buffer file.
 - **No concurrency guard.** Parallel workers and background jobs can
   write the same file with no advisory lock. Locking arrives with the
   isolated spawner, not before.
