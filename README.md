@@ -30,7 +30,9 @@ It covers the whole company and life, not just code: product, growth, security, 
 
 ## Why it exists
 
-The flow below is not engineering vocabulary. Ideas is where an intention worth keeping enters. Goal is that intention made checkable, ambition with a finish line. Ship and earn are the cold middle: proof, price, invoice. Give back is where the work becomes hope for the next person, and the cycle restarts. Under it runs the chain: intention, story, goals, dream, hope. The workflow is how the chain gets executed; without the chain, the workflow is just engineering.
+> intention > story > goals > dream > hope
+
+Ideas is where the intention enters, goal is the ambition made checkable, ship and earn are the cold middle, and give back returns the hope. The flow executes the chain; without it, the workflow is just engineering.
 
 ## How it works
 
