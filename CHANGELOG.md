@@ -2,6 +2,24 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.0] - 2026-12-14
+
+### Added
+
+- **Post-write diagnostics.** After `write`, `edit`, or `patch`, the nearest project marker picks the checker (Cargo.toml, tsconfig.json, go.mod, pyproject.toml) and compiler or linter errors come back in the same tool response. `diagnostics: false` opts out; a checker never fails the write.
+- **Regex grep.** `grep` accepts `regex: true` for regular-expression search; literal substring stays the default.
+- **Skill self-authoring.** `skill-create` writes a new SKILL.md with validated frontmatter and refuses overwrite; `skill-patch` edits an existing skill by exact-once replacement with frontmatter re-validation.
+- **Local scheduler.** `schedule` creates, lists, and removes cron or interval jobs stored in the workdir; a background thread runs due jobs while the server runs and logs results.
+- **Video render bridge.** `video-render` renders programmatic video through Remotion or HyperFrames installed on the machine, with plain-words install guidance when neither is present. Tool count 64 to 68.
+
+### Fixed
+
+- Firefox `browser-open` no longer reports a 30 second timeout after the page already loaded.
+
+### Changed
+
+- Docs positioning: Forge is the whole system and the foundation standard, essential tools for an agentic company or a personal assistant, earn as a stage. The flow is unified everywhere, in every skill, agent, and command: intention > goal > shipped > earned > hopeback.
+
 ## [4.19.14] - 2026-12-14
 
 ### Added
