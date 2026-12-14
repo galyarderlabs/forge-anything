@@ -215,14 +215,38 @@ on top of that set.
 | Tool | What it does |
 | --- | --- |
 | `read` | Read a file's text, optionally a line range (1-based offset, up to limit lines). Needs `path`. |
-| `write` | Create or replace a file with the given text (parent directories are created). Needs `path`, `content`. |
-| `edit` | Replace one exact string in a file (the old text must match exactly once). Needs `path`, `old`, `new`. |
-| `patch` | Apply several exact-string edits at once (validated first; nothing is written if any fails). Needs `edits`. |
+| `write` | Create or replace a file with the given text (parent directories are created). After a source file lands, the project checker runs and its summary is appended (see Diagnostics below). Needs `path`, `content`. |
+| `edit` | Replace one exact string in a file (the old text must match exactly once). Post-write diagnostics as with `write`. Needs `path`, `old`, `new`. |
+| `patch` | Apply several exact-string edits at once (validated first; nothing is written if any fails). Post-write diagnostics once per touched project. Needs `edits`. |
 | `glob` | Find paths matching a glob pattern (`*`, `?`, `**`), relative to a directory. Needs `pattern`. |
-| `grep` | Search files for a literal string (substring, not regex). At most 200 matches. Needs `pattern`. |
+| `grep` | Search files for a literal string (substring), or a regular expression with `regex: true`. `case_insensitive` and `glob` narrow it. At most 200 matches. Needs `pattern`. |
 | `file-diff` | A line diff between two files (unified-style `-`/`+` lines). Files over 1000 lines are refused. Needs `a`, `b`. |
 | `shell` | Run a command through the local shell (`sh -c`). Sync by default; async returns a task id. Needs `command`. |
 | `session-interrupt` | Stop a running async shell task by id. Needs `task_id`. |
+
+### Diagnostics
+
+After `write`, `edit`, or `patch` touches a source file, the server
+looks for the project marker near the file and runs that toolchain's
+checker, appending a short summary to the tool response in the same
+round trip: `diagnostics (cargo check): 0 errors`, or the first error
+lines when the edit broke something.
+
+| Marker | Files | Checker |
+| --- | --- | --- |
+| `Cargo.toml` | `.rs` | `cargo check` |
+| `tsconfig.json` | `.ts`, `.tsx`, `.js`, `.jsx` and kin | `tsc --noEmit` (project `node_modules/.bin` first) |
+| `go.mod` | `.go` | `go vet ./...` |
+| `pyproject.toml` | `.py` | `ruff check` on the written file |
+
+The checker runs only when it is installed, with a timeout (60
+seconds, 30 for ruff). No marker, no checker, or a non-source file
+means no extra text. Diagnostics never fail the write itself.
+Pass `diagnostics: false` to `write`, `edit`, or `patch` to skip.
+A checker executes project code (cargo build scripts, a project
+`tsc` shim), so diagnostics only run when the policy allows
+`shell`; an ask/deny shell policy skips them with a note. All
+projects in one call share a 60-second budget.
 
 ### Web and media (OpenCode set)
 
