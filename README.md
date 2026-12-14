@@ -30,7 +30,7 @@ It covers the whole company and life, not just code: product, growth, security, 
 
 ## Why it exists
 
-Under the flow there is a chain: intention, story, goals, dream, hope. Work starts from an intention worth keeping, becomes a story someone can follow, turns into goals that can be checked, serves a dream bigger than the task, and ends by giving the next person hope to start. The workflow below is how that chain gets executed; without the chain, the workflow is just engineering.
+The flow below is not engineering vocabulary. Ideas is where an intention worth keeping enters. Goal is that intention made checkable, ambition with a finish line. Ship and earn are the cold middle: proof, price, invoice. Give back is where the work becomes hope for the next person, and the cycle restarts. Under it runs the chain: intention, story, goals, dream, hope. The workflow is how the chain gets executed; without the chain, the workflow is just engineering.
 
 ## How it works
 
