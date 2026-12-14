@@ -1081,6 +1081,7 @@ impl Server {
             "artcraft-list" => self.tool_artcraft_list(args),
             "computer-call" => self.tool_computer_call(args),
             "computer-list" => self.tool_computer_list(args),
+            "video-render" => self.tool_video_render(args),
             "skill" => self.tool_skill(args),
             "subagent" => self.tool_subagent(args),
             "todo" => self.tool_todo(args),
@@ -3158,8 +3159,14 @@ impl Server {
     }
 
     /// Navigate the Firefox page and report the same result line as
-    /// the Chromium path. BiDi's navigate wait is `interactive` for
-    /// domcontentloaded and `complete` for load/networkidle.
+    /// the Chromium path. BiDi's own navigate wait (`interactive` /
+    /// `complete`) can hang past the timeout on pages that are
+    /// visibly loaded (github.com, observed live: the page rendered
+    /// while `browsingContext.navigate` never answered), so navigate
+    /// with `wait: none` and poll `document.readyState` ourselves.
+    /// At the deadline a page that is interactive on an http(s) URL
+    /// counts as loaded: it is usable, and reporting a timeout for a
+    /// loaded page is the defect this replaces.
     fn firefox_navigate(
         &self,
         ff: &FirefoxHandle,
@@ -3167,27 +3174,80 @@ impl Server {
         wait_until: &str,
         timeout: u64,
     ) -> Result<String, String> {
-        let wait = if wait_until == "domcontentloaded" {
-            "interactive"
-        } else {
-            "complete"
-        };
         let (ws, next_id, context) = (ff.ws.clone(), ff.next_id.clone(), ff.context.clone());
         let url_owned = url.to_string();
-        run_browser(timeout, "browser-open: navigation failed", async move {
+        let wait_owned = wait_until.to_string();
+        run_browser(timeout + 5, "browser-open: navigation failed", async move {
             bidi_call(
                 &ws,
                 &next_id,
                 "browsingContext.navigate",
                 json::obj(vec![
-                    ("context", Json::Str(context)),
+                    ("context", Json::Str(context.clone())),
                     ("url", Json::Str(url_owned.clone())),
-                    ("wait", Json::Str(wait.to_string())),
+                    ("wait", Json::Str("none".to_string())),
                 ]),
             )
             .await
             .map_err(|e| format!("browser-open: navigation to {url_owned} failed: {e}"))?;
-            Ok::<(), String>(())
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
+            let mut last_state = String::new();
+            let mut last_url = String::new();
+            loop {
+                // Evaluate can fail mid-navigation (context replaced);
+                // that is a retry, not a failure, until the deadline.
+                if let Ok(result) = bidi_call(
+                    &ws,
+                    &next_id,
+                    "script.evaluate",
+                    json::obj(vec![
+                        (
+                            "expression",
+                            Json::Str(
+                                "JSON.stringify([document.readyState, location.href])".to_string(),
+                            ),
+                        ),
+                        (
+                            "target",
+                            json::obj(vec![("context", Json::Str(context.clone()))]),
+                        ),
+                        ("awaitPromise", Json::Bool(true)),
+                    ]),
+                )
+                .await
+                {
+                    if let Some(text) = result
+                        .get("result")
+                        .and_then(|r| r.get("value"))
+                        .and_then(Json::as_str)
+                    {
+                        if let Ok(Json::Arr(items)) = json::parse(text) {
+                            last_state = items
+                                .first()
+                                .and_then(Json::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            last_url = items
+                                .get(1)
+                                .and_then(Json::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                        }
+                    }
+                }
+                if firefox_ready(&wait_owned, &last_state) {
+                    return Ok::<(), String>(());
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    if firefox_loaded_enough(&last_state, &last_url) {
+                        return Ok::<(), String>(());
+                    }
+                    return Err(format!(
+                        "browser-open: navigation to {url_owned} did not reach {wait_owned} in {timeout}s (readyState={last_state}, url={last_url})"
+                    ));
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
         })?;
         let facts = self.firefox_evaluate(
             ff,
@@ -3779,6 +3839,64 @@ impl Server {
             return Err(call.text);
         }
         Ok((call.text, call.image_png))
+    }
+
+    // -- Video render bridge ------------------------------------------------
+    //
+    // `video-render` renders programmatic video through Remotion or
+    // HyperFrames installed on the operator's machine, the same
+    // bridge shape as ArtCraft and cua-driver: Forge does not carry a
+    // renderer, it detects the project's engine and runs its CLI.
+    // Detection, in order: the project's own node_modules/.bin, a
+    // CLI on PATH, then `npx --yes` when the project declares the
+    // dependency in package.json. Neither engine present is a
+    // plain-words error with the install path, never a silent
+    // download of an undeclared package.
+
+    /// `video-render`: render a composition/project to an mp4.
+    fn tool_video_render(&self, args: &Json) -> Result<String, String> {
+        let project = arg_str(args, "project").unwrap_or_else(|| ".".to_string());
+        let engine = arg_str(args, "engine");
+        let composition = arg_str(args, "composition");
+        let entry = arg_str(args, "entry");
+        let output = arg_str(args, "output");
+        let timeout = arg_i64(args, "timeout").unwrap_or(900).clamp(10, 3600) as u64;
+        let plan = plan_video_render(
+            Path::new(&project),
+            engine.as_deref(),
+            composition.as_deref(),
+            entry.as_deref(),
+            output.as_deref(),
+        )?;
+        if let Some(parent) = plan.output.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("video-render: cannot create the output folder: {e}"))?;
+            }
+        }
+        let argv_refs: Vec<&str> = plan.argv.iter().map(String::as_str).collect();
+        let (ok, output_text) = run_capture_in(&argv_refs, Some(&plan.project), timeout);
+        if !ok {
+            return Err(format!(
+                "video-render: {} render failed: {}",
+                plan.engine_name,
+                tail_lines(&output_text, 20)
+            ));
+        }
+        let size = fs::metadata(&plan.output).map(|m| m.len()).unwrap_or(0);
+        if size == 0 {
+            return Err(format!(
+                "video-render: {} finished but {} is missing or empty: {}",
+                plan.engine_name,
+                plan.output.display(),
+                tail_lines(&output_text, 20)
+            ));
+        }
+        Ok(format!(
+            "OK: rendered with {} to {} ({size} bytes)",
+            plan.engine_name,
+            plan.output.display()
+        ))
     }
 
     // -- Workflow tools -----------------------------------------------------
@@ -5734,6 +5852,26 @@ async fn bidi_call(
     }
 }
 
+/// Whether a Firefox page's readyState satisfies `wait_until`:
+/// domcontentloaded accepts interactive, load and networkidle need
+/// complete (networkidle has no BiDi equivalent; complete is the
+/// honest approximation, same as before).
+fn firefox_ready(wait_until: &str, ready_state: &str) -> bool {
+    match wait_until {
+        "domcontentloaded" => matches!(ready_state, "interactive" | "complete"),
+        _ => ready_state == "complete",
+    }
+}
+
+/// Whether a page at the navigation deadline is loaded enough to
+/// report success instead of a timeout: interactive or complete on
+/// a real http(s) URL. A page still `loading`, or still on
+/// about:blank, is a genuine timeout.
+fn firefox_loaded_enough(ready_state: &str, current_url: &str) -> bool {
+    matches!(ready_state, "interactive" | "complete")
+        && (current_url.starts_with("http://") || current_url.starts_with("https://"))
+}
+
 /// The JS that finds one element for a selector: CSS via
 /// querySelector, `text=...` via the same deepest-match XPath the
 /// Chromium path uses.
@@ -6091,6 +6229,148 @@ fn artcraft_root_argv(entry: &ArtcraftApp, root: &str) -> Vec<String> {
 /// AppImage form (`<AppImage> --cli mcp`) is NOT searched: there is no
 /// known directory to look in, so a machine with only an AppImage
 /// installed gets the plain-words not-installed error.
+/// One planned video render: the engine, the exact argv, and where
+/// the mp4 lands. Planning is separate from running so detection and
+/// argument shape are unit-testable without a renderer installed.
+#[derive(Debug)]
+struct VideoRenderPlan {
+    engine_name: &'static str,
+    argv: Vec<String>,
+    project: PathBuf,
+    output: PathBuf,
+}
+
+/// Whether a project's package.json declares a dependency. A plain
+/// substring check on the quoted name: enough to tell a Remotion
+/// project from a HyperFrames one without a JSON dependency here.
+fn project_declares(project: &Path, package: &str) -> bool {
+    let Ok(text) = fs::read_to_string(project.join("package.json")) else {
+        return false;
+    };
+    text.contains(&format!("\"{package}\""))
+}
+
+/// The engine CLI argv prefix for one engine in one project: the
+/// project's own node_modules/.bin first, then PATH, then
+/// `npx --yes <cli>` when the project declares the dependency (npx
+/// then resolves the declared package; an undeclared one is never
+/// downloaded silently). `None` when the engine is not available.
+fn video_engine_prefix(project: &Path, cli: &str, declared: bool) -> Option<Vec<String>> {
+    for name in [cli.to_string(), format!("{cli}.cmd"), format!("{cli}.exe")] {
+        let local = project.join("node_modules").join(".bin").join(&name);
+        if local.is_file() {
+            return Some(vec![local.to_string_lossy().into_owned()]);
+        }
+    }
+    if let Some(found) = crate::platform::find_on_path(cli) {
+        return Some(vec![found.to_string_lossy().into_owned()]);
+    }
+    if declared {
+        if let Some(npx) = crate::platform::find_on_path("npx") {
+            return Some(vec![
+                npx.to_string_lossy().into_owned(),
+                "--yes".to_string(),
+                cli.to_string(),
+            ]);
+        }
+    }
+    None
+}
+
+fn plan_video_render(
+    project: &Path,
+    engine: Option<&str>,
+    composition: Option<&str>,
+    entry: Option<&str>,
+    output: Option<&str>,
+) -> Result<VideoRenderPlan, String> {
+    if !project.is_dir() {
+        return Err(format!(
+            "video-render: project {} is not a directory",
+            project.display()
+        ));
+    }
+    let remotion_declared =
+        project_declares(project, "remotion") || project_declares(project, "@remotion/cli");
+    let hyperframes_declared = project_declares(project, "hyperframes");
+    let remotion = video_engine_prefix(project, "remotion", remotion_declared);
+    let hyperframes = video_engine_prefix(project, "hyperframes", hyperframes_declared);
+    let chosen = match engine {
+        Some("remotion") => remotion.map(|p| ("Remotion", p)),
+        Some("hyperframes") => hyperframes.map(|p| ("HyperFrames", p)),
+        Some(other) => {
+            return Err(format!(
+                "video-render: unknown engine '{other}' (remotion, hyperframes)"
+            ));
+        }
+        None => match (remotion_declared, hyperframes_declared) {
+            (true, true) => {
+                return Err(
+                    "video-render: the project declares both Remotion and HyperFrames; pass engine to choose one"
+                        .to_string(),
+                );
+            }
+            (true, false) => remotion.map(|p| ("Remotion", p)),
+            (false, true) => hyperframes.map(|p| ("HyperFrames", p)),
+            (false, false) => match (remotion, hyperframes) {
+                (Some(p), None) => Some(("Remotion", p)),
+                (None, Some(p)) => Some(("HyperFrames", p)),
+                (Some(_), Some(_)) => {
+                    return Err(
+                        "video-render: both Remotion and HyperFrames are installed and the project declares neither; pass engine to choose one"
+                            .to_string(),
+                    );
+                }
+                (None, None) => None,
+            },
+        },
+    };
+    let Some((engine_name, mut argv)) = chosen else {
+        return Err(
+            "video-render: neither Remotion nor HyperFrames is available for this project (looked in node_modules/.bin and on PATH). Install one in the project (npm install remotion @remotion/cli, or npm install hyperframes) with Node.js and FFmpeg present, then call video-render again."
+                .to_string(),
+        );
+    };
+    let output_path = match output {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            if path.is_absolute() {
+                path
+            } else {
+                project.join(path)
+            }
+        }
+        None => project.join("out").join("video.mp4"),
+    };
+    argv.push("render".to_string());
+    if engine_name == "Remotion" {
+        let Some(composition) = composition else {
+            return Err(
+                "video-render: Remotion needs a composition id (the composition argument); list them with npx remotion compositions"
+                    .to_string(),
+            );
+        };
+        if let Some(entry) = entry {
+            argv.push(entry.to_string());
+        }
+        argv.push(composition.to_string());
+        argv.push(output_path.to_string_lossy().into_owned());
+    } else {
+        if let Some(composition) = composition {
+            argv.push("-c".to_string());
+            argv.push(composition.to_string());
+        }
+        argv.push("-o".to_string());
+        argv.push(output_path.to_string_lossy().into_owned());
+    }
+    Ok(VideoRenderPlan {
+        engine_name,
+        argv,
+        project: project.to_path_buf(),
+        output: output_path,
+    })
+}
+
 /// Locate the cua-driver binary: FORGE_CUA_DRIVER_DIR first (tests and
 /// explicit installs), then PATH, then the usual install locations per
 /// platform (~/.local/bin, /usr/local/bin, %LOCALAPPDATA%\\Programs\\Cua).
@@ -6763,6 +7043,7 @@ const TOOL_NAMES: &[&str] = &[
     "artcraft-list",
     "computer-call",
     "computer-list",
+    "video-render",
     "notify",
     "clipboard",
     "desktop-screenshot",
@@ -6838,7 +7119,7 @@ fn tool_annotations(name: &str) -> Json {
     ])
 }
 
-/// The `tools/list` payload: all 64 tools with their input schemas.
+/// The `tools/list` payload: all 65 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -7735,6 +8016,39 @@ fn tools_list() -> Json {
             "List what cua-driver offers on this machine: whether the driver binary is installed and, when it is, its tools (one line each, from `cua-driver list-tools`). No arguments. Installed means the binary was found on PATH, in FORGE_CUA_DRIVER_DIR, or in the usual install locations. Read-only.",
             vec![],
             vec![],
+        ),
+        tool(
+            "video-render",
+            "Render programmatic video to an mp4 through Remotion or HyperFrames installed on this machine (bridge: Forge carries no renderer). Detection: the project's node_modules/.bin, then PATH, then npx when the project declares the dependency in package.json; neither engine available is a plain-words error with install guidance. Needs project (the composition project directory); composition is the Remotion composition id or the HyperFrames composition file; entry is the Remotion entry point (optional, auto-detected); output defaults to out/video.mp4 in the project; engine forces remotion or hyperframes when both are present; timeout defaults to 900s, max 3600. Runs the project's own code, like shell.",
+            vec![
+                (
+                    "project",
+                    str_prop("The video project directory (default: current directory)."),
+                ),
+                (
+                    "composition",
+                    str_prop(
+                        "Remotion composition id (required for Remotion), or HyperFrames composition file (optional).",
+                    ),
+                ),
+                (
+                    "entry",
+                    str_prop("Remotion entry point file (optional, auto-detected)."),
+                ),
+                (
+                    "output",
+                    str_prop("Output mp4 path (optional; relative paths resolve in the project)."),
+                ),
+                (
+                    "engine",
+                    str_prop("remotion or hyperframes (optional; auto-detected)."),
+                ),
+                (
+                    "timeout",
+                    int_prop("Seconds to wait for the render (default 900, max 3600)."),
+                ),
+            ],
+            vec!["project"],
         ),
         tool(
             "notify",
@@ -8871,7 +9185,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
        --help           Show this help\n\
      \n\
      The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:\n\
-     initialize, ping, tools/list, tools/call. 60 tools: list_skills,\n\
+     initialize, ping, tools/list, tools/call. 65 tools: list_skills,\n\
      read_skill, read_command, scaffold, company_import, list_companies,\n\
      read_company, read, write, edit, patch, glob,\n\
      grep, file-diff, shell, session-interrupt, task-status, start-job,\n\
@@ -8882,7 +9196,7 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
      artifact, automation, machine, lsp, plan, execute, memory-search,\n\
      memory, memory-snapshot, memory-reflect, binary-overview, list-strings,\n\
      analyze-javascript-application, issue, skills-search, security,\n\
-     artcraft-open, artcraft-call, artcraft-list, computer-call,\n     computer-list, notify, clipboard, desktop-screenshot, packages. It reads the\n\
+     artcraft-open, artcraft-call, artcraft-list, computer-call,\n     computer-list, video-render, notify, clipboard, desktop-screenshot, packages. It reads the\n\
      local source (a checkout when one is found, otherwise the copy\n\
      built into the binary); the web tools fetch through the local curl\n\
      binary. With --http the same JSON-RPC is served at POST /mcp\n\
@@ -9172,7 +9486,7 @@ mod tests {
     fn tools_carry_permission_annotations() {
         // Clients categorize permissions from annotations: reads must
         // say read-only, mutations must not, destructive tools must
-        // say so. Without these every client treats all 64 tools as
+        // say so. Without these every client treats all 65 tools as
         // writes and asks on every call.
         let list = tools_list();
         let Json::Arr(tools) = &list else {
@@ -9207,6 +9521,8 @@ mod tests {
         assert!(hint("shell", "destructiveHint"));
         assert!(hint("execute", "destructiveHint"));
         assert!(hint("artcraft-call", "destructiveHint"));
+        assert!(hint("video-render", "destructiveHint"));
+        assert!(!hint("video-render", "readOnlyHint"));
         assert!(hint("webfetch", "openWorldHint"));
         // browser-close ends the session; it must never ride the
         // read-only auto-allow mapping.
@@ -9216,11 +9532,127 @@ mod tests {
     }
 
     #[test]
+    fn video_render_plan_detects_engines_and_errors_plainly() {
+        // Neither engine anywhere: plain-words install guidance.
+        // (PATH may carry a real remotion/hyperframes on some
+        // machines; only assert the error when neither is present.)
+        let empty = scratch_dir("video-empty");
+        if crate::platform::find_on_path("remotion").is_none()
+            && crate::platform::find_on_path("hyperframes").is_none()
+        {
+            let err = plan_video_render(&empty, None, Some("Main"), None, None).unwrap_err();
+            assert!(err.contains("neither Remotion nor HyperFrames"), "{err}");
+            assert!(err.contains("npm install"), "{err}");
+        }
+        // Unknown engine and missing project are plain errors.
+        let err = plan_video_render(&empty, Some("ffmpeg"), None, None, None).unwrap_err();
+        assert!(err.contains("unknown engine"), "{err}");
+        let err = plan_video_render(
+            Path::new("/nonexistent-forge-video-project"),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("not a directory"), "{err}");
+
+        // Remotion project with a local CLI: argv shape and default
+        // output under out/.
+        let remotion = scratch_dir("video-remotion");
+        std::fs::write(
+            remotion.join("package.json"),
+            "{\"dependencies\":{\"remotion\":\"4.0.0\",\"@remotion/cli\":\"4.0.0\"}}",
+        )
+        .unwrap();
+        let bin = remotion.join("node_modules").join(".bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("remotion"), "#!/bin/sh\n").unwrap();
+        let plan =
+            plan_video_render(&remotion, None, Some("Main"), Some("src/index.ts"), None).unwrap();
+        assert_eq!(plan.engine_name, "Remotion");
+        assert_eq!(
+            &plan.argv[1..],
+            [
+                "render",
+                "src/index.ts",
+                "Main",
+                plan.output.to_str().unwrap()
+            ]
+        );
+        assert!(plan.output.ends_with("out/video.mp4"));
+        // Remotion without a composition id is a plain error.
+        let err = plan_video_render(&remotion, None, None, None, None).unwrap_err();
+        assert!(err.contains("composition id"), "{err}");
+
+        // HyperFrames project: -c composition file, -o output.
+        let hyper = scratch_dir("video-hyperframes");
+        std::fs::write(
+            hyper.join("package.json"),
+            "{\"dependencies\":{\"hyperframes\":\"0.9.0\"}}",
+        )
+        .unwrap();
+        let bin = hyper.join("node_modules").join(".bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("hyperframes"), "#!/bin/sh\n").unwrap();
+        let plan = plan_video_render(
+            &hyper,
+            None,
+            Some("intro.html"),
+            None,
+            Some("renders/final.mp4"),
+        )
+        .unwrap();
+        assert_eq!(plan.engine_name, "HyperFrames");
+        assert_eq!(
+            &plan.argv[1..],
+            [
+                "render",
+                "-c",
+                "intro.html",
+                "-o",
+                plan.output.to_str().unwrap()
+            ]
+        );
+        assert!(plan.output.ends_with("renders/final.mp4"));
+
+        // Both declared: auto refuses, explicit engine chooses.
+        std::fs::write(
+            hyper.join("package.json"),
+            "{\"dependencies\":{\"hyperframes\":\"0.9.0\",\"remotion\":\"4.0.0\"}}",
+        )
+        .unwrap();
+        let err = plan_video_render(&hyper, None, None, None, None).unwrap_err();
+        assert!(err.contains("both"), "{err}");
+        let plan = plan_video_render(&hyper, Some("hyperframes"), None, None, None).unwrap();
+        assert_eq!(plan.engine_name, "HyperFrames");
+    }
+
+    #[test]
+    fn firefox_ready_states_accept_loaded_pages() {
+        assert!(firefox_ready("domcontentloaded", "interactive"));
+        assert!(firefox_ready("domcontentloaded", "complete"));
+        assert!(!firefox_ready("domcontentloaded", "loading"));
+        assert!(!firefox_ready("load", "interactive"));
+        assert!(firefox_ready("load", "complete"));
+        assert!(firefox_ready("networkidle", "complete"));
+        // The live defect: github.com visibly loaded, readyState
+        // interactive, BiDi navigate never answered. That counts.
+        assert!(firefox_loaded_enough(
+            "interactive",
+            "https://github.com/galyarderlabs/forge-anything"
+        ));
+        assert!(!firefox_loaded_enough("loading", "https://github.com/"));
+        assert!(!firefox_loaded_enough("interactive", "about:blank"));
+        assert!(!firefox_loaded_enough("", ""));
+    }
+
+    #[test]
     fn artcraft_registry_has_all_seventeen_apps() {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 64);
+        assert_eq!(TOOL_NAMES.len(), 65);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();

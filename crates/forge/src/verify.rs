@@ -81,7 +81,7 @@ const EXPECTED_SCAFFOLD_FILES: usize = 43;
 
 /// The tool count `tools/list` returns. Pinned to the documented
 /// contract: the MCP tests assert the same number.
-const EXPECTED_HTTP_TOOLS: usize = 64;
+const EXPECTED_HTTP_TOOLS: usize = 65;
 
 /// The minimal Lean Dev Shop example, exactly as QUICK_START phase 3
 /// wrote it by hand before this command existed.

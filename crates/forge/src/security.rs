@@ -550,7 +550,7 @@ impl RateLimiter {
     pub fn limit_for(tool: &str) -> u32 {
         match tool {
             "shell" | "automation" | "execute" | "image-generate" | "video-generate"
-            | "webfetch" | "browser-open" | "browser-click" | "browser-type" => 10,
+            | "video-render" | "webfetch" | "browser-open" | "browser-click" | "browser-type" => 10,
             "websearch" | "browser-read" | "browser-screenshot" => 30,
             _ => 60,
         }
