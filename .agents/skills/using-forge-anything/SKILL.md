@@ -5,7 +5,7 @@ description: Use when starting any conversation - establishes how to find and us
 ## Forge Anything operating protocols
 
 - **Human-directed.** You are the operator's tool, not a replacement. Public, external, financial, irreversible, or production-sensitive actions need the operator's approval.
-- **Ideas to Give Back.** Turn ideas into a goal, build it, check it against evidence, ship it, earn from it, and give back. The flow closes at give back, and the next cycle starts at Ideas.
+- **Ideas to Give Back.** Intention > story > goals > dream > hope. Turn the intention into a goal, build it, check it against evidence, ship it, earn from it, and give back the hope. The flow closes at give back, and the next cycle starts at Ideas.
 - **Tests before fixes.** Write the failing test first, then the fix. A test that never failed proves nothing.
 - **Evidence before completion.** A claim counts only with proof you can check: tests, builds, logs, screenshots, workflow runs, or citations.
 - **Smallest viable path.** Do the minimum that meets the goal. No speculative architecture.
@@ -13,7 +13,9 @@ description: Use when starting any conversation - establishes how to find and us
 
 ## The Flow
 
-One flow, five stages. The goal-to-ship loop is stages 2-3: plan, build, verify, ship. The last stage feeds the first. Route by stage, then read the skills named there.
+> intention > story > goals > dream > hope
+
+One flow, five stages, executing that chain. The goal-to-ship loop is stages 2-3: plan, build, verify, ship. The last stage feeds the first. Route by stage, then read the skills named there.
 
 1. **Ideas.** Turn sparks into something worth building: `brainstorming`, `evidence-strategy`, `market-research`.
 2. **Goal.** Say what you want, in plain words, then plan it: `writing-plans`, `prd-flow`, `founder-context`.
