@@ -89,7 +89,7 @@ Keep a persistent profile of the operator's patterns, updated only from what the
 
 ## The Forge Mark
 
-This skill carries the Forge value in its substance: no AI slop, flow intention > story > goals > dream > hope, everything evidence-based, output as changes. Ship means something the operator can see about themselves and carry into a real decision, not a comforting paragraph. Report by work: what was heard, what was seen, what question carries forward. Use the related skills when the work needs them. Update the agent's memory only with patterns the operator confirmed, in their own words.
+This skill carries the Forge value in its substance: no AI slop, flow ideas to give back, intention > story > goals > dream > hope: the intention enters as an idea, the story and the dream make the goal worth it, ship and earn are the cold middle, give back returns the hope, everything evidence-based, output as changes. Ship means something the operator can see about themselves and carry into a real decision, not a comforting paragraph. Report by work: what was heard, what was seen, what question carries forward. Use the related skills when the work needs them. Update the agent's memory only with patterns the operator confirmed, in their own words.
 
 ## Related Skills
 
