@@ -1,6 +1,6 @@
 # Forge Anything: Roadmap
 
-Forge anything with AI agents.
+Bring your own chatbot. Forge turns it into an Agent OS.
 
 Using an AI agent should not be just generating code, and the agent should
 not be confused. Forge Anything gives the agent the right rules and the
@@ -12,7 +12,7 @@ thread.
 
 ## Where it is now
 
-Forge Anything is at version 4.4.0. The repo is
+Forge Anything is at version 4.19.14. The repo is
 `galyarderlabs/forge-anything`, licensed GPL-3.0-or-later.
 
 The repo currently holds 181 individual skills (0 bundles), 54 agents, and 30 commands. That is
@@ -50,12 +50,38 @@ What ships today:
 - **CI.** Smoke test, Rust (fmt, clippy, build, test), repo hygiene, and
   CodeQL run on pushes to main.
 
+## Next: four pillars
+
+Forge is free and open source forever; it is the distribution and the
+proof. The commercial layer is Niyatna, managed per-company deployments
+on the same `agentcompanies/v1` standard. Omnichannel gateways belong
+there, not here.
+
+The next work, in order:
+
+1. **Inline post-write diagnostics.** `write`, `edit`, and `patch`
+   detect the project toolchain and attach compiler or linter errors to
+   the tool response, so a chatbot verifies its own edit in the same
+   round trip.
+2. **Regex search.** `grep` grows from literal substring to regular
+   expressions with case and context options.
+3. **Skill self-authoring.** `skill-create` and `skill-patch` let the
+   agent save a proven workflow as a SKILL.md, with structure
+   validation, instead of relearning it every session.
+4. **Cron and heartbeat.** A local scheduler in the server runs
+   periodic checks in the background, so the agent works between chat
+   turns without an omnichannel gateway.
+
+Heavier candidates (tree-sitter AST editing, prompt-injection taint
+tracking, isolated subagent spawner, multi-file checkpoints) wait
+behind usage evidence from `session-search` and `mcp-events`.
+
 What is not there yet:
 
 - **No docs site.** The old docs site was removed; the old site URL is
   404. The docs live in `docs/` in the repo. A plain landing page is
   live at `landing/index.html`, linked from the README.
-- **CHANGELOG.md now covers through 4.4.0.** The full `[3.0.2]`
+- **CHANGELOG.md now covers through 4.19.14.** The full `[3.0.2]`
   entry was written 29 Nov 2026 (rebrand, license change, Rust scaffold and
   CLI, plugin surface, Hermes hook, integrations removal, distribution
   plus MCP build). The `[3.1.0]` entry covers the 32-tool MCP, the

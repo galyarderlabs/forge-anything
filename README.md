@@ -2,7 +2,7 @@
 
 ![Forge Anything](docs/assets/social-preview.png)
 
-Forge anything with AI agents.
+Bring your own chatbot. Forge turns it into an Agent OS.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/galyarderlabs/forge-anything.svg)](https://github.com/galyarderlabs/forge-anything)
@@ -16,7 +16,7 @@ Forge anything with AI agents.
 [![MCP](https://img.shields.io/badge/MCP-2025--06--18-blue.svg)](docs/INTEGRATION.md)
 [![Sponsor](https://img.shields.io/badge/sponsor-support-ff69b4?logo=githubsponsors)](https://github.com/sponsors/galyarderlabs)
 
-Using an AI agent shouldn't be just generating code, and the agent shouldn't be confused. Forge Anything gives the agent tools that do the work, the skills to use them right, and a scaffold to start clean, so even a regular chatbot can add the MCP and forge anything. It is not a kanban board, a prompt pack, or another AI agent. This is the right way to work: rules and a workflow, simple as that, in your company, and in your life.
+A regular chatbot (Claude, Gemini, ChatGPT, OpenWebUI) is smart but stuck: no files, no shell, no browser, no memory, no way to ship. Forge Anything is the MCP layer that fixes that. One local binary gives the chatbot 64 tools that do real work, the skills to use them right, agents with judgment, and a scaffold to start clean. It is not a kanban board, a prompt pack, or another AI agent. It is the operating layer under the chatbot you already use.
 
 </div>
 
@@ -55,10 +55,18 @@ The tools it carries, the ones that matter most:
 - **Forge**: `list_skills`, `read_skill`, `read_command`, `scaffold`, `company_import` — read the repo's own skills and commands, start a clean project, import a company package.
 - **Files and shell**: `read`, `write`, `edit`, `patch`, `glob`, `grep`, `file-diff`, `shell` — read, change, find, and run things in the project. `patch` applies several exact edits at once, and nothing is written if any of them fails.
 - **Work and agents**: `plan`, `execute`, `todo`, `subagent`, `question` — plan the work, run tool calls in order, track it, hand work to an agent, ask the operator when stuck.
+- **Browser and desktop**: `browser-open` opens a visible window on a machine with a screen (headless only on servers), with a persistent profile so a login done once survives. `computer-call` drives the real desktop through cua-driver on macOS, Windows, and Linux. `desktop-screenshot`, `clipboard`, `notify`, and `packages` cover the rest of the machine.
+- **Memory and safety**: `memory`, `memory-snapshot`, `session-search` keep curated memory and a searchable record of every tool call. `security` carries policy, approvals, and byte-exact undo.
 
 The full list of 64 tools is in [docs/MCP.md](docs/MCP.md). To serve it on the internet, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 The full workflow, with the goal-to-ship phases in detail, is in [WORKFLOW.md](WORKFLOW.md). The harness plugins are in [docs/INTEGRATION.md](docs/INTEGRATION.md).
+
+## Free, and how it earns
+
+Forge Anything is free and open source, forever. That is the design, not a trial: the engine is the distribution and the proof that the system works, on your machine, with your data staying yours.
+
+The commercial layer is [Niyatna](https://niyatna.com): managed, per-company deployments built on the same open `agentcompanies/v1` packages Forge imports. Forge proves the standard in the open; Niyatna sells running it for a company. Nothing in Forge is locked behind that. If you only ever use Forge, you have the whole engine.
 
 ## How it compares
 
