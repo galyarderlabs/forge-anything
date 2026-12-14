@@ -50,9 +50,9 @@ What ships today:
 - **CI.** Smoke test, Rust (fmt, clippy, build, test), repo hygiene, and
   CodeQL run on pushes to main.
 
-## Next: four pillars
+## Four pillars, shipped
 
-The next work, in order:
+Done 14 Dec 2026, in order:
 
 1. **Inline post-write diagnostics.** `write`, `edit`, and `patch`
    detect the project toolchain and attach compiler or linter errors to
@@ -93,14 +93,12 @@ An honest audit of where the system stands, and what holds it back:
   jobs between turns while the server process runs. There is still
   no file watcher, and nothing runs while the server is stopped.
 - **Code intelligence is text-based.** `lsp` is grep over the code,
-  not a language server. `grep` is literal substring only. `edit`
-  needs an exact text match, so an indentation difference fails the
-  edit and burns a turn. Regex search comes first; tree-sitter AST
-  editing waits behind evidence that edit failures stay high.
-- **No automatic verification after a write.** `write`, `edit`, and
-  `patch` do not run the project compiler or linter. A chatbot with
-  no external control loop forgets to check, and errors pile up
-  silently. Post-write diagnostics closes this.
+  not a language server. `grep` now supports regex. `edit` still needs
+  an exact text match. Tree-sitter AST editing waits behind evidence
+  that edit failures stay high.
+- **Verification after a write, shipped.** `write`, `edit`, and
+  `patch` run the project checker and attach diagnostics to the
+  response.
 - **Subagent is a static resolver.** It reads an agent's SOUL and
   memory into the main context; it does not run an isolated worker.
   An isolated spawner waits behind evidence that context runs out
