@@ -264,6 +264,7 @@ dependencies = [
  "forge-scaffold",
  "futures",
  "goblin",
+ "regex",
  "rusqlite",
  "tokio",
 ]

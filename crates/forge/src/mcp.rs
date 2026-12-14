@@ -1549,8 +1549,12 @@ impl Server {
         self.snapshot_before("write", &full)?;
         fs::write(&full, &content)
             .map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
+        let diag = diagnostics_summary(
+            std::slice::from_ref(&full),
+            arg_bool(args, "diagnostics").unwrap_or(true),
+        );
         Ok(format!(
-            "wrote {} bytes to '{}'",
+            "wrote {} bytes to '{}'{diag}",
             content.len(),
             full.display()
         ))
@@ -1582,7 +1586,11 @@ impl Server {
         let out = text.replacen(&old, &new, 1);
         self.snapshot_before("edit", &full)?;
         fs::write(&full, &out).map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
-        Ok(format!("edited '{}'", full.display()))
+        let diag = diagnostics_summary(
+            std::slice::from_ref(&full),
+            arg_bool(args, "diagnostics").unwrap_or(true),
+        );
+        Ok(format!("edited '{}'{diag}", full.display()))
     }
 
     /// `patch`: apply several exact-string edits at once. Every edit is
@@ -1630,7 +1638,9 @@ impl Server {
         for (full, out) in &pending {
             fs::write(full, out).map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
         }
-        Ok(format!("patched {} file(s)", pending.len()))
+        let files: Vec<PathBuf> = pending.iter().map(|(full, _)| full.clone()).collect();
+        let diag = diagnostics_summary(&files, arg_bool(args, "diagnostics").unwrap_or(true));
+        Ok(format!("patched {} file(s){diag}", pending.len()))
     }
 
     /// `glob`: find paths matching a glob pattern (`*`, `?`, `**`),
@@ -1646,7 +1656,8 @@ impl Server {
         Ok(hits.join("\n"))
     }
 
-    /// `grep`: search files for a literal string (substring, not regex).
+    /// `grep`: search files for a literal string (substring). With
+    /// `regex: true` the pattern is a regular expression instead.
     /// `dir` defaults to the working directory; `glob` limits the files
     /// (default `**/*`); `case_insensitive` defaults to false. At most
     /// 200 matches, as `file:line: text`.
@@ -1657,6 +1668,19 @@ impl Server {
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
         let glob = arg_str(args, "glob").unwrap_or_else(|| "**/*".to_string());
         let case_insensitive = arg_bool(args, "case_insensitive").unwrap_or(false);
+        let regex = if arg_bool(args, "regex").unwrap_or(false) {
+            let pattern = if case_insensitive {
+                format!("(?i){needle}")
+            } else {
+                needle.clone()
+            };
+            Some(
+                regex::Regex::new(&pattern)
+                    .map_err(|e| format!("grep pattern is not a valid regular expression: {e}"))?,
+            )
+        } else {
+            None
+        };
         let needle_cmp = if case_insensitive {
             needle.to_lowercase()
         } else {
@@ -1674,12 +1698,18 @@ impl Server {
                 continue;
             };
             for (i, line) in text.lines().enumerate() {
-                let hay = if case_insensitive {
-                    line.to_lowercase()
-                } else {
-                    line.to_string()
+                let matched = match &regex {
+                    Some(re) => re.is_match(line),
+                    None => {
+                        let hay = if case_insensitive {
+                            line.to_lowercase()
+                        } else {
+                            line.to_string()
+                        };
+                        hay.contains(&needle_cmp)
+                    }
                 };
-                if hay.contains(&needle_cmp) {
+                if matched {
                     out.push(format!("{}:{}: {}", rel, i + 1, line));
                     if out.len() >= 200 {
                         break;
@@ -6985,30 +7015,44 @@ fn tools_list() -> Json {
         ),
         tool(
             "write",
-            "Create or replace a file with the given text (parent directories are created).",
+            "Create or replace a file with the given text (parent directories are created). After writing a source file, the project checker runs (cargo check, tsc --noEmit, go vet, ruff) and its summary is appended; diagnostics:false turns that off.",
             vec![
                 ("path", str_prop("The file path.")),
                 ("content", str_prop("The file text.")),
+                (
+                    "diagnostics",
+                    bool_prop("Run the project checker after writing (default true)."),
+                ),
             ],
             vec!["path", "content"],
         ),
         tool(
             "edit",
-            "Replace one exact string in a file (the old text must match exactly once).",
+            "Replace one exact string in a file (the old text must match exactly once). Post-write diagnostics run as with write; diagnostics:false turns them off.",
             vec![
                 ("path", str_prop("The file path.")),
                 ("old", str_prop("The exact text to replace.")),
                 ("new", str_prop("The replacement text.")),
+                (
+                    "diagnostics",
+                    bool_prop("Run the project checker after editing (default true)."),
+                ),
             ],
             vec!["path", "old", "new"],
         ),
         tool(
             "patch",
-            "Apply several exact-string edits at once (validated first; nothing is written if any fails).",
-            vec![(
-                "edits",
-                arr_prop("Edits as {path, old, new} objects.", "object"),
-            )],
+            "Apply several exact-string edits at once (validated first; nothing is written if any fails). Post-write diagnostics run once per touched project; diagnostics:false turns them off.",
+            vec![
+                (
+                    "edits",
+                    arr_prop("Edits as {path, old, new} objects.", "object"),
+                ),
+                (
+                    "diagnostics",
+                    bool_prop("Run the project checker after patching (default true)."),
+                ),
+            ],
             vec!["edits"],
         ),
         tool(
@@ -7025,9 +7069,18 @@ fn tools_list() -> Json {
         ),
         tool(
             "grep",
-            "Search files for a literal string (substring, not regex). At most 200 matches.",
+            "Search files for a literal string (substring), or a regular expression with regex:true. At most 200 matches.",
             vec![
-                ("pattern", str_prop("The literal string to find.")),
+                (
+                    "pattern",
+                    str_prop(
+                        "The literal string to find, or the regular expression when regex is true.",
+                    ),
+                ),
+                (
+                    "regex",
+                    bool_prop("Treat the pattern as a regular expression (default false)."),
+                ),
                 (
                     "dir",
                     str_prop("The directory to search (default: the working directory)."),
@@ -7881,13 +7934,175 @@ fn update_scripts() -> Vec<(String, PathBuf)> {
     found
 }
 
+/// One post-write diagnostics command: what to run, where, and how
+/// long it may take. Detected from marker files near the written
+/// file; only source files of that toolchain trigger it, so editing
+/// a README in a Rust repo does not run cargo.
+struct Diagnostic {
+    label: &'static str,
+    program: PathBuf,
+    args: Vec<String>,
+    dir: PathBuf,
+    timeout_secs: u64,
+}
+
+/// Find the diagnostics command for a written file, or None when no
+/// toolchain marker sits near it or the checker is not installed.
+/// Walks up from the file's directory (bounded); the nearest marker
+/// for the file's language wins. Multiplatform: program lookup goes
+/// through `find_on_path` (Windows .exe/.cmd/.bat included), and the
+/// TypeScript checker prefers the project's own node_modules/.bin.
+fn detect_diagnostics(file: &Path) -> Option<Diagnostic> {
+    let ext = file.extension()?.to_str()?.to_ascii_lowercase();
+    let (marker, label, program_name, args, timeout_secs): (
+        &str,
+        &'static str,
+        &str,
+        Vec<String>,
+        u64,
+    ) = match ext.as_str() {
+        "rs" => (
+            "Cargo.toml",
+            "cargo check",
+            "cargo",
+            vec![
+                "check".into(),
+                "--quiet".into(),
+                "--message-format".into(),
+                "short".into(),
+            ],
+            60,
+        ),
+        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => (
+            "tsconfig.json",
+            "tsc --noEmit",
+            "tsc",
+            vec!["--noEmit".into()],
+            60,
+        ),
+        "go" => (
+            "go.mod",
+            "go vet",
+            "go",
+            vec!["vet".into(), "./...".into()],
+            60,
+        ),
+        "py" => (
+            "pyproject.toml",
+            "ruff check",
+            "ruff",
+            vec!["check".into(), file.display().to_string()],
+            30,
+        ),
+        _ => return None,
+    };
+    let mut dir = file.parent()?;
+    for _ in 0..12 {
+        if dir.join(marker).is_file() {
+            let program = if program_name == "tsc" {
+                let local = dir
+                    .join("node_modules")
+                    .join(".bin")
+                    .join(if cfg!(windows) { "tsc.cmd" } else { "tsc" });
+                if local.is_file() {
+                    Some(local)
+                } else {
+                    crate::platform::find_on_path(program_name)
+                }
+            } else {
+                crate::platform::find_on_path(program_name)
+            }?;
+            return Some(Diagnostic {
+                label,
+                program,
+                args,
+                dir: dir.to_path_buf(),
+                timeout_secs,
+            });
+        }
+        dir = dir.parent()?;
+    }
+    None
+}
+
+/// Short diagnostics text for a checker run: clean, or the first
+/// error lines (capped), so the model sees the breakage in the same
+/// round trip instead of discovering it turns later.
+fn format_diagnostics(label: &str, success: bool, output: &str) -> String {
+    if success {
+        return format!("\ndiagnostics ({label}): 0 errors");
+    }
+    if output.contains("timed out after") {
+        return format!("\ndiagnostics ({label}): {output} (the write itself succeeded)");
+    }
+    let lines: Vec<&str> = output.lines().filter(|l| !l.trim().is_empty()).collect();
+    let error_lines: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.to_ascii_lowercase().contains("error"))
+        .collect();
+    let shown: &[&str] = if error_lines.is_empty() {
+        &lines
+    } else {
+        &error_lines
+    };
+    let mut text = format!("\ndiagnostics ({label}): errors found");
+    for line in shown.iter().take(10) {
+        let line: String = line.chars().take(300).collect();
+        text.push_str(&format!("\n{line}"));
+    }
+    if shown.len() > 10 {
+        text.push_str(&format!("\n... ({} more lines)", shown.len() - 10));
+    }
+    text
+}
+
+/// Run post-write diagnostics for the files a write/edit/patch just
+/// touched and return the text to append (empty when disabled, no
+/// toolchain is detected, or the checker is missing). One run per
+/// project, at most three projects. Diagnostics never fail the
+/// write: every failure here becomes summary text or silence.
+fn diagnostics_summary(files: &[PathBuf], enabled: bool) -> String {
+    if !enabled {
+        return String::new();
+    }
+    let mut seen: Vec<(&'static str, PathBuf)> = Vec::new();
+    let mut out = String::new();
+    for file in files {
+        if seen.len() >= 3 {
+            break;
+        }
+        let Some(diag) = detect_diagnostics(file) else {
+            continue;
+        };
+        if seen.contains(&(diag.label, diag.dir.clone())) {
+            continue;
+        }
+        seen.push((diag.label, diag.dir.clone()));
+        let mut argv: Vec<String> = vec![diag.program.display().to_string()];
+        argv.extend(diag.args.iter().cloned());
+        let argv_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let (success, output) = run_capture_in(&argv_refs, Some(&diag.dir), diag.timeout_secs);
+        out.push_str(&format_diagnostics(diag.label, success, &output));
+    }
+    out
+}
+
 /// Run a command capturing combined output, capped at `secs`.
 /// Returns (success, output). Package checks exit nonzero for
 /// ordinary states (dnf check-update exits 100 when updates
 /// exist), so callers read the output either way.
 fn run_capture(argv: &[&str], secs: u64) -> (bool, String) {
-    let child = std::process::Command::new(argv[0])
-        .args(&argv[1..])
+    run_capture_in(argv, None, secs)
+}
+
+fn run_capture_in(argv: &[&str], dir: Option<&Path>, secs: u64) -> (bool, String) {
+    let mut command = std::process::Command::new(argv[0]);
+    command.args(&argv[1..]);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    let child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -8624,6 +8839,94 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("forge-{name}-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn grep_regex_mode_matches_patterns_and_literal_stays_default() {
+        let dir = scratch_dir("grep-regex");
+        std::fs::write(
+            dir.join("a.txt"),
+            "fn alpha() {}\nfn beta() {}\nplain text\n",
+        )
+        .unwrap();
+        let server = Server::new(rs_source::resolve_layers(None), MediaConfig::default());
+        let dir_json = format!("{:?}", dir.display().to_string());
+        // Regex mode: the pattern is a regular expression.
+        let args = json::parse(&format!(
+            "{{\"pattern\":\"fn \\\\w+\\\\(\\\\)\",\"dir\":{dir_json},\"regex\":true}}"
+        ))
+        .unwrap();
+        let out = server.tool_grep(&args).unwrap();
+        assert!(out.contains("fn alpha()"), "{out}");
+        assert!(out.contains("fn beta()"), "{out}");
+        assert!(!out.contains("plain text"), "{out}");
+        // Default stays literal: the same pattern finds nothing.
+        let args = json::parse(&format!(
+            "{{\"pattern\":\"fn \\\\w+\\\\(\\\\)\",\"dir\":{dir_json}}}"
+        ))
+        .unwrap();
+        assert_eq!(server.tool_grep(&args).unwrap(), "");
+        // Case-insensitive regex.
+        let args = json::parse(&format!(
+            "{{\"pattern\":\"PLAIN\",\"dir\":{dir_json},\"regex\":true,\"case_insensitive\":true}}"
+        ))
+        .unwrap();
+        assert!(server.tool_grep(&args).unwrap().contains("plain text"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn grep_invalid_regex_is_a_plain_error_not_a_panic() {
+        let server = Server::new(rs_source::resolve_layers(None), MediaConfig::default());
+        let args = json::parse("{\"pattern\":\"(unclosed\",\"regex\":true}").unwrap();
+        let err = server.tool_grep(&args).unwrap_err();
+        assert!(err.contains("not a valid regular expression"), "{err}");
+    }
+
+    #[test]
+    fn diagnostics_detection_follows_markers_and_extensions() {
+        let dir = scratch_dir("diagnostics-detect");
+        std::fs::write(dir.join("Cargo.toml"), "[package]\n").unwrap();
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        // A Rust file under a Cargo.toml detects cargo check, when
+        // cargo is installed (it is wherever this test suite builds).
+        if crate::platform::find_on_path("cargo").is_some() {
+            let diag = detect_diagnostics(&src.join("lib.rs")).expect("cargo project");
+            assert_eq!(diag.label, "cargo check");
+            assert_eq!(diag.dir, dir);
+        }
+        // Non-source files never trigger a checker.
+        assert!(detect_diagnostics(&dir.join("README.md")).is_none());
+        // A Python file with no pyproject.toml nearby detects nothing.
+        assert!(detect_diagnostics(&dir.join("tool.py")).is_none());
+        // Disabled or undetected diagnostics append nothing.
+        assert_eq!(diagnostics_summary(&[src.join("lib.rs")], false), "");
+        assert_eq!(diagnostics_summary(&[dir.join("README.md")], true), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diagnostics_format_is_short_and_capped() {
+        assert_eq!(
+            format_diagnostics("cargo check", true, ""),
+            "\ndiagnostics (cargo check): 0 errors"
+        );
+        let mut many = String::new();
+        for i in 0..15 {
+            many.push_str(&format!("src/lib.rs:{i}:1: error[E0001]: broken {i}\n"));
+        }
+        let out = format_diagnostics("cargo check", false, &many);
+        assert!(out.contains("errors found"), "{out}");
+        assert!(out.contains("... (5 more lines)"), "{out}");
+        assert_eq!(out.trim_start().lines().count(), 12, "{out}");
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
