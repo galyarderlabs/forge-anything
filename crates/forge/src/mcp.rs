@@ -1630,11 +1630,29 @@ impl Server {
         let new = arg_str(args, "new").ok_or("skill-patch needs a 'new' argument (string)")?;
         validate_skill_slug(&name)?;
         let rel = Path::new(&name).join("SKILL.md");
-        let Some(file) = self.layers.find_kind_file("skills", &rel) else {
+        let Some(found) = self.layers.find_kind_file("skills", &rel) else {
             return Err(format!(
                 "skill '{name}' not found in any of: {}. Use list_skills to see the available skills.",
                 self.layer_dirs_desc("skills")
             ));
+        };
+        // The bundle layer is an extracted cache: never write there.
+        // Shadow the skill into the write layer and patch the copy.
+        let in_bundle = self
+            .layers
+            .bundle
+            .as_ref()
+            .is_some_and(|bundle| found.starts_with(bundle));
+        let file = if in_bundle {
+            let dir = self.skill_write_dir().join(&name);
+            fs::create_dir_all(&dir)
+                .map_err(|e| format!("cannot create '{}': {e}", dir.display()))?;
+            let copy = dir.join("SKILL.md");
+            fs::copy(&found, &copy)
+                .map_err(|e| format!("cannot copy '{}': {e}", found.display()))?;
+            copy
+        } else {
+            found
         };
         let text = fs::read_to_string(&file)
             .map_err(|e| format!("cannot read '{}': {e}", file.display()))?;
@@ -1647,9 +1665,9 @@ impl Server {
         }
         let out = text.replacen(&old, &new, 1);
         let (fm_name, fm_desc) = parse_frontmatter(&out);
-        if fm_name.is_none() || fm_desc.is_none() {
+        if fm_name.as_deref() != Some(name.as_str()) || fm_desc.is_none() {
             return Err(
-                "skill-patch refused: the result would lose its frontmatter name or description"
+                "skill-patch refused: the result must keep its frontmatter name equal to the skill slug and keep a description"
                     .to_string(),
             );
         }
@@ -1701,9 +1719,11 @@ impl Server {
                     (Some(c), None) => {
                         parse_cron(c)?;
                     }
-                    (None, Some(m)) if m >= 1 => {}
+                    (None, Some(m)) if (1..=525_600).contains(&m) => {}
                     (None, Some(_)) => {
-                        return Err("interval_minutes must be at least 1".to_string());
+                        return Err(
+                            "interval_minutes must be between 1 and 525600 (one year)".to_string()
+                        );
                     }
                     _ => {
                         return Err(
@@ -8919,7 +8939,7 @@ fn job_due(job: &ScheduledJob, now: i64) -> bool {
     if let Some(minutes) = job.interval_minutes {
         return match job.last_run_epoch {
             None => true,
-            Some(last) => now - last >= minutes * 60,
+            Some(last) => now - last >= minutes.saturating_mul(60),
         };
     }
     let Some(expr) = &job.cron else {
@@ -8979,6 +8999,22 @@ fn run_scheduled_job(job: &ScheduledJob, policy: &crate::security::Policy) -> St
             Ok(c) => c,
             Err(e) => return format!("cannot run shell: {e}"),
         };
+        // Drain both pipes on threads while waiting, so output past
+        // the pipe buffer cannot deadlock the job until the timeout.
+        let out_thread = child.stdout.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut buf = String::new();
+                let _ = pipe.read_to_string(&mut buf);
+                buf
+            })
+        });
+        let err_thread = child.stderr.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut buf = String::new();
+                let _ = pipe.read_to_string(&mut buf);
+                buf
+            })
+        });
         let start = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -8994,7 +9030,8 @@ fn run_scheduled_job(job: &ScheduledJob, policy: &crate::security::Policy) -> St
                 Err(e) => return format!("shell wait failed: {e}"),
             }
         };
-        let (stdout, stderr) = drain_child(&mut child);
+        let stdout = out_thread.and_then(|t| t.join().ok()).unwrap_or_default();
+        let stderr = err_thread.and_then(|t| t.join().ok()).unwrap_or_default();
         return format_shell_result(status.code(), &stdout, &stderr);
     }
     if let Some(checklist) = &job.checklist {
@@ -9057,7 +9094,17 @@ fn spawn_scheduler(forge_home: &Path, policy: &crate::security::Policy) {
                 }
             }
             if changed {
-                let _ = save_schedules(&store, &jobs);
+                // Reload before saving so a create/remove that landed
+                // while jobs ran is not clobbered by the stale list;
+                // only the last-run stamps carry over, by name.
+                if let Ok(mut fresh) = load_schedules(&store) {
+                    for job in fresh.iter_mut() {
+                        if let Some(ran) = jobs.iter().find(|j| j.name == job.name) {
+                            job.last_run_epoch = ran.last_run_epoch;
+                        }
+                    }
+                    let _ = save_schedules(&store, &fresh);
+                }
             }
         }
     });
