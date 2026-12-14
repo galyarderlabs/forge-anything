@@ -2,7 +2,7 @@
 
 ![Forge Anything](docs/assets/social-preview.png)
 
-Bring your own chatbot. Forge turns it into an Agent OS.
+Forge anything with AI agents.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/galyarderlabs/forge-anything.svg)](https://github.com/galyarderlabs/forge-anything)
@@ -16,7 +16,7 @@ Bring your own chatbot. Forge turns it into an Agent OS.
 [![MCP](https://img.shields.io/badge/MCP-2025--06--18-blue.svg)](docs/INTEGRATION.md)
 [![Sponsor](https://img.shields.io/badge/sponsor-support-ff69b4?logo=githubsponsors)](https://github.com/sponsors/galyarderlabs)
 
-A regular chatbot (Claude, Gemini, ChatGPT, OpenWebUI) is smart but stuck: no files, no shell, no browser, no memory, no way to ship. Forge Anything is the MCP layer that fixes that. One local binary gives the chatbot 64 tools that do real work, the skills to use them right, agents with judgment, and a scaffold to start clean. It is not a kanban board, a prompt pack, or another AI agent. It is the operating layer under the chatbot you already use.
+Using an AI agent shouldn't be just generating code, and the agent shouldn't be confused. Forge Anything is the whole system around the agent: skills that say how each job is done, agents that do the work with judgment, commands that start it, a scaffold to start clean, a CLI that builds and checks, and an MCP server with 64 tools that carries all of it to any harness, or even a regular chatbot. It is not a kanban board, a prompt pack, or another AI agent. This is the right way to work: rules and a workflow, simple as that, in your company, and in your life.
 
 </div>
 
@@ -61,12 +61,6 @@ The tools it carries, the ones that matter most:
 The full list of 64 tools is in [docs/MCP.md](docs/MCP.md). To serve it on the internet, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 The full workflow, with the goal-to-ship phases in detail, is in [WORKFLOW.md](WORKFLOW.md). The harness plugins are in [docs/INTEGRATION.md](docs/INTEGRATION.md).
-
-## Free, and how it earns
-
-Forge Anything is free and open source, forever. That is the design, not a trial: the engine is the distribution and the proof that the system works, on your machine, with your data staying yours.
-
-The commercial layer is [Niyatna](https://niyatna.com): managed, per-company deployments built on the same open `agentcompanies/v1` packages Forge imports. Forge proves the standard in the open; Niyatna sells running it for a company. Nothing in Forge is locked behind that. If you only ever use Forge, you have the whole engine.
 
 ## How it compares
 

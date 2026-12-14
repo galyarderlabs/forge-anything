@@ -1,6 +1,6 @@
 # Forge Anything: Roadmap
 
-Bring your own chatbot. Forge turns it into an Agent OS.
+Forge anything with AI agents.
 
 Using an AI agent should not be just generating code, and the agent should
 not be confused. Forge Anything gives the agent the right rules and the
@@ -51,11 +51,6 @@ What ships today:
   CodeQL run on pushes to main.
 
 ## Next: four pillars
-
-Forge is free and open source forever; it is the distribution and the
-proof. The commercial layer is Niyatna, managed per-company deployments
-on the same `agentcompanies/v1` standard. Omnichannel gateways belong
-there, not here.
 
 The next work, in order:
 
