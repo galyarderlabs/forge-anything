@@ -3412,10 +3412,11 @@ impl Server {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
             let mut last_state = String::new();
             let mut last_url = String::new();
+            let mut saw_loading = false;
             loop {
                 // Evaluate can fail mid-navigation (context replaced);
                 // that is a retry, not a failure, until the deadline.
-                if let Ok(result) = bidi_call(
+                let evaluated = bidi_call(
                     &ws,
                     &next_id,
                     "script.evaluate",
@@ -3433,8 +3434,8 @@ impl Server {
                         ("awaitPromise", Json::Bool(true)),
                     ]),
                 )
-                .await
-                {
+                .await;
+                if let Ok(result) = evaluated {
                     if let Some(text) = result
                         .get("result")
                         .and_then(|r| r.get("value"))
@@ -3454,11 +3455,19 @@ impl Server {
                         }
                     }
                 }
-                if firefox_ready(&wait_owned, &last_state) {
+                if last_state == "loading" {
+                    saw_loading = true;
+                }
+                // Accept when on the target host, or when this
+                // navigation was seen loading and landed elsewhere
+                // (cross-host redirect). A reused session's previous
+                // page is neither.
+                let committed = firefox_on_target(&url_owned, &last_url) || saw_loading;
+                if firefox_ready(&wait_owned, &last_state) && committed {
                     return Ok::<(), String>(());
                 }
                 if tokio::time::Instant::now() >= deadline {
-                    if firefox_loaded_enough(&last_state, &last_url) {
+                    if firefox_loaded_enough(&last_state, &last_url) && committed {
                         return Ok::<(), String>(());
                     }
                     return Err(format!(
@@ -6086,6 +6095,24 @@ fn firefox_ready(wait_until: &str, ready_state: &str) -> bool {
 /// report success instead of a timeout: interactive or complete on
 /// a real http(s) URL. A page still `loading`, or still on
 /// about:blank, is a genuine timeout.
+/// Whether the page URL is on the navigation target's host, so a
+/// reused session cannot report the previous page's readyState as
+/// the new navigation. Same-host redirects pass; cross-host
+/// redirects fall through to the deadline check, which also
+/// requires this, so they report a timeout naming both URLs.
+fn firefox_on_target(target_url: &str, current_url: &str) -> bool {
+    fn host(url: &str) -> &str {
+        url.split("://")
+            .nth(1)
+            .unwrap_or("")
+            .split(['/', ':', '?', '#'])
+            .next()
+            .unwrap_or("")
+    }
+    let target = host(target_url);
+    !target.is_empty() && host(current_url).eq_ignore_ascii_case(target)
+}
+
 fn firefox_loaded_enough(ready_state: &str, current_url: &str) -> bool {
     matches!(ready_state, "interactive" | "complete")
         && (current_url.starts_with("http://") || current_url.starts_with("https://"))
@@ -6466,7 +6493,17 @@ fn project_declares(project: &Path, package: &str) -> bool {
     let Ok(text) = fs::read_to_string(project.join("package.json")) else {
         return false;
     };
-    text.contains(&format!("\"{package}\""))
+    let Ok(parsed) = json::parse(&text) else {
+        return false;
+    };
+    ["dependencies", "devDependencies", "peerDependencies"]
+        .iter()
+        .any(|section| {
+            parsed
+                .get(section)
+                .and_then(|deps| deps.get(package))
+                .is_some()
+        })
 }
 
 /// The engine CLI argv prefix for one engine in one project: the
