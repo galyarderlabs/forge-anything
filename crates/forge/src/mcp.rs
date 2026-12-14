@@ -1535,6 +1535,33 @@ impl Server {
         Ok(())
     }
 
+    /// Post-write diagnostics, gated like execution: a checker runs
+    /// project code (cargo build scripts, a project tsc shim), so it
+    /// only runs when the policy allows `shell`. An ask/deny shell
+    /// policy skips diagnostics with a note instead of smuggling
+    /// execution past the gate the operator set.
+    fn diagnostics_for(&self, files: &[PathBuf], args: &Json) -> String {
+        if !arg_bool(args, "diagnostics").unwrap_or(true) {
+            return String::new();
+        }
+        match self.security.policy.verdict("shell") {
+            crate::security::Verdict::Allow => diagnostics_summary(files, true),
+            verdict => {
+                if files.iter().any(|f| detect_diagnostics(f).is_some()) {
+                    let gate = match verdict {
+                        crate::security::Verdict::Ask => "ask",
+                        _ => "deny",
+                    };
+                    format!(
+                        "\ndiagnostics skipped: shell is {gate}-gated by policy, and a checker would execute project code"
+                    )
+                } else {
+                    String::new()
+                }
+            }
+        }
+    }
+
     /// `write`: create or replace a file with the given text. Parent
     /// directories are created when missing.
     fn tool_write(&self, args: &Json) -> Result<String, String> {
@@ -1549,10 +1576,7 @@ impl Server {
         self.snapshot_before("write", &full)?;
         fs::write(&full, &content)
             .map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
-        let diag = diagnostics_summary(
-            std::slice::from_ref(&full),
-            arg_bool(args, "diagnostics").unwrap_or(true),
-        );
+        let diag = self.diagnostics_for(std::slice::from_ref(&full), args);
         Ok(format!(
             "wrote {} bytes to '{}'{diag}",
             content.len(),
@@ -1586,10 +1610,7 @@ impl Server {
         let out = text.replacen(&old, &new, 1);
         self.snapshot_before("edit", &full)?;
         fs::write(&full, &out).map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
-        let diag = diagnostics_summary(
-            std::slice::from_ref(&full),
-            arg_bool(args, "diagnostics").unwrap_or(true),
-        );
+        let diag = self.diagnostics_for(std::slice::from_ref(&full), args);
         Ok(format!("edited '{}'{diag}", full.display()))
     }
 
@@ -1639,7 +1660,7 @@ impl Server {
             fs::write(full, out).map_err(|e| format!("cannot write '{}': {e}", full.display()))?;
         }
         let files: Vec<PathBuf> = pending.iter().map(|(full, _)| full.clone()).collect();
-        let diag = diagnostics_summary(&files, arg_bool(args, "diagnostics").unwrap_or(true));
+        let diag = self.diagnostics_for(&files, args);
         Ok(format!("patched {} file(s){diag}", pending.len()))
     }
 
@@ -8039,7 +8060,12 @@ fn format_diagnostics(label: &str, success: bool, output: &str) -> String {
     let error_lines: Vec<&str> = lines
         .iter()
         .copied()
-        .filter(|l| l.to_ascii_lowercase().contains("error"))
+        .filter(|l| {
+            let lower = l.to_ascii_lowercase();
+            // Ruff ends with a "Found N errors." summary; keeping it
+            // would hide the violation lines above it.
+            lower.contains("error") && !lower.starts_with("found ")
+        })
         .collect();
     let shown: &[&str] = if error_lines.is_empty() {
         &lines
@@ -8066,23 +8092,46 @@ fn diagnostics_summary(files: &[PathBuf], enabled: bool) -> String {
     if !enabled {
         return String::new();
     }
-    let mut seen: Vec<(&'static str, PathBuf)> = Vec::new();
-    let mut out = String::new();
+    // Collect one run per project; ruff is per-file, so its files
+    // batch into a single run instead of linting only the first.
+    let mut runs: Vec<Diagnostic> = Vec::new();
     for file in files {
-        if seen.len() >= 3 {
-            break;
-        }
         let Some(diag) = detect_diagnostics(file) else {
             continue;
         };
-        if seen.contains(&(diag.label, diag.dir.clone())) {
+        if let Some(existing) = runs
+            .iter_mut()
+            .find(|r| r.label == diag.label && r.dir == diag.dir)
+        {
+            if diag.label == "ruff check" {
+                existing.args.extend(diag.args.into_iter().skip(1));
+            }
             continue;
         }
-        seen.push((diag.label, diag.dir.clone()));
+        if runs.len() >= 3 {
+            break;
+        }
+        runs.push(diag);
+    }
+    // One overall budget across projects: the serve loop is
+    // single-threaded, so three 60s checkers must not stack into a
+    // three-minute tool call the client times out on.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut out = String::new();
+    for diag in runs {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining < Duration::from_secs(2) {
+            out.push_str(&format!(
+                "\ndiagnostics ({}): skipped, time budget spent (the write itself succeeded)",
+                diag.label
+            ));
+            continue;
+        }
+        let timeout = diag.timeout_secs.min(remaining.as_secs().max(1));
         let mut argv: Vec<String> = vec![diag.program.display().to_string()];
         argv.extend(diag.args.iter().cloned());
         let argv_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let (success, output) = run_capture_in(&argv_refs, Some(&diag.dir), diag.timeout_secs);
+        let (success, output) = run_capture_in(&argv_refs, Some(&diag.dir), timeout);
         out.push_str(&format_diagnostics(diag.label, success, &output));
     }
     out
@@ -8099,6 +8148,14 @@ fn run_capture(argv: &[&str], secs: u64) -> (bool, String) {
 fn run_capture_in(argv: &[&str], dir: Option<&Path>, secs: u64) -> (bool, String) {
     let mut command = std::process::Command::new(argv[0]);
     command.args(&argv[1..]);
+    // Own process group on Unix, so a timeout kills the whole tree
+    // (cargo/go spawn children that inherit the pipes and would
+    // otherwise outlive the timeout and block the waiter thread).
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
@@ -8129,14 +8186,15 @@ fn run_capture_in(argv: &[&str], dir: Option<&Path>, secs: u64) -> (bool, String
         Err(_) => {
             #[cfg(unix)]
             {
+                // Negative pid: the whole process group.
                 let _ = std::process::Command::new("kill")
-                    .args(["-9", &pid.to_string()])
+                    .args(["-9", &format!("-{pid}")])
                     .status();
             }
             #[cfg(windows)]
             {
                 let _ = std::process::Command::new("taskkill")
-                    .args(["/PID", &pid.to_string(), "/F"])
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
                     .status();
             }
             // Reap the waiter thread so a timeout does not leak it.
@@ -8926,6 +8984,11 @@ mod tests {
         assert!(out.contains("errors found"), "{out}");
         assert!(out.contains("... (5 more lines)"), "{out}");
         assert_eq!(out.trim_start().lines().count(), 12, "{out}");
+        // Ruff violations carry no "error" word; the summary line
+        // must not hide the violation locations.
+        let ruff = "tool.py:1:8: F401 `os` imported but unused\nFound 1 error.\n";
+        let out = format_diagnostics("ruff check", false, ruff);
+        assert!(out.contains("F401"), "{out}");
     }
 
     #[cfg(target_os = "linux")]

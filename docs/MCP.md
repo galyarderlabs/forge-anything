@@ -243,6 +243,10 @@ The checker runs only when it is installed, with a timeout (60
 seconds, 30 for ruff). No marker, no checker, or a non-source file
 means no extra text. Diagnostics never fail the write itself.
 Pass `diagnostics: false` to `write`, `edit`, or `patch` to skip.
+A checker executes project code (cargo build scripts, a project
+`tsc` shim), so diagnostics only run when the policy allows
+`shell`; an ask/deny shell policy skips them with a note. All
+projects in one call share a 60-second budget.
 
 ### Web and media (OpenCode set)
 
