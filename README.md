@@ -30,12 +30,14 @@ It covers the whole company and life, not just code: product, growth, security, 
 
 ## How it works
 
-One flow, five stages:
+> intention > story > goals > dream > hope
 
-1. **Ideas**: turn a spark into something worth doing, a product, a service, a piece of content, a system for your own life.
-2. **Goal**: say what you want, in plain words. The work gets a plan, with the rules and the workflow that fit it.
-3. **Ship**: the agent plans it, builds it, checks every claim against evidence, and puts it in front of people. Distribution is where the build loop ends, not a draft in a folder.
-4. **Earn**: price it, sell it, collect it. Work that cannot earn is a hobby; the flow treats income as a stage, not an afterthought.
+One flow, five stages, executing that chain:
+
+1. **Ideas**: the intention enters. Turn it into something worth doing, a product, a service, a piece of content, a system for your own life.
+2. **Goal**: the ambition made checkable. Say what you want, in plain words; the work gets a plan, with the rules and the workflow that fit it.
+3. **Ship**: the cold middle starts. The agent plans it, builds it, checks every claim against evidence, and puts it in front of people. Distribution is where the build loop ends, not a draft in a folder.
+4. **Earn**: price it, sell it, collect it. Work that cannot earn is a hobby; income is a stage, not an afterthought.
 5. **Give back**: return what you earned, in whatever form fits (skills, content, tools, time, money), so the next person has hope to start and the next cycle starts at Ideas.
 
 The same flow runs a company operation and a personal life. Engineering is one department of seventeen, not the whole point.
