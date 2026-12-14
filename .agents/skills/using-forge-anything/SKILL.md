@@ -145,7 +145,7 @@ Instructions say WHAT, not HOW. "Add X" or "Fix Y" doesn't mean skip workflows.
 
 ## The Forge Mark
 
-This skill carries the Forge value in its substance: no AI slop, flow ideas to give back, everything evidence-based, output as changes. Ship means a skill invoked before the response and work routed to the right stage, not a reply that skips the check. Update the forge-ceo memory with the skills used and the routing decisions that held so the next session starts from what is proven.
+This skill carries the Forge value in its substance: no AI slop, flow ideas to give back (intention > story > goals > dream > hope), everything evidence-based, output as changes. Ship means a skill invoked before the response and work routed to the right stage, not a reply that skips the check. Update the forge-ceo memory with the skills used and the routing decisions that held so the next session starts from what is proven.
 
 ---
  2026 Galyarder Labs. Forge Anything.
