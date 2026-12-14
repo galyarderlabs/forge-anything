@@ -40,7 +40,7 @@ for any user through their own Cloudflare account; see
    forge-anything --version
    ```
 
-   It prints `Forge Anything v4.13.0` (or newer).
+   It prints `Forge Anything v4.19.14` (or newer).
 
 ## Run it, step by step
 
@@ -265,7 +265,7 @@ on top of that set.
 | `memory-snapshot` | The frozen curated memory for this session: project `MEMORY.md`, user `USER.md`, and one agent's `MEMORY.md` with `agent`. Rendered once, then identical all session. |
 | `memory-reflect` | Reflect a source (`session` or a file path) into deterministic memory proposals. Dry run by default; `apply` writes new and merge through the `memory` semantics, conflicts never apply. Needs `source`. |
 | `memory` | The only write path for curated memory: add, patch, or remove one entry in the project `MEMORY.md` (target `memory`, default), an agent's `MEMORY.md` (target `memory` with `file` <slug>), or the user-scope `USER.md` (target `user`). An entry is one bullet line. Add rejects an exact duplicate and errors when the file budget is exceeded (project 32,000 chars, agent 16,000, user 8,000); patch and remove match one entry by a unique substring. Needs `target`, `action`. |
-| `browser-open` | Open an http(s) URL in the browser (a system Chrome/Chromium/Brave over CDP, or Firefox over WebDriver BiDi when no Chromium-family binary exists; headless by default). One browser, one page per server process; a new call reuses the page when the headless setting matches. Needs `url`. |
+| `browser-open` | Open an http(s) URL in the browser (a system Chrome/Chromium/Brave over CDP, or Firefox over WebDriver BiDi when no Chromium-family binary exists; a visible window on a machine with a screen, headless on servers or when `headless=true`; the profile persists under the workdir so a login done once survives). One browser, one page per server process; a new call reuses the page when the headless setting matches. Needs `url`. |
 | `browser-click` | Click the element matching a CSS selector, or `text=...` for the deepest element whose visible text contains it. Needs `selector`. |
 | `browser-type` | Type text into the element matching a CSS selector (or `text=...`); clears the field first unless `clear` is false, presses Enter after typing when `press_enter` is true. Needs `selector`, `text`. |
 | `browser-read` | Read the open page's visible text (not raw HTML), with its title and URL. `selector` defaults to `body`. |

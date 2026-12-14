@@ -12,7 +12,7 @@ thread.
 
 ## Where it is now
 
-Forge Anything is at version 4.4.0. The repo is
+Forge Anything is at version 4.19.14. The repo is
 `galyarderlabs/forge-anything`, licensed GPL-3.0-or-later.
 
 The repo currently holds 181 individual skills (0 bundles), 54 agents, and 30 commands. That is
@@ -50,12 +50,33 @@ What ships today:
 - **CI.** Smoke test, Rust (fmt, clippy, build, test), repo hygiene, and
   CodeQL run on pushes to main.
 
+## Next: four pillars
+
+The next work, in order:
+
+1. **Inline post-write diagnostics.** `write`, `edit`, and `patch`
+   detect the project toolchain and attach compiler or linter errors to
+   the tool response, so a chatbot verifies its own edit in the same
+   round trip.
+2. **Regex search.** `grep` grows from literal substring to regular
+   expressions with case and context options.
+3. **Skill self-authoring.** `skill-create` and `skill-patch` let the
+   agent save a proven workflow as a SKILL.md, with structure
+   validation, instead of relearning it every session.
+4. **Cron and heartbeat.** A local scheduler in the server runs
+   periodic checks in the background, so the agent works between chat
+   turns without an omnichannel gateway.
+
+Heavier candidates (tree-sitter AST editing, prompt-injection taint
+tracking, isolated subagent spawner, multi-file checkpoints) wait
+behind usage evidence from `session-search` and `mcp-events`.
+
 What is not there yet:
 
 - **No docs site.** The old docs site was removed; the old site URL is
   404. The docs live in `docs/` in the repo. A plain landing page is
   live at `landing/index.html`, linked from the README.
-- **CHANGELOG.md now covers through 4.4.0.** The full `[3.0.2]`
+- **CHANGELOG.md now covers through 4.19.14.** The full `[3.0.2]`
   entry was written 29 Nov 2026 (rebrand, license change, Rust scaffold and
   CLI, plugin surface, Hermes hook, integrations removal, distribution
   plus MCP build). The `[3.1.0]` entry covers the 32-tool MCP, the
@@ -63,39 +84,56 @@ What is not there yet:
   end-to-end example, and the landing page. The `[4.4.0]` entry covers the automatic deploy and the self-generated token. The `[3.0.0]` entry is still the thin one from
   23 Nov 2026.
 
-## Now
+## Known weaknesses
 
-- **Verify the three install references that are not yet proven against
-  a live install.** OMP: whether the install ref wants the short name
-  `forge-anything` or the scoped name `@galyarderlabs/forge-anything`.
-  Copilot CLI: whether the marketplace name matches Claude Code.
-  Cursor: whether `forge-anything` is listed in the Cursor plugin
-  marketplace.
+An honest audit of where the system stands, and what holds it back:
 
-## Next
-
-- **Skills curation, long term.** Bring the full set down to essential
-  only, after everything is tidy. The scaffold ships no curated set; the
-  library is the work. The standard was the Essential Skill Registry (v20 research input); its docs were removed once curation finished.
-- **CHANGELOG and release notes for 3.1.0.** The `[3.1.0]`
-  entry is written (29 Nov 2026). Release notes for the tag come from
-  the changelog entry: 0 merge commits since v3.0.0 leave
-  `--generate-notes` empty.
-- **Open issues.** #205 (a worked end-to-end mission example) and #19
-  (listing in awesome-codex-plugins) are both done 29 Nov 2026: the
-  example is in `docs/end-to-end-example.md` and the listing is PR
-  #818, open. #206 and #207 closed 25 Nov 2026.
-- **Open items.** The full list of everything not done yet, in one
-  place: `docs/open-items.md`.
+- **Reactive.** Everything runs when a chat turn calls it. There is no
+  scheduler, heartbeat, or file watcher yet, so nothing works between
+  turns. The cron and heartbeat pillar above closes this.
+- **Code intelligence is text-based.** `lsp` is grep over the code,
+  not a language server. `grep` is literal substring only. `edit`
+  needs an exact text match, so an indentation difference fails the
+  edit and burns a turn. Regex search comes first; tree-sitter AST
+  editing waits behind evidence that edit failures stay high.
+- **No automatic verification after a write.** `write`, `edit`, and
+  `patch` do not run the project compiler or linter. A chatbot with
+  no external control loop forgets to check, and errors pile up
+  silently. Post-write diagnostics closes this.
+- **Subagent is a static resolver.** It reads an agent's SOUL and
+  memory into the main context; it does not run an isolated worker.
+  An isolated spawner waits behind evidence that context runs out
+  before tasks finish.
+- **Skills are read-only.** The agent can list, search, and read
+  skills but cannot write or fix one after solving a hard problem.
+  Skill self-authoring closes this.
+- **Two background process systems.** `shell` with async plus
+  `task-status`, and `start-job` plus `get-job-output`, overlap, and
+  neither can wait for a readiness pattern or an open port. A unified
+  runner with deterministic wait conditions is the fix, after the
+  four pillars.
+- **Output shaping is blunt.** `read` and `shell` truncate by hard
+  character and line limits, which can cut the one error line that
+  matters. Structure-aware truncation (symbol outline, error summary
+  plus tail) is the fix.
+- **No concurrency guard.** Parallel workers and background jobs can
+  write the same file with no advisory lock. Locking arrives with the
+  isolated spawner, not before.
+- **Web-to-shell surface.** Reading an untrusted page and then running
+  shell is an indirect prompt injection path. Taint tracking waits
+  behind evidence of that pattern in real use; policy and approvals
+  cover it for now.
+- **Firefox navigation timeout.** `browser-open` on Firefox can report
+  a 30 second timeout after the page already loaded. Known defect,
+  fix pending.
 
 ## Later
 
-- **The MCP tool set is built.** The MCP today has 64 tools: the Forge
-  7, the OpenCode 24, plus `lsp`, `plan`, `execute`, `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`,
-  `memory-search`, `memory-retain`, `memory`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `security`, and the six browser tools
-  (`browser-open`, `browser-click`, `browser-type`, `browser-read`,
-   `browser-screenshot`, `browser-close`), and the three ArtCraft bridge tools (`artcraft-open`, `artcraft-call`, `artcraft-list`).
-  The MCP company import tool shipped in 4.5.0; the company list/read tools shipped in 4.6.0. The HTTP transport plus auth question was authorized and built 1 Dec 2026: HTTP transport plus deploy in 4.2.0, the OAuth shim in 4.3.0, fully automatic deploy in 4.4.0. The MCP is local-only by default; the operator opts into the network by deploying it.
+- **Skills curation, long term.** Bring the full set down to essential
+  only, after everything is tidy. The scaffold ships no curated set;
+  the library is the work.
+- **Open items.** The full list of everything not done yet, in one
+  place: `docs/open-items.md`.
 
 ## Not planned
 

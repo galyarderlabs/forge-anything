@@ -16,7 +16,7 @@ Forge anything with AI agents.
 [![MCP](https://img.shields.io/badge/MCP-2025--06--18-blue.svg)](docs/INTEGRATION.md)
 [![Sponsor](https://img.shields.io/badge/sponsor-support-ff69b4?logo=githubsponsors)](https://github.com/sponsors/galyarderlabs)
 
-Using an AI agent shouldn't be just generating code, and the agent shouldn't be confused. Forge Anything gives the agent tools that do the work, the skills to use them right, and a scaffold to start clean, so even a regular chatbot can add the MCP and forge anything. It is not a kanban board, a prompt pack, or another AI agent. This is the right way to work: rules and a workflow, simple as that, in your company, and in your life.
+Using an AI agent shouldn't be just generating code, and the agent shouldn't be confused. Forge Anything is the whole system around the agent: skills that say how each job is done, agents that do the work with judgment, commands that start it, a scaffold to start clean, a CLI that builds and checks, and an MCP server with the essential tools for an agentic company, or a personal assistant, that carries all of it to any harness, or even a regular chatbot. It is not a kanban board, a prompt pack, or another AI agent. This is the right way to work: rules and a workflow, simple as that, in your company, and in your life.
 
 </div>
 
@@ -24,7 +24,7 @@ Using an AI agent shouldn't be just generating code, and the agent shouldn't be 
 
 Left to itself, an AI agent takes the shortest path and stops at a draft. It has no rules for what comes after the code, no clean place to start, no way to reach the tools and people it needs, and no way to ship. It gets confused about what to do next, and the work ends at a draft, not at a shipped thing.
 
-Forge Anything is the whole system, not one piece: skills that say how each job is done, agents that do the work with judgment, and commands that start it. The rules and the workflow hold them together. The scaffold starts clean, the CLI builds, serves, and checks, the MCP carries it to any agent or chatbot, and the plugins put it in the harness the agent already uses. One system, from ideas to shipped work, earned from and given back, in the company and in life.
+Forge Anything is the whole system, not one piece: skills that say how each job is done, agents that do the work with judgment, and commands that start it. The rules and the workflow hold them together. The scaffold starts clean, the CLI builds, serves, and checks, the MCP carries it to any agent or chatbot, and the plugins put it in the harness the agent already uses. One system, from ideas to shipped work, earned from and given back, in the company and in life. It is the standard underneath the rest: the same foundation serves a company operation, a personal setup, or a plain chatbot that becomes agentic the moment it connects.
 
 It covers the whole company and life, not just code: product, growth, security, infrastructure, legal and finance, and knowledge, alongside engineering. The pieces fit together and give back closes the cycle, so the work ships instead of sitting as a draft.
 
@@ -55,8 +55,10 @@ The tools it carries, the ones that matter most:
 - **Forge**: `list_skills`, `read_skill`, `read_command`, `scaffold`, `company_import` — read the repo's own skills and commands, start a clean project, import a company package.
 - **Files and shell**: `read`, `write`, `edit`, `patch`, `glob`, `grep`, `file-diff`, `shell` — read, change, find, and run things in the project. `patch` applies several exact edits at once, and nothing is written if any of them fails.
 - **Work and agents**: `plan`, `execute`, `todo`, `subagent`, `question` — plan the work, run tool calls in order, track it, hand work to an agent, ask the operator when stuck.
+- **Browser and desktop**: `browser-open` opens a visible window on a machine with a screen (headless only on servers), with a persistent profile so a login done once survives. `computer-call` drives the real desktop through cua-driver on macOS, Windows, and Linux. `desktop-screenshot`, `clipboard`, `notify`, and `packages` cover the rest of the machine.
+- **Memory and safety**: `memory`, `memory-snapshot`, `session-search` keep curated memory and a searchable record of every tool call. `security` carries policy, approvals, and byte-exact undo.
 
-The full list of 64 tools is in [docs/MCP.md](docs/MCP.md). To serve it on the internet, see [docs/DEPLOY.md](docs/DEPLOY.md).
+The full tool list is in [docs/MCP.md](docs/MCP.md). To serve it on the internet, see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 The full workflow, with the goal-to-ship phases in detail, is in [WORKFLOW.md](WORKFLOW.md). The harness plugins are in [docs/INTEGRATION.md](docs/INTEGRATION.md).
 
@@ -104,7 +106,7 @@ Step by step, including local install and other tools, is in [docs/QUICK_START.m
 
 - [Quick start](docs/QUICK_START.md): install and first run
 - [CLI](docs/CLI.md): every subcommand, its flags, and what it does
-- [MCP server](docs/MCP.md): the 64 tools, install, and how to run it
+- [MCP server](docs/MCP.md): the tools, install, and how to run it
 - [Chatbot](docs/CHATBOT.md): connect any chatbot to the MCP, step by step
 - [Deploy](docs/DEPLOY.md): put the MCP server on the internet through Cloudflare Tunnel
 - [How it works](docs/how-it-works.md): the pieces and the flow, start to finish
