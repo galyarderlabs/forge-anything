@@ -30,13 +30,15 @@ It covers the whole company and life, not just code: product, growth, security, 
 
 ## How it works
 
-One flow, five stages:
+> intention > goal > shipped > earned > hopeback
 
-1. **Ideas**: turn a spark into something worth doing, a product, a service, a piece of content, a system for your own life.
-2. **Goal**: say what you want, in plain words. The work gets a plan, with the rules and the workflow that fit it.
-3. **Ship**: the agent plans it, builds it, checks every claim against evidence, and puts it in front of people. Distribution is where the build loop ends, not a draft in a folder.
-4. **Earn**: price it, sell it, collect it. Work that cannot earn is a hobby; the flow treats income as a stage, not an afterthought.
-5. **Give back**: return what you earned, in whatever form fits (skills, content, tools, time, money), so the next person has hope to start and the next cycle starts at Ideas.
+One flow, five stages, executing that chain:
+
+1. **Ideas**: an intention worth keeping enters, with the story of why it matters. It becomes something worth doing: a product, a service, a piece of content, a system for your own life.
+2. **Goal**: the ambition made checkable. Say what you want, in plain words, and what done looks like; the work gets a plan, with the rules and the workflow that fit it. A goal that serves no dream is just a task.
+3. **Ship**: the cold middle. The agent plans it, builds it, checks every claim against evidence, and puts it in front of people, with proof of what was intended, done, and verified. Distribution is where the build loop ends, not a draft in a folder.
+4. **Earn**: price it, sell it, collect it, reconcile it. Work that cannot earn is a hobby; income is a stage with real numbers, not a metaphor.
+5. **Give back**: return what you earned, in whatever form fits (skills, content, tools, time, money), so the next person has hope to start and the next cycle starts at Ideas. Hope is the output, not a slogan.
 
 The same flow runs a company operation and a personal life. Engineering is one department of seventeen, not the whole point.
 
