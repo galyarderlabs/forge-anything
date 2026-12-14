@@ -2,6 +2,13 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.1] - 2026-12-14
+
+### Added
+
+- **Unified process runner.** `start-job` takes deterministic readiness conditions: `wait_for_regex` (pattern in the job log), `wait_for_port` (TCP port open on localhost), and `settle_ms`, all of which must hold before the call returns ready, bounded by `wait_timeout` with fast-fail when the process exits first. `shell` async plus `task-status` stays working for compatibility.
+- **Structure-aware output shaping.** A partial `read` of a large file appends an outline of the headings and declarations outside the returned range. Large `shell` output keeps error and stack lines plus the tail instead of a blind head cut, with the full log saved to a session buffer file named in the result.
+
 ## [4.20.0] - 2026-12-14
 
 ### Added
