@@ -3,7 +3,7 @@
 The workflow turns ideas into reviewed, shipped, earned-from work, and back into values. The flow is Ideas, Goal, Ship, Earn, Give back; the goal-to-ship loop inside it is Goal, Plan, Build, Verify, Ship, and it ends at distribution. Coding is one
 surface; the workflow covers the whole company and life, not just code.
 
-> intention > story > goals > dream > hope
+> intention > goal > shipped > earned > hopeback
 
 Ideas receives the intention, goal makes the ambition checkable, ship and earn stay cold, give back returns the hope. Three gates may not be skipped: evidence, approval, and give back returning to ideas.
 

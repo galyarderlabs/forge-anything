@@ -30,7 +30,7 @@ It covers the whole company and life, not just code: product, growth, security, 
 
 ## How it works
 
-> intention > story > goals > dream > hope
+> intention > goal > shipped > earned > hopeback
 
 One flow, five stages, executing that chain:
 
