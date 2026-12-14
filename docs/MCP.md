@@ -214,14 +214,14 @@ on top of that set.
 
 | Tool | What it does |
 | --- | --- |
-| `read` | Read a file's text, optionally a line range (1-based offset, up to limit lines). Needs `path`. |
+| `read` | Read a file's text, optionally a line range (1-based offset, up to limit lines). A partial read of a large file appends an outline of the headings and declarations outside the returned range. Needs `path`. |
 | `write` | Create or replace a file with the given text (parent directories are created). After a source file lands, the project checker runs and its summary is appended (see Diagnostics below). Needs `path`, `content`. |
 | `edit` | Replace one exact string in a file (the old text must match exactly once). Post-write diagnostics as with `write`. Needs `path`, `old`, `new`. |
 | `patch` | Apply several exact-string edits at once (validated first; nothing is written if any fails). Post-write diagnostics once per touched project. Needs `edits`. |
 | `glob` | Find paths matching a glob pattern (`*`, `?`, `**`), relative to a directory. Needs `pattern`. |
 | `grep` | Search files for a literal string (substring), or a regular expression with `regex: true`. `case_insensitive` and `glob` narrow it. At most 200 matches. Needs `pattern`. |
 | `file-diff` | A line diff between two files (unified-style `-`/`+` lines). Files over 1000 lines are refused. Needs `a`, `b`. |
-| `shell` | Run a command through the local shell (`sh -c`). Sync by default; async returns a task id. Needs `command`. |
+| `shell` | Run a command through the local shell (`sh -c`). Sync by default; async returns a task id. Large output is shaped: error and stack lines plus the tail, with the full log saved to a session buffer file named in the result. Needs `command`. |
 | `session-interrupt` | Stop a running async shell task by id. Needs `task_id`. |
 
 ### Diagnostics
@@ -281,10 +281,26 @@ projects in one call share a 60-second budget.
 | `plan` | Write a plan file from a goal (`docs/plans/<name>.md` under the project the server runs inside, or `path` when given; the working directory when the server runs outside any project). Needs `goal`. |
 | `execute` | Run several tool calls in one request, in order (a nested `execute` is rejected). Needs `calls`. |
 | `task-status` | The state of an async shell task (running, or done with its exit code, stdout, and stderr). The companion to `shell` and `session-interrupt`. Needs `task_id`. |
-| `start-job` | Start a long-running shell command in the background and return a job id at once (non-blocking). Runs `<shell> -c <command>` (default shell `sh`), in `cwd` when given, with stdout and stderr written to a log file under the temp dir. Needs `command`. |
+| `start-job` | The unified process runner: start a long-running shell command in the background and return a job id. Runs `<shell> -c <command>` (default shell `sh`), in `cwd` when given, with stdout and stderr written to a log file under the temp dir. Optional readiness wait (below). Needs `command`. |
 | `get-job-output` | The status and recent output of a background job (read-only): its log tail while it runs and after it finishes. Needs `job_id`. |
 | `list-jobs` | List the background jobs (recent and running): one line per job with its id, status, label, command, elapsed seconds, and log path. |
 | `stop-job` | Stop a running background job by id (kills the shell process; its log stays readable with `get-job-output`). Needs `job_id`. |
+
+#### Unified process runner
+
+`start-job` is the one background path to reach for; `shell` with
+`async: true` plus `task-status` stays working for compatibility,
+but jobs keep a live log and take readiness conditions. With
+`wait_for_regex` (a pattern matched against the job log),
+`wait_for_port` (a TCP port accepting connections on 127.0.0.1),
+and `settle_ms` (a pause after the conditions hold), the call
+blocks until every given condition holds, then returns
+`wait: ready`. The wait is bounded by `wait_timeout` seconds
+(default 30, max 300): on timeout the job keeps running and the
+result says so, and a process that exits before the conditions
+hold fails fast with its exit code instead of burning the timeout.
+That is how a chatbot starts a dev server and knows it is actually
+up, without polling.
 | `memory-search` | Search the Forge memory corpus (project `MEMORY.md`, agent `MEMORY.md` files, department READMEs, then the user scope, then the built-in bundle) for a literal string. One matching line per result, as `path:line: text`. Needs `query`. |
 | `memory-snapshot` | The frozen curated memory for this session: project `MEMORY.md`, user `USER.md`, and one agent's `MEMORY.md` with `agent`. Rendered once, then identical all session. |
 | `memory-reflect` | Reflect a source (`session` or a file path) into deterministic memory proposals. Dry run by default; `apply` writes new and merge through the `memory` semantics, conflicts never apply. Needs `source`. |
