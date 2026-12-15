@@ -161,12 +161,13 @@ def _commands_file() -> str | None:
 
 
 def _agents_dir() -> str | None:
-    """Locate .agents/agents/ for either supported install layout.
+    """Locate the stock .agents/agents/ for either supported install layout.
 
     Same two layouts as _skills_dir: the plugin dir is the repo root in a
     git-clone install, or the plugin files sit flattened in the plugin dir
     root. Returns None when the tree is absent (an older checkout): /agent
-    is additive, so the plugin keeps working without it.
+    is additive, so the plugin keeps working without it. This is only the
+    last-resort layer; _agent_layers() puts the live layers first.
     """
     here = os.path.dirname(os.path.realpath(__file__))
     candidates = (
@@ -177,6 +178,78 @@ def _agents_dir() -> str | None:
         if os.path.isfile(os.path.join(cand, "forge-ceo", "SOUL.md")):
             return cand
     return None
+
+
+def _agent_layers(stock_dir: str | None) -> list[str]:
+    """Agent directories in the MCP server's resolution order.
+
+    Mirrors Layers::kind_dirs("agents") in forge-scaffold, which is where
+    the MCP `memory` tool writes an agent's MEMORY.md and where the
+    `subagent` tool resolves SOUL.md: the repo scope (nearest ancestor
+    of the cwd carrying .agents/ content; the home directory itself is
+    the user scope, never a repo), then the Forge workdir
+    ($FORGE_HOME/agents, default ~/forge-anything/agents), then the user
+    scope (~/.agents/agents), then the stock tree shipped with the
+    plugin. Reading only the stock tree was split-brain: its MEMORY.md
+    files are templates that never receive the MCP's writes.
+    """
+    home = os.path.expanduser("~")
+    layers: list[str] = []
+    current = os.path.realpath(os.getcwd())
+    while True:
+        if current != home and any(
+            os.path.isdir(os.path.join(current, ".agents", kind))
+            for kind in ("skills", "agents", "commands")
+        ):
+            repo_agents = os.path.join(current, ".agents", "agents")
+            if os.path.isdir(repo_agents):
+                layers.append(repo_agents)
+            break
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    forge_home = os.environ.get("FORGE_HOME", "").strip() or os.path.join(
+        home, "forge-anything"
+    )
+    layers.append(os.path.join(forge_home, "agents"))
+    layers.append(os.path.join(home, ".agents", "agents"))
+    if stock_dir is not None:
+        layers.append(stock_dir)
+    seen: set[str] = set()
+    unique = []
+    for layer in layers:
+        real = os.path.realpath(layer)
+        if real not in seen:
+            seen.add(real)
+            unique.append(layer)
+    return unique
+
+
+def _resolve_agent_dir(slug: str, stock_dir: str | None) -> str | None:
+    """First layer carrying <slug>/SOUL.md, MCP order; None if absent.
+
+    The slug must be a bare name, never a path, so /agent cannot escape
+    the agent directories — the same rule the MCP's clean_name applies.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", slug):
+        return None
+    for layer in _agent_layers(stock_dir):
+        if os.path.isfile(os.path.join(layer, slug, "SOUL.md")):
+            return os.path.join(layer, slug)
+    return None
+
+
+def _known_agent_slugs(stock_dir: str | None) -> list[str]:
+    """Every slug with a SOUL.md in any layer, sorted, deduplicated."""
+    slugs: set[str] = set()
+    for layer in _agent_layers(stock_dir):
+        if not os.path.isdir(layer):
+            continue
+        for name in os.listdir(layer):
+            if os.path.isfile(os.path.join(layer, name, "SOUL.md")):
+                slugs.add(name)
+    return sorted(slugs)
 
 
 def register(ctx):
@@ -229,20 +302,14 @@ def register(ctx):
     # delegation instruction and the model does the spawn, reading the
     # agent's soul + memory from the project agents/ folder.
     agents_dir = _agents_dir()
-    if agents_dir is not None:
+    if any(os.path.isdir(layer) for layer in _agent_layers(agents_dir)):
 
         def handle_agent(args, session_key=None, **kwargs):
             parts = (args or "").strip().split(None, 1)
             if not parts:
                 # Bare /agent is the discovery surface: a fresh user has
-                # no other way to learn the 54 slugs.
-                slugs = sorted(
-                    name
-                    for name in os.listdir(agents_dir)
-                    if os.path.isfile(
-                        os.path.join(agents_dir, name, "SOUL.md")
-                    )
-                )
+                # no other way to learn the slugs.
+                slugs = _known_agent_slugs(agents_dir)
                 lines = "\n".join(f"- {slug}" for slug in slugs)
                 return (
                     "Usage: /agent <slug> <goal> — delegate to a Forge "
@@ -256,10 +323,11 @@ def register(ctx):
                     "Usage: /agent <slug> <goal> — delegate to a Forge "
                     "agent as a subagent."
                 )
-            soul = os.path.join(agents_dir, slug, "SOUL.md")
-            memory = os.path.join(agents_dir, slug, "MEMORY.md")
-            if not os.path.isfile(soul):
+            agent_dir = _resolve_agent_dir(slug, agents_dir)
+            if agent_dir is None:
                 return f"No Forge agent named '{slug}'. Agents live in agents/."
+            soul = os.path.join(agent_dir, "SOUL.md")
+            memory = os.path.join(agent_dir, "MEMORY.md")
             text = (
                 f"Delegate to the {slug} Forge agent with delegate_task. "
                 f"First read {soul} and {memory}: the soul is the "
