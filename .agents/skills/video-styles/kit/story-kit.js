@@ -309,8 +309,8 @@
   // without them they are spread over the first 2.5 s of the beat by length. *word* in a line marks the emphasised word.
   let at0 = 0;
   STORY.beats.forEach((b, i) => {
-    b.index = i; b.d = b.seconds || STORY.beat; b.t = at0; at0 += b.d; b.text = b.line.replace(/\*/g, ''); if (b.words) return;
-    const raw = b.line.match(/\*[^*]+\*|\S+/g).flatMap((m) => (m[0] === '*' ? m.slice(1, -1).split(' ').map((w) => [w, true]) : [[m, false]])), total = raw.reduce((n, [w]) => n + w.length + 2, 0); let t = b.t + 0.25;
+    b.index = i; b.d = b.seconds || STORY.beat; b.t = at0; at0 += b.d; b.line ??= ''; b.text = b.line.replace(/\*/g, ''); if (b.words) return;
+    const raw = (b.line.match(/\*[^*]+\*|\S+/g) || []).flatMap((m) => (m[0] === '*' ? m.slice(1, -1).split(' ').map((w) => [w, true]) : [[m, false]])), total = raw.reduce((n, [w]) => n + w.length + 2, 0); let t = b.t + 0.25;
     b.words = raw.map(([word, key]) => { const d = (2.5 * (word.length + 2)) / total, w = { word, key, start: +t.toFixed(3), end: +(t + d).toFixed(3) }; t += d; return w; });
   });
   STORY.duration ??= at0; STORY.fps ??= 30; const M = STORY.marks;

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Render any deterministic HTML page to MP4 (and optionally GIF), one frame at a time. For the style packs use scripts/render-story.mjs.
+// Render any deterministic HTML page to MP4 (and optionally GIF), one frame at a time. For the style packs, point it at the project's template/index.html.
 //
-//   node scripts/render-video.mjs studies/voxel-hens/index.html --stills 0,3,6 --stills-dir stills      (look before you render)
-//   node scripts/render-video.mjs studies/voxel-hens/index.html --out studies/videos/voxel-hens.mp4
+//   node scripts/render-video.mjs template/index.html --stills 0,3,6 --stills-dir stills      (look before you render)
+//   node scripts/render-video.mjs template/index.html --out out/video.mp4
 //
 // The page must define    window.renderAt(t)    draws the moment t (seconds); may be async
 // and may set             window.__ready = true when its assets are loaded, window.__error = 'message' when it failed
