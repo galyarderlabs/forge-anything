@@ -91,13 +91,14 @@ for rel, extract in checks:
         if version != package_version:
             failed = True
 
-yaml_text = Path('.hermes-plugin/plugin.yaml').read_text()
-match = re.search(r'^version:\s*(.+)$', yaml_text, re.MULTILINE)
-yaml_version = match.group(1).strip() if match else None
-status = "OK" if yaml_version == package_version else "MISMATCH"
-print(f"  .hermes-plugin/plugin.yaml: {yaml_version} ({status})")
-if yaml_version != package_version:
-    failed = True
+for yaml_rel in ('.hermes-plugin/plugin.yaml', 'plugin.yaml'):
+    yaml_text = Path(yaml_rel).read_text()
+    match = re.search(r'^version:\s*(.+)$', yaml_text, re.MULTILINE)
+    yaml_version = match.group(1).strip() if match else None
+    status = "OK" if yaml_version == package_version else "MISMATCH"
+    print(f"  {yaml_rel}: {yaml_version} ({status})")
+    if yaml_version != package_version:
+        failed = True
 
 if failed:
     print(f"❌ Error: Manifest versions must all equal package.json v{package_version}.")

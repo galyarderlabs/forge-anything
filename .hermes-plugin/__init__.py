@@ -6,6 +6,13 @@ from pathlib import Path
 
 BOOTSTRAP_MARKER = "forge-anything:using-forge-anything bootstrap for hermes"
 
+# Forge command names that collide with Hermes built-ins. Hermes skips a
+# plugin command whose name a built-in already owns (verified on Hermes
+# v1.0.4, 15 Dec 2026: /plan and /review were silently dropped), so those
+# two register namespaced on Hermes only. Every other harness keeps the
+# plain names from rendered.json.
+HERMES_COMMAND_RENAMES = {"plan": "forge-plan", "review": "forge-review"}
+
 # Sessions whose bootstrap was compacted away and must be re-injected on
 # their next turn. Armed by the post_compaction hook, delivered by
 # pre_llm_call (see _on_compaction). An insertion-ordered dict, not a
@@ -197,7 +204,7 @@ def register(ctx):
         with open(commands_file, encoding="utf-8") as f:
             rendered = json.load(f)
         for command in rendered["commands"]:
-            name = command["name"]
+            name = HERMES_COMMAND_RENAMES.get(command["name"], command["name"])
             body = command["body"]
 
             def make_handler(body=body, name=name):

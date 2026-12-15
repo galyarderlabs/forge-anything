@@ -1,4 +1,5 @@
 import importlib
+import importlib.util
 import logging
 import os
 import sys
@@ -15,10 +16,18 @@ BOOTSTRAP_MARKER = "forge-anything:using-forge-anything bootstrap for hermes"
 
 
 def _load_plugin():
-    """Re-import plugin module fresh (resets the pending-reinjection set)."""
-    if "__init__" in sys.modules:
-        del sys.modules["__init__"]
-    return importlib.import_module("__init__")
+    """Load the plugin module fresh by path.
+
+    By path, not ``import __init__``: the repo root now carries its own
+    ``__init__.py`` (the Hermes entry shim), so the bare name is ambiguous
+    under pytest.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "forge_hermes_plugin", os.path.join(_PLUGIN_DIR, "__init__.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _fire_pre_llm(ctx, **kwargs):

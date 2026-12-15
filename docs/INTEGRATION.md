@@ -182,15 +182,17 @@ Install Forge Anything as a Hermes plugin from this repository:
 hermes plugins install galyarderlabs/forge-anything --enable
 ```
 
+**Security scan.** On current Hermes (v1.0.4, verified on a fresh profile) the install-time security scan returns a DANGEROUS verdict for this repository and blocks the install; `--force` does not override it. The findings are pattern matches on skill text that legitimately discusses things like `authorized_keys`, `AGENTS.md` persistence, and shell pipelines — the skills teach agents to work on real systems, so the vocabulary trips the scanner. If you have reviewed the repository and accept that, set `plugins.scan_on_install: false` in `~/.hermes/config.yaml` before installing. That disables the scan for every plugin install, not just this one, so turn it back on afterwards if you install other plugins.
+
 Restart any active Hermes sessions after installing. The plugin registers the skills with Hermes' native skill loader, registers every Forge command as a native Hermes slash command, and injects the `using-forge-anything` bootstrap on the first turn via the `pre_llm_call` hook. Agents run through the `/agent` command: bare `/agent` lists the Forge agents, and `/agent <slug> <goal>` spawns that Forge agent as a native subagent via `delegate_task`, reading its soul and memory from `.agents/agents/<slug>/`. A session that compacts over its first turn gets the bootstrap re-injected on the next turn (the `post_compaction` hook arms it, `pre_llm_call` delivers it); on a Hermes build that predates that hook, a compacted session still loses the bootstrap — start a fresh session if skills stop triggering.
 
 **Start with these.** A fresh install faces 181 skills and 30 commands with no map. This starter set is a proposal, not a verdict — twenty commands that cover the loop end to end:
 
 - Run it like a company: `/ceo`, `/cfo`, `/cmo`, `/coo`, `/cto`
-- Build something: `/plan`, `/research`, `/build-fix`, `/tdd`, `/e2e`, `/review`, `/ship`, `/release`, `/deploy`
+- Build something: `/forge-plan`, `/research`, `/build-fix`, `/tdd`, `/e2e`, `/forge-review`, `/ship`, `/release`, `/deploy` (on Hermes, Forge's plan and review commands are namespaced because Hermes owns `/plan` and `/review` as built-ins)
 - Keep it healthy: `/finops`, `/triage`, `/docs`, `/seo`, `/marketing`, `/legal`
 
-**The 65 MCP tools are not part of this plugin.** Installing the plugin gives you the skills, the commands, and the bootstrap — it does not give you the Forge Anything MCP server. The server lives in the `forge-anything` binary, not in the plugin. To add it, install the CLI first:
+**The 68 MCP tools are not part of this plugin.** Installing the plugin gives you the skills, the commands, and the bootstrap — it does not give you the Forge Anything MCP server. The server lives in the `forge-anything` binary, not in the plugin. To add it, install the CLI first:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
@@ -248,7 +250,7 @@ The repository is organized into 17 departments. Skills and agents live flat so 
 - **Cursor:** `.cursor/commands/*.md`, plain prompt files.
 - **Antigravity:** `skills/<name>/SKILL.md` — one plugin skill per command, typed as `/<name>`. Antigravity has no commands primitive; plugin skills are the slash commands (its legacy `.toml` commands convert to skills at import). The `.toml` renders are gone: no supported harness loads them. The scaffold ships no command renders at all (the renders live in the repo for the plugin).
 - **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs` reads `.agents/commands/rendered.json` and registers each command with the extension SDK.
-- **Hermes:** `.hermes-plugin/__init__.py` reads `.agents/commands/rendered.json` and registers each command with `ctx.register_command`.
+- **Hermes:** `.hermes-plugin/__init__.py` reads `.agents/commands/rendered.json` and registers each command with `ctx.register_command` (`plan`/`review` register as `forge-plan`/`forge-review`; Hermes built-ins own the plain names). The root `plugin.yaml` + `__init__.py` shim exist because current Hermes requires the manifest at the plugin root; the shim delegates to `.hermes-plugin/`.
 - **Codex:** no render. Codex has no slash-command system (custom prompts are deprecated and local-only), so commands reach Codex through the MCP (`read_command`) and the skills.
 
 The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file, because other harnesses have no plugin dispatch. Everything else in the body is copied unchanged.
@@ -308,7 +310,9 @@ Silo/
 ├── .codex-plugin/      # Codex manifest
 ├── .cursor-plugin/     # Cursor manifest
 ├── .antigravity-plugin/ # Antigravity manifest
-├── .hermes-plugin/     # Hermes manifest
+├── .hermes-plugin/     # Hermes plugin implementation
+├── plugin.yaml         # Hermes manifest (root copy current Hermes requires)
+├── __init__.py         # Hermes entry shim delegating to .hermes-plugin/
 └── .pi/                # Pi/OMP extension
 ```
 
