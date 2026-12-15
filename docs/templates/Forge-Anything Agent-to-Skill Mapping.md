@@ -139,6 +139,7 @@ Primary skills:
 - `motion-video`
 - `code-video`
 - `reel-edit`
+- `video-styles`
 - `podcast-ops`
 - `product-demo`
 
@@ -380,7 +381,7 @@ Primary skills:
 - `dating-coach`
 
 ## Unpaired skills
-None. All 181 skills are rostered to an agent above.
+None. All 182 skills are rostered to an agent above.
 
 ## Current Priorities
 1. Keep this mapping in step with the agent rosters; a roster change updates this file.

@@ -141,7 +141,7 @@ Or search for "forge-anything" in the plugin marketplace. Delivers the skills, t
 agy plugin install https://github.com/galyarderlabs/forge-anything
 ```
 
-Delivers the commands as plugin skills (`skills/<name>/SKILL.md`, typed as `/<name>`), the agents (`.agents/agents/<slug>/agent.md`, workspace scope only, one directory per agent, the layout Antigravity's own docs give), the MCP server (root `mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start). Antigravity has no commands primitive: a plugin bundles skills, MCP servers, agents, rules, and hooks — no commands — so each command ships as a skill, and plugin skills are the slash commands (its legacy `.toml` commands convert to skills at import). The `.toml` renders are gone: no supported harness loads them. The 181 Forge skills reach Antigravity as workspace skills through `.agents/skills/` in projects that have them, and the scaffold ships no command renders at all.
+Delivers the commands as plugin skills (`skills/<name>/SKILL.md`, typed as `/<name>`), the agents (`.agents/agents/<slug>/agent.md`, workspace scope only, one directory per agent, the layout Antigravity's own docs give), the MCP server (root `mcp_config.json`), and the SessionStart hook (root `hooks.json` runs `hooks/session-start antigravity` at session start). Antigravity has no commands primitive: a plugin bundles skills, MCP servers, agents, rules, and hooks — no commands — so each command ships as a skill, and plugin skills are the slash commands (its legacy `.toml` commands convert to skills at import). The `.toml` renders are gone: no supported harness loads them. The 182 Forge skills reach Antigravity as workspace skills through `.agents/skills/` in projects that have them, and the scaffold ships no command renders at all.
 
 ### OpenCode
 
@@ -186,7 +186,7 @@ hermes plugins install galyarderlabs/forge-anything --enable
 
 Restart any active Hermes sessions after installing. The plugin registers the skills with Hermes' native skill loader, registers every Forge command as a native Hermes slash command, and injects the `using-forge-anything` bootstrap on the first turn via the `pre_llm_call` hook. Agents run through the `/agent` command: bare `/agent` lists the Forge agents, and `/agent <slug> <goal>` spawns that Forge agent as a native subagent via `delegate_task`, reading its soul and memory from `.agents/agents/<slug>/`. A session that compacts over its first turn gets the bootstrap re-injected on the next turn (the `post_compaction` hook arms it, `pre_llm_call` delivers it); on a Hermes build that predates that hook, a compacted session still loses the bootstrap — start a fresh session if skills stop triggering.
 
-**Start with these.** A fresh install faces 181 skills and 30 commands with no map. This starter set is a proposal, not a verdict — twenty commands that cover the loop end to end:
+**Start with these.** A fresh install faces 182 skills and 30 commands with no map. This starter set is a proposal, not a verdict — twenty commands that cover the loop end to end:
 
 - Run it like a company: `/ceo`, `/cfo`, `/cmo`, `/coo`, `/cto`
 - Build something: `/forge-plan`, `/research`, `/build-fix`, `/tdd`, `/e2e`, `/forge-review`, `/ship`, `/release`, `/deploy` (on Hermes, Forge's plan and review commands are namespaced because Hermes owns `/plan` and `/review` as built-ins)
@@ -283,7 +283,7 @@ The server carries 68 tools: the Forge 7 (`list_skills`, `read_skill`, `read_com
 - **Copilot CLI:** root `mcp.json` under the Agent Plugins 1.0.0 schema.
 - **Hermes:** n/a, native plugin.
 
-The scaffold ships nothing harness-specific: no per-harness renders, no harness MCP configs, no hooks. It also ships no skills, agents, or commands: those live in `.agents/` and belong to the standard. A harness gets Forge Anything through its own plugin (installed once per harness from this repo), which wires the MCP server. The server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so a server run inside a project serves the project's own skills and commands first and the full library (181 skills, 54 agents, 30 commands) behind them. That is the whole separation: the scaffold holds the project, the plugin holds the harness. (Verified live and covered by the `mcp_server_prefers_the_project_it_runs_inside` test in `crates/forge/tests/mcp.rs`.)
+The scaffold ships nothing harness-specific: no per-harness renders, no harness MCP configs, no hooks. It also ships no skills, agents, or commands: those live in `.agents/` and belong to the standard. A harness gets Forge Anything through its own plugin (installed once per harness from this repo), which wires the MCP server. The server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so a server run inside a project serves the project's own skills and commands first and the full library (182 skills, 54 agents, 30 commands) behind them. That is the whole separation: the scaffold holds the project, the plugin holds the harness. (Verified live and covered by the `mcp_server_prefers_the_project_it_runs_inside` test in `crates/forge/tests/mcp.rs`.)
 
 ```text
 Silo/
