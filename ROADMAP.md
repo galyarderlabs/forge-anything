@@ -12,7 +12,7 @@ thread.
 
 ## Where it is now
 
-Forge Anything is at version 4.19.14. The repo is
+Forge Anything is at version 4.20.2. The repo is
 `galyarderlabs/forge-anything`, licensed GPL-3.0-or-later.
 
 The repo currently holds 181 individual skills (0 bundles), 54 agents, and 30 commands. That is
@@ -31,7 +31,7 @@ What ships today:
   `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`,
   `read_company`), the OpenCode set of 24
   (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`,
-  `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory-retain`, `memory`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`,
+  `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory`, `memory-snapshot`, `memory-reflect`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`,
   `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`,
   `browser-close`, `security`, `artcraft-open`, `artcraft-call`, `artcraft-list`, `computer-call`, `computer-list`, `video-render`, `notify`, `clipboard`, `desktop-screenshot`, `packages`, `skill-create`, `skill-patch`, and `schedule`. Stdio by default, local only; `mcp --http` serves the same tools over HTTP behind a bearer token (plus a minimal OAuth shim for browser-based clients), and `deploy` puts it on the internet through the user's own Cloudflare account. The stdio server opens no socket;
   web tools run through the local shell and curl on the operator's
@@ -77,7 +77,7 @@ What is not there yet:
 - **No docs site.** The old docs site was removed; the old site URL is
   404. The docs live in `docs/` in the repo. A plain landing page is
   live at `landing/index.html`, linked from the README.
-- **CHANGELOG.md now covers through 4.19.14.** The full `[3.0.2]`
+- **CHANGELOG.md now covers through 4.20.2.** The full `[3.0.2]`
   entry was written 29 Nov 2026 (rebrand, license change, Rust scaffold and
   CLI, plugin surface, Hermes hook, integrations removal, distribution
   plus MCP build). The `[3.1.0]` entry covers the 32-tool MCP, the

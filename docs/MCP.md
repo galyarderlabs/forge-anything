@@ -40,7 +40,7 @@ for any user through their own Cloudflare account; see
    forge-anything --version
    ```
 
-   It prints `Forge Anything v4.19.14` (or newer).
+   It prints `Forge Anything v4.20.2` (or newer).
 
 ## Run it, step by step
 
@@ -192,10 +192,10 @@ user scope and the copy built into the binary. Add
 `"args": ["mcp", "--source", "/path/to/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (56)
+## The tools (68)
 
 Four groups. The Forge tools read the repo itself; the OpenCode tools
-are the general coding-agent set; the last twenty-four are the Forge additions
+are the general coding-agent set; the rest are the Forge additions
 on top of that set.
 
 ### Forge (7)
@@ -330,7 +330,7 @@ up, without polling.
 
 | `skill-create` | Create a new skill: writes `.agents/skills/<name>/SKILL.md` in the project scope (or the Forge workdir when no project scope exists) with validated frontmatter. Needs `name` (lowercase slug), `description` (one line), and `body`. Refuses to overwrite an existing skill in any layer. |
 | `skill-patch` | Patch an existing skill's SKILL.md by exact-text replacement (`old` must match exactly once, same safety as `edit`). The frontmatter must still carry a name and description after the patch, or nothing is written. |
-| `schedule` | Local scheduled jobs in the Forge workdir (`schedules.json`), run by a background thread while the server process runs; results append to `logs/schedules.log` in the workdir. Op `create` needs `name` plus `cron` (5 fields, matched in UTC) or `interval_minutes`, and `command` (shell) or `checklist` (a HEARTBEAT.md-style file whose unchecked items are logged). Op `list` shows jobs; op `remove` needs `name`. Shell jobs follow the shell policy at run time: denied or ask-gated shell skips the run and logs it. Jobs do not run while the server is stopped. |
+| `schedule` | Local scheduled jobs in the Forge workdir (`schedules.json`), run by a background thread while the server process runs; results append to `logs/schedules.log` in the workdir. Op `create` needs `name` plus `cron` (5 fields, matched in UTC) or `interval_minutes`, and `command` (shell) or `checklist` (a HEARTBEAT.md-style file whose unchecked items are logged). Op `list` shows jobs; op `remove` needs `name`. Shell jobs follow the shell policy at run time: denied or ask-gated shell skips the run and logs it. Jobs do not run while the server is stopped: a stdio session's jobs stop when the session closes, so for schedules that must run around the clock, run the server as a service (`forge-anything deploy` or `forge-anything start`). |
 
 ## ArtCraft apps
 
@@ -466,7 +466,15 @@ operator who deliberately wants a server-side restriction on top of
 that. With no policy file, nothing is queued and nothing is denied.
 Public mode (`--public`, `--public-url` present, or HTTP bound to a
 non-loopback address) is still reported by the `security` tool, but
-it no longer changes the defaults. `deny` in a policy file is the
+it no longer changes the defaults.
+The newer tools follow the same rule, with no special case:
+`skill-create`, `skill-patch`, `schedule`, `computer-call`, and
+`video-generate` are allowed by default and only restricted when a
+policy file says so. One interaction is worth naming: a `schedule`
+job that runs a shell command is checked against the `shell` policy
+at run time, not only when the job is created, so denying or
+gating `shell` also stops scheduled shell jobs (the skip is
+logged). `deny` in a policy file is the
 hard boundary: it can never be approved past. `ask` queues the call
 for the operator; in HTTP mode the bearer token is the only
 credential, so anyone holding it can approve.
@@ -508,7 +516,9 @@ multi-file creates) are excluded.
 
 **Rate limits.** In memory, per tool, per minute, process-wide:
 60 calls by default; 10 for `shell`, `automation`, `execute`,
-`image-generate`, `video-generate`, `webfetch`; 30 for `websearch`.
+`image-generate`, `video-generate`, `video-render`, `webfetch`,
+`browser-open`, `browser-click`, `browser-type`; 30 for
+`websearch`, `browser-read`, `browser-screenshot`.
 The `security` tool is exempt, so the operator can always reach
 approvals and undo. A denied call does not consume quota; a queued
 call counts once, at queue time. A tripped limit errors naming the
