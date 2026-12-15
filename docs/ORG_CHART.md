@@ -125,7 +125,7 @@ Regenerated from the live agent rosters (`.agents/agents/<name>/README.md`) on 2
 - `writing-quality` - Write human and on-voice
 
 **Skills:**
-- `anti-slop-audit`, `anti-slop-constraint`, `code-video`, `community-ops`, `design-engineering`, `design-tools`, `diagram-design`, `drift-audit`, `gamedev`, `image-generation`, `motion-video`, `podcast-ops`, `private-image`, `product-demo`, `reel-edit`, `social-production`, `style-rewrite`, `theme-factory`, `video-analysis`, `video-generation`, `voice-anchor`
+- `anti-slop-audit`, `anti-slop-constraint`, `code-video`, `community-ops`, `design-engineering`, `design-tools`, `diagram-design`, `drift-audit`, `gamedev`, `image-generation`, `motion-video`, `podcast-ops`, `private-image`, `product-demo`, `reel-edit`, `social-production`, `style-rewrite`, `theme-factory`, `video-analysis`, `video-generation`, `video-styles`, `voice-anchor`
 
 **Reports to Founder:**
 - Brand consistency

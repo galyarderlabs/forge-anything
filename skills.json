@@ -173,6 +173,7 @@
   "verification-before-completion": ".agents/skills/verification-before-completion/SKILL.md",
   "video-analysis": ".agents/skills/video-analysis/SKILL.md",
   "video-generation": ".agents/skills/video-generation/SKILL.md",
+  "video-styles": ".agents/skills/video-styles/SKILL.md",
   "voice-anchor": ".agents/skills/voice-anchor/SKILL.md",
   "web-data-ops": ".agents/skills/web-data-ops/SKILL.md",
   "wellness-suite": ".agents/skills/wellness-suite/SKILL.md",
