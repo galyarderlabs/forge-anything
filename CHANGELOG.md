@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.6] - 2026-12-15
+
+### Added
+
+- **`video-styles` skill: 66 vertical-video looks with a chooser.** Adapted from satyaxbt/reel-skills (MIT) as one skill, not 66: a style chooser (ask, shortlist, show three with fit, risk and honest shipped/showcase/inferred status), a catalog of all 66 styles by family, per-style art direction (palette, type, light, material, camera, transition, sound, look rules, motion, storyboard, pitfalls), each style's example drawing code, the canvas runtime kit, a working template, a deterministic renderer and a QA gate. Renders through the bundled kit or Forge `video-render` when the project is Remotion/HyperFrames. Preview images (~60 MB) and vendored three.js are not shipped; the skill says how to fetch three.js at project setup for 3D styles. The library is now 182 skills; `video-styles` is rostered to the videomaker agent.
+
 ## [4.20.5] - 2026-12-15
 
 ### Fixed
