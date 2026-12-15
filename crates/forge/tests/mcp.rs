@@ -3388,8 +3388,8 @@ fn mcp_background_jobs_work() {
         response_for(&lines, 5)
     );
     assert!(
-        response_for(&lines, 5).contains("forge-jobs/job-1-"),
-        "start-job names the log file: {}",
+        response_for(&lines, 5).contains("logs") && response_for(&lines, 5).contains("job-1-"),
+        "start-job names the log file under workdir logs/: {}",
         response_for(&lines, 5)
     );
 
@@ -3405,7 +3405,7 @@ fn mcp_background_jobs_work() {
         response_for(&lines, 7)
     );
     assert!(
-        response_for(&lines, 7).contains("forge-jobs/job-1-"),
+        response_for(&lines, 7).contains("job-1-"),
         "list-jobs names the log file: {}",
         response_for(&lines, 7)
     );
