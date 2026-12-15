@@ -2,6 +2,14 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.3] - 2026-12-15
+
+### Fixed
+
+- **Hermes plugin installs on current Hermes.** A fresh-profile test on Hermes v1.0.4 found enable refused because the manifest lived in `.hermes-plugin/`; current Hermes expects `plugin.yaml` and `__init__.py` at the plugin root. Both now exist at the root (manifest version-synced, `__init__.py` a shim delegating to `.hermes-plugin/`), so `hermes plugins install galyarderlabs/forge-anything --enable` works without breaking the older layout.
+- **Hermes `/forge-plan` and `/forge-review`.** Hermes owns `/plan` and `/review` as built-ins and silently skipped Forge's commands with those names; they now register namespaced on Hermes only. Other harnesses keep the plain names.
+- The install-time Hermes security scan block (DANGEROUS verdict on skill text, `--force` does not override) and the `plugins.scan_on_install: false` workaround are documented in docs/INTEGRATION.md.
+
 ## [4.20.2] - 2026-12-15
 
 ### Added
