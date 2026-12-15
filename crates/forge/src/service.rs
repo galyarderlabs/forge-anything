@@ -1325,10 +1325,10 @@ fn install_launchd(spec: &ServiceSpec) -> Result<bool, String> {
         &tunnel_path,
         &launchd_plist(&tunnel, &tunnel_program, &tunnel_env, &tunnel_log),
     )?;
-    write_plist(
-        &watchdog_path,
-        &watchdog_plist(&spec.name, &spec.exe, &watchdog_log),
-    )?;
+    let watchdog_plist_text = watchdog_plist(&spec.name, &spec.exe, &watchdog_log);
+    let watchdog_changed =
+        fs::read_to_string(&watchdog_path).ok().as_deref() != Some(&watchdog_plist_text);
+    write_plist(&watchdog_path, &watchdog_plist_text)?;
     let target = format!("gui/{uid}");
     if !command_ok(
         "launchctl",
@@ -1342,10 +1342,15 @@ fn install_launchd(spec: &ServiceSpec) -> Result<bool, String> {
         ));
     }
     // A re-deploy rewrites the watchdog plist while the agent is
-    // already loaded; bootstrapping a loaded label fails, and the
-    // loaded agent keeps firing the heal check, so only bootstrap
-    // when it is not loaded yet.
-    if !command_ok("launchctl", &["list", &watchdog])
+    // already loaded; bootstrapping a loaded label fails, so only
+    // bootstrap when it is not loaded yet — or reload it when the
+    // plist changed (a moved binary), so launchd does not keep
+    // firing the stale definition. Same rule as ensure_watchdog.
+    let watchdog_loaded = command_ok("launchctl", &["list", &watchdog]);
+    if watchdog_loaded && watchdog_changed {
+        let _ = launchd_stop(&watchdog);
+    }
+    if (!watchdog_loaded || watchdog_changed)
         && !command_ok(
             "launchctl",
             &["bootstrap", &target, &watchdog_path.display().to_string()],
