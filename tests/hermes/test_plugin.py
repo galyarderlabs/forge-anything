@@ -258,7 +258,15 @@ class TestCommandRegistration:
         assert "Act as the `research` agent" in injected["content"]
         assert "Operator input" not in injected["content"]
 
-    def test_no_commands_when_rendered_json_is_missing(self, tmp_path, mock_ctx):
+    def test_no_commands_when_rendered_json_is_missing(
+        self, tmp_path, mock_ctx, monkeypatch
+    ):
+        # Isolate the live agent layers too: /agent registers from the
+        # repo/workdir layers even without a stock tree, so cwd and HOME
+        # must not point at a real Forge checkout or workdir.
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.delenv("FORGE_HOME", raising=False)
         # A checkout without commands/rendered.json (older layout) keeps
         # working: skills and the bootstrap still register, no commands.
         plugdir = tmp_path / "forge-anything"
@@ -318,12 +326,7 @@ class TestAgentCommand:
         result = handler(args="")
         assert mock_ctx._injected == []
         assert result.startswith("Usage: /agent <slug> <goal>")
-        agents_dir = plugin._agents_dir()
-        expected = sorted(
-            name
-            for name in os.listdir(agents_dir)
-            if os.path.isfile(os.path.join(agents_dir, name, "SOUL.md"))
-        )
+        expected = plugin._known_agent_slugs(plugin._agents_dir())
         assert f"Forge agents ({len(expected)}):" in result
         for slug in expected:
             assert f"- {slug}" in result
@@ -335,6 +338,94 @@ class TestAgentCommand:
         result = handler(args="research")
         assert mock_ctx._injected == []
         assert result.startswith("Usage: /agent <slug> <goal>")
+
+
+class TestAgentLookupOrder:
+    """Lookup mirrors the MCP layers (forge-scaffold kind_dirs): repo
+    .agents/agents, then the Forge workdir agents/ where the MCP memory
+    tool writes, then ~/.agents/agents, then the plugin stock tree."""
+
+    def _make_agent(self, base, slug="research"):
+        agent = base / slug
+        agent.mkdir(parents=True)
+        (agent / "SOUL.md").write_text("# soul\n")
+        (agent / "MEMORY.md").write_text("# memory\n")
+        return agent
+
+    def _layers(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        repo = tmp_path / "project"
+        stock = tmp_path / "stock" / "agents"
+        self._make_agent(stock)
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.delenv("FORGE_HOME", raising=False)
+        monkeypatch.chdir(repo if repo.exists() else tmp_path)
+        return home, repo, stock
+
+    def test_workdir_beats_stock(self, tmp_path, monkeypatch):
+        plugin = _load_plugin()
+        home, _, stock = self._layers(tmp_path, monkeypatch)
+        workdir_agent = self._make_agent(home / "forge-anything" / "agents")
+        resolved = plugin._resolve_agent_dir("research", str(stock))
+        assert resolved == str(workdir_agent)
+
+    def test_repo_beats_workdir(self, tmp_path, monkeypatch):
+        plugin = _load_plugin()
+        home, repo, stock = self._layers(tmp_path, monkeypatch)
+        self._make_agent(home / "forge-anything" / "agents")
+        repo_agent = self._make_agent(repo / ".agents" / "agents")
+        monkeypatch.chdir(repo)
+        resolved = plugin._resolve_agent_dir("research", str(stock))
+        assert resolved == str(repo_agent)
+
+    def test_user_scope_beats_stock_and_forge_home_env_wins(
+        self, tmp_path, monkeypatch
+    ):
+        plugin = _load_plugin()
+        home, _, stock = self._layers(tmp_path, monkeypatch)
+        user_agent = self._make_agent(home / ".agents" / "agents")
+        assert plugin._resolve_agent_dir("research", str(stock)) == str(
+            user_agent
+        )
+        custom = tmp_path / "custom-home"
+        custom_agent = self._make_agent(custom / "agents")
+        monkeypatch.setenv("FORGE_HOME", str(custom))
+        assert plugin._resolve_agent_dir("research", str(stock)) == str(
+            custom_agent
+        )
+
+    def test_handler_injects_workdir_paths_and_lists_union(
+        self, tmp_path, monkeypatch, mock_ctx
+    ):
+        plugin = _load_plugin()
+        home, _, stock = self._layers(tmp_path, monkeypatch)
+        workdir_agent = self._make_agent(
+            home / "forge-anything" / "agents", slug="workdir-only"
+        )
+        # register() reads the real stock tree, not the tmp one, so point
+        # the module's stock lookup at the tmp tree for this handler test.
+        monkeypatch.setattr(plugin, "_agents_dir", lambda: str(stock))
+        plugin.register(mock_ctx)
+        handler, _ = mock_ctx._commands["agent"]
+        result = handler(args="workdir-only do it", session_key="s1")
+        assert result.startswith("Forge /agent workdir-only")
+        content = mock_ctx._injected[0]["content"]
+        assert str(workdir_agent / "SOUL.md") in content
+        assert str(workdir_agent / "MEMORY.md") in content
+        listing = handler(args="")
+        assert "- workdir-only" in listing
+        assert "- research" in listing
+
+    def test_stock_fallback_and_traversal_rejected(
+        self, tmp_path, monkeypatch
+    ):
+        plugin = _load_plugin()
+        _, _, stock = self._layers(tmp_path, monkeypatch)
+        assert plugin._resolve_agent_dir("research", str(stock)) == str(
+            stock / "research"
+        )
+        assert plugin._resolve_agent_dir("../research", str(stock)) is None
+        assert plugin._resolve_agent_dir("no-such", str(stock)) is None
 
 
 class TestHermesBuiltInConflicts:
