@@ -27,8 +27,12 @@
 //! 6. Installs and starts two services for this OS (systemd user
 //!    services on Linux, LaunchAgents on macOS, scheduled tasks on
 //!    Windows): the MCP server and the tunnel, so the MCP keeps
-//!    running after the terminal closes and across reboots.
-//!    `--no-service` runs both in the foreground instead.
+//!    running after the terminal closes and across reboots. It also
+//!    installs the tunnel watchdog (a timer/agent/repeating task
+//!    running `forge-anything tunnel-heal` every two minutes), which
+//!    revives a tunnel whose process stayed alive with a dead
+//!    connection. `--no-service` runs both in the foreground
+//!    instead, with no watchdog.
 //! 7. Verifies the public URL answers, retrying briefly for DNS.
 //!
 //! `--dry-run` prints every step (the cloudflared commands, the
@@ -748,10 +752,11 @@ fn run_deploy(args: &DeployArgs) -> ExitCode {
                     print_live_message(&args.domain, &state_path, &mcp_token);
                     let (mcp, tunnel) = service::service_names(backend, &args.name);
                     println!(
-                        "installed as {}: {} and {} (manage them with: forge-anything start|stop|restart|status --name {}).",
+                        "installed as {}: {}, {}, and the {} watchdog (manage them with: forge-anything start|stop|restart|status --name {}).",
                         service::describe(backend),
                         mcp,
                         tunnel,
+                        service::watchdog_name(backend, &args.name),
                         args.name
                     );
                     verify_public(&args.domain);
@@ -1241,10 +1246,20 @@ fn service_spec(
 /// The HTTP code curl reports for a URL, or -1 when curl cannot reach
 /// it at all.
 fn curl_code(url: &str) -> i32 {
+    curl_code_timeout(url, 5)
+}
+
+/// The HTTP code curl reports for a URL within `timeout_secs`, or -1
+/// when curl cannot run at all. A URL curl reaches but that never
+/// answers reports 0 (curl's `000`), so callers classify 200 as
+/// answering, any other positive code as an HTTP error, and 0 or -1
+/// as not answering. The lifecycle probes use this with a short
+/// timeout so `status` and the watchdog never hang on a dead tunnel.
+pub(crate) fn curl_code_timeout(url: &str, timeout_secs: u64) -> i32 {
     let out = Command::new("curl")
         .arg("-sS")
         .arg("--max-time")
-        .arg("5")
+        .arg(timeout_secs.to_string())
         .arg("-o")
         .arg("/dev/null")
         .arg("-w")
@@ -1295,7 +1310,7 @@ pub(crate) struct DeployState {
     tunnel_id: String,
     tunnel_name: String,
     pub(crate) hostname: String,
-    port: u16,
+    pub(crate) port: u16,
     mcp_token: String,
     tunnel_token: Option<String>,
     created_at: u64,

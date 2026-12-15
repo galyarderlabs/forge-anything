@@ -21,7 +21,7 @@ forge-anything <command> [options]
 | `start` | Start the deployed MCP server and tunnel |
 | `stop` | Stop the deployed MCP server and tunnel |
 | `restart` | Restart the deployed MCP server and tunnel |
-| `status` | Show whether the deployed services are running |
+| `status` | Show whether the deployed services run and answer |
 | `upgrade` | Upgrade the installed binary and the harness plugins |
 | `smoke` | Run system integrity checks |
 | `verify` | Run the verification end to end (stdio, or HTTP with `--http`) |
@@ -191,9 +191,9 @@ on all three:
 
 | OS | Backend | What is installed |
 | --- | --- | --- |
-| Linux | systemd user services | Two units in `~/.config/systemd/user/` |
-| macOS | LaunchAgents | Two plists in `~/Library/LaunchAgents/` (0600; the token lives in the plist) |
-| Windows | Task Scheduler | Two tasks at logon, running `.cmd` wrappers in the config dir that read the deploy env file |
+| Linux | systemd user services | Two units plus the watchdog oneshot and timer in `~/.config/systemd/user/` |
+| macOS | LaunchAgents | Two plists plus the watchdog agent (`StartInterval` 120s) in `~/Library/LaunchAgents/` (0600; the token lives in the MCP plist) |
+| Windows | Task Scheduler | Two tasks at logon, running `.cmd` wrappers in the config dir that read the deploy env file, plus a repeating watchdog task every 2 minutes |
 
 On a machine with no backend, deploy runs the server and the tunnel
 in the foreground instead and says so. `start`, `stop`, `restart`, and `status`
@@ -274,8 +274,9 @@ forge-anything start [--name <name>]
 | `--name <name>` | `forge-anything-mcp` | Deploy name |
 
 Starts the two services `deploy` installed for the named deploy, on
-the service backend for this OS. Services that already run are left
-alone and reported as already running. When no deploy by that name
+the service backend for this OS, and arms the tunnel watchdog
+(installing it first when the deploy predates it). Services that
+already run are left alone and reported as already running. When no deploy by that name
 exists, or nothing was installed as a service (for example the
 deploy was made with `--no-service`), the command says so instead
 of deploying anything. See [docs/DEPLOY.md](DEPLOY.md).
@@ -297,9 +298,10 @@ forge-anything stop [--name <name>]
 | --- | --- | --- |
 | `--name <name>` | `forge-anything-mcp` | Deploy name |
 
-Stops the two services `deploy` installed for the named deploy.
-Services that are already stopped are left alone and reported as
-already stopped. On macOS the services are unloaded, so they stay
+Stops the two services `deploy` installed for the named deploy and
+disarms the tunnel watchdog, so the deploy stays stopped. Services
+that are already stopped are left alone and reported as already
+stopped. On macOS the services are unloaded, so they stay
 stopped until `start` loads them again. When no deploy by that name
 exists, or nothing was installed as a service, the command says so
 instead of deploying anything. See [docs/DEPLOY.md](DEPLOY.md).
@@ -320,7 +322,9 @@ forge-anything restart [--name <name>]
 | --- | --- | --- |
 | `--name <name>` | `forge-anything-mcp` | Deploy name |
 
-Restarts the two services `deploy` installed for the named deploy.
+Restarts the two services `deploy` installed for the named deploy,
+and refreshes and re-arms the tunnel watchdog (installing it first
+when the deploy predates it).
 A re-deploy rewrites the unit files and the binary on disk, but an
 already running service keeps the old binary until it is restarted,
 so a re-deploy restarts the services itself, and this command does
@@ -336,7 +340,7 @@ forge-anything restart
 
 ## status
 
-Show whether the deployed services are running.
+Show whether the deployed services run and answer.
 
 ```bash
 forge-anything status [--name <name>]
@@ -347,11 +351,20 @@ forge-anything status [--name <name>]
 | `--name <name>` | `forge-anything-mcp` | Deploy name |
 
 Prints each service for the named deploy in plain words (running,
-stopped, failed, not installed) plus the public URL. Exits 0
-whenever it could answer, even when a service is stopped. When no
-deploy by that name exists, or nothing was installed as a service,
-the command says so instead of deploying anything. See
-[docs/DEPLOY.md](DEPLOY.md).
+stopped, failed, not installed) plus the public URL, and probes
+real connectivity: the local health endpoint and the public one,
+each with a short timeout. A tunnel process can be running while
+its connection is dead (for example after a wifi drop, when the
+public health endpoint answers HTTP 530), so the probe results and
+the `Connection:` line (connected, disconnected, or error, with
+the reason and the fix) say whether the endpoint actually answers.
+Exits 0 whenever it could answer, even when a service is stopped
+or disconnected. When no deploy by that name exists, or nothing
+was installed as a service, the command says so instead of
+deploying anything. See [docs/DEPLOY.md](DEPLOY.md), including the
+tunnel watchdog that revives a dead tunnel connection on its own
+(`forge-anything tunnel-heal`, run by the watchdog timer/agent/task
+every two minutes; internal, not typed by hand).
 
 ```bash
 forge-anything status
@@ -359,8 +372,10 @@ forge-anything status
 
 ```text
 forge-anything-mcp (https://mcp.example.com/mcp)
-  MCP server: running
-  Tunnel: running
+  MCP server: running (local health http://127.0.0.1:8931/health: answering, HTTP 200)
+  Tunnel: running (public health https://mcp.example.com/health: answering, HTTP 200)
+  Watchdog: running
+  Connection: connected (local and public health both answer)
 ```
 
 ## mcp-key
