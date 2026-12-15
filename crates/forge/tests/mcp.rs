@@ -3388,8 +3388,7 @@ fn mcp_background_jobs_work() {
         response_for(&lines, 5)
     );
     assert!(
-        response_for(&lines, 5).contains("logs")
-            && response_for(&lines, 5).contains("job-1-"),
+        response_for(&lines, 5).contains("logs") && response_for(&lines, 5).contains("job-1-"),
         "start-job names the log file under workdir logs/: {}",
         response_for(&lines, 5)
     );
