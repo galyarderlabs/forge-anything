@@ -394,6 +394,28 @@ class TestAgentLookupOrder:
             custom_agent
         )
 
+    def test_handler_injects_workdir_paths_and_lists_union(
+        self, tmp_path, monkeypatch, mock_ctx
+    ):
+        plugin = _load_plugin()
+        home, _, stock = self._layers(tmp_path, monkeypatch)
+        workdir_agent = self._make_agent(
+            home / "forge-anything" / "agents", slug="workdir-only"
+        )
+        # register() reads the real stock tree, not the tmp one, so point
+        # the module's stock lookup at the tmp tree for this handler test.
+        monkeypatch.setattr(plugin, "_agents_dir", lambda: str(stock))
+        plugin.register(mock_ctx)
+        handler, _ = mock_ctx._commands["agent"]
+        result = handler(args="workdir-only do it", session_key="s1")
+        assert result.startswith("Forge /agent workdir-only")
+        content = mock_ctx._injected[0]["content"]
+        assert str(workdir_agent / "SOUL.md") in content
+        assert str(workdir_agent / "MEMORY.md") in content
+        listing = handler(args="")
+        assert "- workdir-only" in listing
+        assert "- research" in listing
+
     def test_stock_fallback_and_traversal_rejected(
         self, tmp_path, monkeypatch
     ):

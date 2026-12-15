@@ -193,7 +193,7 @@ def _agent_layers(stock_dir: str | None) -> list[str]:
     plugin. Reading only the stock tree was split-brain: its MEMORY.md
     files are templates that never receive the MCP's writes.
     """
-    home = os.path.expanduser("~")
+    home = os.path.realpath(os.path.expanduser("~"))
     layers: list[str] = []
     current = os.path.realpath(os.getcwd())
     while True:
@@ -247,7 +247,9 @@ def _known_agent_slugs(stock_dir: str | None) -> list[str]:
         if not os.path.isdir(layer):
             continue
         for name in os.listdir(layer):
-            if os.path.isfile(os.path.join(layer, name, "SOUL.md")):
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name) and os.path.isfile(
+                os.path.join(layer, name, "SOUL.md")
+            ):
                 slugs.add(name)
     return sorted(slugs)
 
