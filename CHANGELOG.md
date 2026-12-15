@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.4] - 2026-12-15
+
+### Fixed
+
+- **Hermes `/agent` reads the live agent memory.** The handler resolved SOUL.md/MEMORY.md only from the plugin clone's stock `.agents/agents/` tree, whose MEMORY.md files are templates the MCP `memory` tool never writes. It now resolves in the MCP's own layer order: repo `.agents/agents/` walking up from the cwd, then the Forge workdir `agents/` (`$FORGE_HOME` or `~/forge-anything/agents`) where the memory tool writes, then `~/.agents/agents/`, then the stock tree. Bare `/agent` lists the union across layers.
+
 ## [4.20.3] - 2026-12-15
 
 ### Fixed
