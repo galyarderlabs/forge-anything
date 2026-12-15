@@ -1024,10 +1024,15 @@ fn write_fake_cloudflared(dir: &Path) {
     }
 }
 
-/// A fake `curl` that always answers 200, so `verify_public` passes
-/// on the first try instead of waiting on the real network.
+/// A fake `curl` that answers the HTTP code in FAKE_LOCAL_CODE for
+/// loopback URLs and FAKE_PUBLIC_CODE for public ones (both default
+/// 200), so `verify_public` and the status/heal health probes pass
+/// or fail on cue instead of waiting on the real network.
 fn write_fake_curl(dir: &Path) {
-    write_file(&dir.join("curl"), "#!/bin/bash\nprintf '200\\n'\n");
+    write_file(
+        &dir.join("curl"),
+        "#!/bin/bash\nfor a in \"$@\"; do url=\"$a\"; done\ncase \"$url\" in\n*127.0.0.1*) printf '%s\\n' \"${FAKE_LOCAL_CODE:-200}\";;\n*) printf '%s\\n' \"${FAKE_PUBLIC_CODE:-200}\";;\nesac\n",
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1085,6 +1090,7 @@ fn lifecycle_systemd_fake_e2e() {
     let fakes = tmp.join("bin");
     fs::create_dir_all(&fakes).expect("create fakes dir");
     write_fake_systemctl(&fakes);
+    write_fake_curl(&fakes);
     write_deploy_state(&tmp);
     // The unit files exist, so the deploy counts as installed.
     let units = tmp.join("xdg").join("systemd").join("user");
@@ -1122,8 +1128,17 @@ fn lifecycle_systemd_fake_e2e() {
         logged.contains("--user start forge-anything-mcp-tunnel"),
         "{logged}"
     );
+    // start also installs and arms the tunnel watchdog on a deploy
+    // that predates it (only the two service units existed).
+    assert!(stdout.contains("installed the tunnel watchdog"), "{stdout}");
+    assert!(
+        logged.contains("--user enable --now forge-anything-mcp-watchdog.timer"),
+        "{logged}"
+    );
+    assert!(units.join("forge-anything-mcp-watchdog.service").is_file());
+    assert!(units.join("forge-anything-mcp-watchdog.timer").is_file());
 
-    // status: the fake says active.
+    // status: the fake says active, and both health probes answer.
     let out = run_forge_lifecycle(
         &tmp,
         &fakes,
@@ -1138,6 +1153,30 @@ fn lifecycle_systemd_fake_e2e() {
     );
     assert!(stdout.contains("MCP server: running"), "{stdout}");
     assert!(stdout.contains("Tunnel: running"), "{stdout}");
+    assert!(stdout.contains("Watchdog: running"), "{stdout}");
+    assert!(stdout.contains("Connection: connected"), "{stdout}");
+
+    // status: the tunnel process runs but its connection is dead
+    // (the wifi-drop case): public health answers HTTP 530 while
+    // local health answers. Status must say disconnected, with the
+    // fix, and still exit 0.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[
+            ("FAKE_LOG", log_str),
+            ("FAKE_SYSTEMCTL_STATE", "active"),
+            ("FAKE_LOCAL_CODE", "200"),
+            ("FAKE_PUBLIC_CODE", "530"),
+        ],
+        &["status"],
+    );
+    assert!(out.status.success(), "status exits 0 when disconnected");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Tunnel: running"), "{stdout}");
+    assert!(stdout.contains("HTTP 530"), "{stdout}");
+    assert!(stdout.contains("Connection: disconnected"), "{stdout}");
+    assert!(stdout.contains("Fix: forge-anything restart"), "{stdout}");
 
     // status: the fake says inactive, and status still exits 0.
     let out = run_forge_lifecycle(
@@ -1170,6 +1209,12 @@ fn lifecycle_systemd_fake_e2e() {
     let logged = read_fake_log(&tmp);
     assert!(
         logged.contains("--user stop forge-anything-mcp"),
+        "{logged}"
+    );
+    // stop disarms the watchdog too, so the deploy stays stopped.
+    assert!(stdout.contains("stopped the Watchdog service"), "{stdout}");
+    assert!(
+        logged.contains("--user stop forge-anything-mcp-watchdog.timer"),
         "{logged}"
     );
 
@@ -1338,6 +1383,14 @@ fn deploy_redeploy_prints_live_only_after_a_successful_restart() {
         logged.contains("--user restart forge-anything-mcp-tunnel"),
         "{logged}"
     );
+    // The re-deploy also installs and arms the tunnel watchdog.
+    assert!(stdout.contains("forge-anything-mcp-watchdog"), "{stdout}");
+    assert!(units.join("forge-anything-mcp-watchdog.service").is_file());
+    assert!(units.join("forge-anything-mcp-watchdog.timer").is_file());
+    assert!(
+        logged.contains("--user enable --now forge-anything-mcp forge-anything-mcp-tunnel forge-anything-mcp-watchdog.timer"),
+        "{logged}"
+    );
     let _ = fs::remove_dir_all(&tmp);
 }
 
@@ -1390,6 +1443,7 @@ fn lifecycle_launchd_fake_e2e() {
     let fakes = tmp.join("bin");
     fs::create_dir_all(&fakes).expect("create fakes dir");
     write_fake_launchctl(&fakes);
+    write_fake_curl(&fakes);
     write_deploy_state(&tmp);
     // The plists exist, so the deploy counts as installed.
     let agents = tmp.join("home").join("Library").join("LaunchAgents");
@@ -1481,6 +1535,10 @@ fn lifecycle_schtasks_fake_e2e() {
     let fakes = tmp.join("bin");
     fs::create_dir_all(&fakes).expect("create fakes dir");
     write_fake_schtasks(&fakes);
+    // The status health probes use curl; the bash fake only works
+    // on unix, and on Windows the real curl probe is bounded.
+    #[cfg(unix)]
+    write_fake_curl(&fakes);
     write_deploy_state(&tmp);
     let log = fake_log(&tmp);
     let log_str = log.to_str().unwrap();
@@ -1793,6 +1851,10 @@ fn deploy_dry_run_shows_the_backend_plan() {
         text.contains("io.galyarderlabs.forge-anything-mcp.plist"),
         "{text}"
     );
+    assert!(
+        text.contains("io.galyarderlabs.forge-anything-mcp-watchdog.plist"),
+        "{text}"
+    );
     assert!(text.contains("launchctl bootstrap"), "{text}");
     assert!(!text.contains("systemctl"), "{text}");
 
@@ -1807,6 +1869,8 @@ fn deploy_dry_run_shows_the_backend_plan() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("schtasks /create"), "{text}");
     assert!(text.contains("Forge Anything MCP"), "{text}");
+    assert!(text.contains("Forge Anything MCP Watchdog"), "{text}");
+    assert!(text.contains("/sc minute /mo 2"), "{text}");
     assert!(text.contains(".cmd"), "{text}");
     assert!(!text.contains("systemctl"), "{text}");
 
@@ -1824,6 +1888,188 @@ fn deploy_dry_run_shows_the_backend_plan() {
         "{text}"
     );
     assert!(text.contains("foreground"), "{text}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn tunnel_heal_restarts_only_a_dead_tunnel() {
+    let tmp = lifecycle_tmp("tunnel-heal");
+    let fakes = tmp.join("bin");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_systemctl(&fakes);
+    write_fake_curl(&fakes);
+    write_deploy_state(&tmp);
+    // An install from before the watchdog existed: only the two
+    // service units. installed() must still count it, and status
+    // must name the missing watchdog with the fix.
+    let units = tmp.join("xdg").join("systemd").join("user");
+    fs::create_dir_all(&units).expect("create unit dir");
+    fs::write(units.join("forge-anything-mcp.service"), "").expect("write mcp unit");
+    fs::write(units.join("forge-anything-mcp-tunnel.service"), "").expect("write tunnel unit");
+    let log = fake_log(&tmp);
+    let log_str = log.to_str().unwrap();
+    let heal_env = |state: &'static str, local: &'static str, public: &'static str| {
+        [
+            ("FAKE_LOG", log_str),
+            ("FAKE_SYSTEMCTL_STATE", state),
+            ("FAKE_LOCAL_CODE", local),
+            ("FAKE_PUBLIC_CODE", public),
+            ("FORGE_TUNNEL_HEAL_DELAY_SECS", "0"),
+        ]
+    };
+
+    let out = run_forge_lifecycle(&tmp, &fakes, &heal_env("active", "200", "200"), &["status"]);
+    assert!(out.status.success(), "status exits 0 on an old install");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Watchdog: not installed"), "{stdout}");
+    assert!(stdout.contains("forge-anything restart"), "{stdout}");
+
+    // Dead tunnel connection: local answers, public answers 530 on
+    // both probes, tunnel process running. Only the tunnel restarts.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &heal_env("active", "200", "530"),
+        &["tunnel-heal"],
+    );
+    assert!(
+        out.status.success(),
+        "tunnel-heal exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("restarting only the tunnel"), "{stdout}");
+    let logged = read_fake_log(&tmp);
+    assert!(
+        logged
+            .lines()
+            .any(|l| l == "--user restart forge-anything-mcp-tunnel"),
+        "{logged}"
+    );
+    assert!(
+        !logged
+            .lines()
+            .any(|l| l == "--user restart forge-anything-mcp"),
+        "the MCP server must not bounce: {logged}"
+    );
+
+    // Healthy public endpoint: no action, no further restart.
+    let restarts_before = read_fake_log(&tmp).matches("restart").count();
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &heal_env("active", "200", "200"),
+        &["tunnel-heal"],
+    );
+    assert!(out.status.success(), "healthy heal exits 0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("no action"), "{stdout}");
+    assert_eq!(
+        read_fake_log(&tmp).matches("restart").count(),
+        restarts_before
+    );
+
+    // Local server down: restarting the tunnel cannot fix it.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &heal_env("active", "0", "530"),
+        &["tunnel-heal"],
+    );
+    assert!(out.status.success(), "local-down heal exits 0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("no action"), "{stdout}");
+    assert_eq!(
+        read_fake_log(&tmp).matches("restart").count(),
+        restarts_before
+    );
+
+    // Tunnel process stopped: operator intent, left alone.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &heal_env("inactive", "200", "530"),
+        &["tunnel-heal"],
+    );
+    assert!(out.status.success(), "stopped-tunnel heal exits 0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("no action"), "{stdout}");
+    assert_eq!(
+        read_fake_log(&tmp).matches("restart").count(),
+        restarts_before
+    );
+
+    // --install puts the watchdog units in place and arms the timer;
+    // a second run refreshes instead of failing.
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &heal_env("active", "200", "200"),
+        &["tunnel-heal", "--install"],
+    );
+    assert!(
+        out.status.success(),
+        "tunnel-heal --install exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("tunnel watchdog installed"), "{stdout}");
+    assert!(units.join("forge-anything-mcp-watchdog.service").is_file());
+    assert!(units.join("forge-anything-mcp-watchdog.timer").is_file());
+    let timer = fs::read_to_string(units.join("forge-anything-mcp-watchdog.timer"))
+        .expect("read watchdog timer");
+    assert!(timer.contains("OnUnitActiveSec=2min"), "{timer}");
+    let logged = read_fake_log(&tmp);
+    assert!(
+        logged.contains("--user enable --now forge-anything-mcp-watchdog.timer"),
+        "{logged}"
+    );
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &heal_env("active", "200", "200"),
+        &["tunnel-heal", "--install"],
+    );
+    assert!(out.status.success(), "second --install exits 0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("already installed"), "{stdout}");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn upgrade_up_to_date_installs_the_watchdog_on_an_existing_deploy() {
+    // The transition path: the upgrade into the watchdog version is
+    // run by the old binary, which never rewrites unit files.
+    // Re-running `upgrade` with the new binary (up to date) must
+    // install the watchdog onto the existing deploy.
+    let tmp = lifecycle_tmp("upgrade-watchdog");
+    let fakes = tmp.join("bin");
+    fs::create_dir_all(&fakes).expect("create fakes dir");
+    write_fake_systemctl(&fakes);
+    write_deploy_state(&tmp);
+    let units = tmp.join("xdg").join("systemd").join("user");
+    fs::create_dir_all(&units).expect("create unit dir");
+    fs::write(units.join("forge-anything-mcp.service"), "").expect("write mcp unit");
+    fs::write(units.join("forge-anything-mcp-tunnel.service"), "").expect("write tunnel unit");
+    let log = fake_log(&tmp);
+    let version = package_version();
+    let out = run_forge_lifecycle(
+        &tmp,
+        &fakes,
+        &[("FAKE_LOG", log.to_str().unwrap())],
+        &["upgrade", "--version", &version],
+    );
+    assert!(
+        out.status.success(),
+        "upgrade exits 0: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("up to date"), "{stdout}");
+    assert!(stdout.contains("tunnel watchdog installed"), "{stdout}");
+    assert!(units.join("forge-anything-mcp-watchdog.timer").is_file());
+    let _ = fs::remove_dir_all(&tmp);
 }
 
 // --- config: set / get / list / unset ---
@@ -2010,8 +2256,17 @@ fn upgrade_unknown_option_exits_1() {
 
 #[test]
 fn upgrade_to_the_current_version_reports_up_to_date() {
+    // Isolated home and no service backend: an up-to-date upgrade
+    // refreshes the tunnel watchdog when a deploy exists, and the
+    // test must never touch the real machine's deploy.
+    let tmp = lifecycle_tmp("upgrade-up-to-date");
     let version = package_version();
-    let out = run_forge(&["upgrade", "--version", &version]);
+    let out = run_forge_lifecycle(
+        &tmp,
+        &PathBuf::from("/usr/bin"),
+        &[("FORGE_SERVICE_BACKEND", "none")],
+        &["upgrade", "--version", &version],
+    );
     assert!(
         out.status.success(),
         "upgrade to the current version exits 0"

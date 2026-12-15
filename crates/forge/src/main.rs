@@ -15,7 +15,7 @@
 //! start     Start the deployed MCP server and tunnel
 //! stop      Stop the deployed MCP server and tunnel
 //! restart   Restart the deployed MCP server and tunnel
-//! status    Show whether the deployed services are running
+//! status    Show whether the deployed services run and answer
 //! upgrade   Upgrade the installed binary and the harness plugins
 //! smoke     Run system integrity checks
 //! verify    Run the QUICK_START phase 3 verification end to end
@@ -124,6 +124,9 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "session-search" => run_session_search(&rest),
         "policy" => policy::run(&rest),
         "start" | "stop" | "restart" | "status" => lifecycle::run(&command, &rest),
+        // Internal: the tunnel watchdog's heal check, run by the
+        // timer/agent/task `deploy` installs. Not in the help list.
+        "tunnel-heal" => lifecycle::run_tunnel_heal(&rest),
         "upgrade" => upgrade::run(&rest),
         "smoke" => run_script_command(&command, &rest),
         "verify" => verify::run(&rest),
@@ -309,7 +312,7 @@ fn help_text() -> String {
          \x20 start     Start the deployed MCP server and tunnel\n\
          \x20 stop      Stop the deployed MCP server and tunnel\n\
          \x20 restart   Restart the deployed MCP server and tunnel\n\
-         \x20 status    Show whether the deployed services are running\n\
+         \x20 status    Show whether the deployed services run and answer\n\
          \x20 upgrade   Upgrade the binary and the harness plugins\n\
          \x20 smoke     Run system integrity checks\n\
          \x20 verify    Run the phase 3 verification end to end\n\

@@ -13,7 +13,14 @@
 //! staged and a detached PowerShell helper swaps it in after this
 //! process exits, then restarts the services that were running. After
 //! the swap the deployed services that were running are restarted, so
-//! they pick up the new binary.
+//! they pick up the new binary, and the new binary is asked to
+//! install or refresh the tunnel watchdog (`tunnel-heal --install`)
+//! when a deploy exists, because restarting services alone never
+//! rewrites their unit files. An up-to-date run refreshes the
+//! watchdog too: the upgrade that crosses into a version with this
+//! step is still run by the old binary, so re-running `upgrade`
+//! once (now up to date, now the new binary), or `restart`, or a
+//! re-deploy, is what installs the watchdog on that transition.
 //!
 //! The plugin upgrade runs each harness's own update command when that
 //! harness's CLI is on PATH, and reports per harness. Cursor has no
@@ -57,7 +64,9 @@ Usage:\n\
 The binary upgrade downloads the release archive for this platform,\n\
 verifies its SHA256 against SHA256SUMS, and installs it over the current\n\
 binary. Services that were running are restarted so they pick up the new\n\
-binary. The plugin upgrade runs each harness's own update command when\n\
+binary, and when a deploy exists the tunnel watchdog is installed or\n\
+refreshed and armed (an up-to-date run does that refresh too). The\n\
+plugin upgrade runs each harness's own update command when\n\
 its CLI is on PATH (Claude, Pi, OMP, Codex, Antigravity, OpenCode, Copilot,\n\
 Hermes); Cursor has no CLI update path and is reported as a manual step.\n\
 Every harness needs a reload, a restart, or a new session to load the new\n\
@@ -100,8 +109,22 @@ pub fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
     let mut failed = false;
     let current = version::version();
     match upgrade_binary(&current, target.as_deref(), check_only)? {
-        BinaryOutcome::UpToDate(v) => println!("forge-anything is up to date ({v})."),
-        BinaryOutcome::Upgraded(v) => println!("forge-anything upgraded to {v}."),
+        BinaryOutcome::UpToDate(v) => {
+            println!("forge-anything is up to date ({v}).");
+            if !check_only {
+                refresh_watchdog();
+            }
+        }
+        BinaryOutcome::Upgraded(v) => {
+            println!("forge-anything upgraded to {v}.");
+            refresh_watchdog();
+        }
+        BinaryOutcome::Deferred(v) => {
+            // Windows: the helper swaps the binary in after this
+            // process exits, then installs/refreshes the watchdog
+            // with the new binary and restarts the services.
+            println!("forge-anything upgraded to {v}.");
+        }
         BinaryOutcome::Checked(v) => {
             println!("forge-anything {current} -> {v} available.");
         }
@@ -124,6 +147,9 @@ enum BinaryOutcome {
     Upgraded(String),
     /// `--check`: a newer version exists, nothing was installed.
     Checked(String),
+    /// Windows: a helper swaps the binary in after this process
+    /// exits, refreshes the watchdog, and restarts the services.
+    Deferred(String),
 }
 
 /// Resolve the target version, download it, verify it, and install it
@@ -204,7 +230,7 @@ fn upgrade_binary(
                 "upgrade: the new binary takes effect after this process exits; run `forge-anything --version` to confirm. If the swap fails, the helper logs it to {}.",
                 log.display()
             );
-            Ok(BinaryOutcome::Upgraded(wanted))
+            Ok(BinaryOutcome::Deferred(wanted))
         }
         Err(e) => {
             if stopped {
@@ -571,6 +597,22 @@ fn windows_helper_script(
         format!("    foreach ($task in @({tasks_list})) {{ Start-Task $task }}"),
         "    exit 1".to_string(),
         "}".to_string(),
+        // The new binary installs/refreshes the tunnel watchdog:
+        // restarting the tasks alone never rewrites their
+        // definitions, so without this an existing install would
+        // never gain the watchdog. A failure is logged, and the
+        // services still restart.
+        "try {".to_string(),
+        format!(
+            "    & '{}' tunnel-heal --install --name forge-anything-mcp",
+            ps_quote(installed)
+        ),
+        "    if ($LASTEXITCODE -ne 0) {".to_string(),
+        "        \"upgrade helper: tunnel-heal --install failed with exit code $LASTEXITCODE\" | Out-File -LiteralPath $log -Append".to_string(),
+        "    }".to_string(),
+        "} catch {".to_string(),
+        "    \"upgrade helper: tunnel-heal --install failed: $_\" | Out-File -LiteralPath $log -Append".to_string(),
+        "}".to_string(),
         format!("foreach ($task in @({tasks_list})) {{ Start-Task $task }}"),
         "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue"
             .to_string(),
@@ -685,6 +727,60 @@ fn run_command(cmd: &str, args: &[&str]) -> Result<String, String> {
         return Err(format!("{cmd} failed: {detail}"));
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Install or refresh the tunnel watchdog for the default deploy,
+/// by running the binary now on disk (`tunnel-heal --install`).
+/// After a swap that is the new binary, which is the point:
+/// restarting the services never rewrites unit files, so without
+/// this step an existing install would never gain the watchdog.
+/// Skipped silently when no deploy exists; a failure is a warning
+/// with the manual fix, not a failed upgrade, because the binary
+/// itself already upgraded.
+fn refresh_watchdog() {
+    match crate::deploy::load_deploy_state(&deploy_name()) {
+        Ok(Some(_)) => {}
+        Ok(None) => return,
+        Err(e) => {
+            eprintln!("warning: could not check the deploy for the tunnel watchdog: {e}");
+            return;
+        }
+    }
+    let exe = match env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            eprintln!("warning: could not refresh the tunnel watchdog: {e}");
+            return;
+        }
+    };
+    match Command::new(&exe)
+        .args(["tunnel-heal", "--install", "--name", &deploy_name()])
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            // Relay the installed/refreshed line; the quiet
+            // nothing-to-heal notes (no backend, --no-service
+            // deploy) are not upgrade news.
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                if line.contains("tunnel watchdog") {
+                    println!("{line}");
+                }
+            }
+        }
+        Ok(out) => {
+            let detail = String::from_utf8_lossy(&out.stderr);
+            eprintln!(
+                "warning: the tunnel watchdog could not be installed or refreshed ({}); install it with: forge-anything restart",
+                detail.trim()
+            );
+        }
+        Err(e) => {
+            eprintln!(
+                "warning: the tunnel watchdog could not be installed or refreshed ({e}); install it with: forge-anything restart"
+            );
+        }
+    }
 }
 
 // --- deployed services -----------------------------------------------------
@@ -1486,6 +1582,18 @@ mod tests {
         assert!(
             script.contains("Move-Item failed"),
             "logs a failed move instead of continuing silently: {script}"
+        );
+        assert!(
+            script.contains("tunnel-heal --install --name forge-anything-mcp"),
+            "refreshes the tunnel watchdog with the new binary: {script}"
+        );
+        let move_pos = script.find("Move-Item").expect("move in script");
+        let heal_pos = script
+            .find("tunnel-heal --install")
+            .expect("heal in script");
+        assert!(
+            move_pos < heal_pos,
+            "watchdog refresh runs after the swap, with the new binary: {script}"
         );
         assert!(
             script.contains("Remove-Item -LiteralPath $MyInvocation.MyCommand.Path"),

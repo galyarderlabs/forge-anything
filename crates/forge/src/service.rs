@@ -14,6 +14,19 @@
 //! with, so the lifecycle commands manage exactly what `deploy`
 //! installed, by the same names.
 //!
+//! Alongside the two services, `deploy` installs a tunnel watchdog
+//! that runs `forge-anything tunnel-heal` about every two minutes: a
+//! systemd timer plus oneshot service on Linux, a `StartInterval`
+//! LaunchAgent on macOS, a repeating scheduled task on Windows. The
+//! watchdog exists because cloudflared can stay alive with a dead
+//! connection (wifi drops and returns): `Restart=always` never fires
+//! because the process never exits, so something has to probe the
+//! public health endpoint and restart only the tunnel when it is
+//! dead while the local server answers. `installed()` deliberately
+//! ignores the watchdog, so an install from before the watchdog
+//! existed still counts as installed; `start`/`restart`/`upgrade`
+//! and a re-deploy install the watchdog onto such an install.
+//!
 //! `FORGE_SERVICE_BACKEND` overrides detection (`systemd`, `launchd`,
 //! `schtasks`, `none`); it exists for the tests and as an escape
 //! hatch, and an unknown or empty value falls back to detection.
@@ -187,6 +200,33 @@ fn tunnel_task_name(name: &str) -> String {
     format!("{} Tunnel", mcp_task_name(name))
 }
 
+/// The watchdog service name: the MCP name with `-watchdog` on the
+/// end. On systemd this is the oneshot service; the timer that runs
+/// it is the same name with a `.timer` suffix.
+pub(crate) fn watchdog_service_name(name: &str) -> String {
+    format!("{}-watchdog", mcp_service_name(name))
+}
+
+/// The LaunchAgent label for the watchdog.
+fn watchdog_label(name: &str) -> String {
+    format!("io.galyarderlabs.{}", watchdog_service_name(name))
+}
+
+/// The Task Scheduler name for the watchdog.
+fn watchdog_task_name(name: &str) -> String {
+    format!("{} Watchdog", mcp_task_name(name))
+}
+
+/// The backend-specific watchdog name (timer base name on systemd,
+/// label on launchd, task name on Windows).
+pub(crate) fn watchdog_name(backend: Backend, name: &str) -> String {
+    match backend {
+        Backend::Systemd => watchdog_service_name(name),
+        Backend::Launchd => watchdog_label(name),
+        Backend::ScheduledTask => watchdog_task_name(name),
+    }
+}
+
 /// The backend-specific names for both services, MCP first.
 pub(crate) fn service_names(backend: Backend, name: &str) -> (String, String) {
     match backend {
@@ -325,6 +365,14 @@ pub fn restart_service(backend: Backend, role: &str, service: &str) -> Result<()
     restart_one(backend, role, service)
 }
 
+/// Restart only the tunnel service for a deploy name. The watchdog's
+/// heal check uses this: the MCP server is healthy, only the tunnel
+/// connection is dead, so the server must not bounce with it.
+pub fn restart_tunnel(backend: Backend, name: &str) -> Result<(), String> {
+    let (_, tunnel) = service_names(backend, name);
+    restart_one(backend, "tunnel", &tunnel)
+}
+
 fn restart_one(backend: Backend, role: &str, service: &str) -> Result<(), String> {
     match backend {
         // `restart` restarts a running service and starts a
@@ -375,6 +423,257 @@ pub fn installed(backend: Backend, name: &str) -> bool {
         .any(|s| s.state != ServiceState::NotInstalled)
 }
 
+/// The watchdog's state. `Running` means armed: the timer/agent/task
+/// will fire the heal check on its interval. Between firings the
+/// heal process itself is not running, and that is still `Running`
+/// here, because armed is the state that matters. A watchdog that
+/// was never installed (an install from before it existed) reports
+/// `NotInstalled`, never an error.
+pub fn watchdog_status(backend: Backend, name: &str) -> ServiceStatus {
+    ServiceStatus {
+        role: "Watchdog",
+        state: watchdog_state(backend, name),
+        name: watchdog_name(backend, name),
+    }
+}
+
+fn watchdog_state(backend: Backend, name: &str) -> ServiceState {
+    match backend {
+        Backend::Systemd => {
+            let watchdog = watchdog_service_name(name);
+            let Ok(dir) = systemd_unit_dir() else {
+                return ServiceState::NotInstalled;
+            };
+            if !dir.join(format!("{watchdog}.timer")).is_file() {
+                return ServiceState::NotInstalled;
+            }
+            let (out, ok) = command_output(
+                "systemctl",
+                &["--user", "is-active", &format!("{watchdog}.timer")],
+            );
+            if ok && out.trim() == "active" {
+                ServiceState::Running
+            } else if out.trim() == "failed" {
+                ServiceState::Failed
+            } else {
+                ServiceState::Stopped
+            }
+        }
+        Backend::Launchd => {
+            let label = watchdog_label(name);
+            let Ok(dir) = launchd_agent_dir() else {
+                return ServiceState::NotInstalled;
+            };
+            if !dir.join(format!("{label}.plist")).is_file() {
+                return ServiceState::NotInstalled;
+            }
+            // Loaded means armed, even though no heal process runs
+            // between intervals (`launchctl list` shows PID `-`).
+            if command_ok("launchctl", &["list", &label]) {
+                ServiceState::Running
+            } else {
+                ServiceState::Stopped
+            }
+        }
+        Backend::ScheduledTask => {
+            let task = watchdog_task_name(name);
+            let (out, ok) =
+                command_output("schtasks", &["/query", "/tn", &task, "/fo", "list", "/v"]);
+            if !ok {
+                return ServiceState::NotInstalled;
+            }
+            // `Ready` means armed for the next interval; only a
+            // disabled task (what `stop` leaves behind) is stopped.
+            match schtasks_status_word(&out).as_deref() {
+                Some(word) if word.eq_ignore_ascii_case("Disabled") => ServiceState::Stopped,
+                _ => ServiceState::Running,
+            }
+        }
+    }
+}
+
+/// Install or refresh the watchdog for a deploy and arm it. The
+/// watchdog definition only needs the binary path and the deploy
+/// name (the heal check reads the hostname and port from the deploy
+/// state), so this works without a full deploy spec: `deploy`,
+/// `start`, `restart`, and `upgrade` all call it, which is how an
+/// install from before the watchdog existed picks it up without a
+/// redeploy. Returns true when the watchdog was not installed
+/// before this call.
+pub fn ensure_watchdog(backend: Backend, name: &str, exe: &Path) -> Result<bool, String> {
+    let newly = watchdog_state(backend, name) == ServiceState::NotInstalled;
+    match backend {
+        Backend::Systemd => {
+            let dir = systemd_unit_dir()?;
+            fs::create_dir_all(&dir)
+                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+            let watchdog = watchdog_service_name(name);
+            let service_path = dir.join(format!("{watchdog}.service"));
+            let timer_path = dir.join(format!("{watchdog}.timer"));
+            let unit = watchdog_unit(name, exe);
+            let timer_text = watchdog_timer(name);
+            let changed = fs::read_to_string(&service_path).ok().as_deref() != Some(&unit)
+                || fs::read_to_string(&timer_path).ok().as_deref() != Some(&timer_text);
+            fs::write(&service_path, &unit)
+                .map_err(|e| format!("cannot write {}: {e}", service_path.display()))?;
+            fs::write(&timer_path, &timer_text)
+                .map_err(|e| format!("cannot write {}: {e}", timer_path.display()))?;
+            if !systemctl_user(&["daemon-reload"]) {
+                return Err("systemctl --user daemon-reload failed".to_string());
+            }
+            let timer = format!("{watchdog}.timer");
+            if !systemctl_user(&["enable", "--now", &timer]) {
+                return Err(format!("systemctl --user enable --now {timer} failed"));
+            }
+            if changed && !newly {
+                // An already active timer keeps its old schedule
+                // until restarted; apply the refreshed definition.
+                let _ = systemctl_user(&["restart", &timer]);
+            }
+        }
+        Backend::Launchd => {
+            let dir = launchd_agent_dir()?;
+            fs::create_dir_all(&dir)
+                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+            let label = watchdog_label(name);
+            let log = launchd_log_path(&label)?;
+            if let Some(parent) = log.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+            }
+            let plist_path = dir.join(format!("{label}.plist"));
+            let plist = watchdog_plist(name, exe, &log);
+            let changed = fs::read_to_string(&plist_path).ok().as_deref() != Some(&plist);
+            write_plist(&plist_path, &plist)?;
+            let loaded = command_ok("launchctl", &["list", &label]);
+            if loaded && changed {
+                // A loaded agent keeps its old definition; reload
+                // it so the refreshed plist is the one that fires.
+                let _ = launchd_stop(&label);
+            }
+            if !loaded || changed {
+                let uid = user_id()?;
+                if !command_ok(
+                    "launchctl",
+                    &[
+                        "bootstrap",
+                        &format!("gui/{uid}"),
+                        &plist_path.display().to_string(),
+                    ],
+                ) {
+                    return Err(format!("launchctl bootstrap failed for {label}"));
+                }
+            }
+        }
+        Backend::ScheduledTask => {
+            let dir = config_dir()?;
+            let task = watchdog_task_name(name);
+            let cmd_path = dir.join(format!("{}.cmd", watchdog_service_name(name)));
+            write_cmd(&cmd_path, &watchdog_cmd(name, exe))?;
+            let tr = format!("\"{}\"", cmd_path.display());
+            if !command_ok(
+                "schtasks",
+                &[
+                    "/create", "/tn", &task, "/tr", &tr, "/sc", "minute", "/mo", "2", "/rl",
+                    "limited", "/f",
+                ],
+            ) {
+                return Err(format!("schtasks /create failed for task {task}"));
+            }
+            if !command_ok("schtasks", &["/change", "/tn", &task, "/enable"]) {
+                return Err(format!("schtasks /change /enable failed for task {task}"));
+            }
+        }
+    }
+    Ok(newly)
+}
+
+/// Disarm the watchdog, so a stopped deploy stays stopped: the heal
+/// check must not revive a tunnel the operator stopped. Returns
+/// true when an armed watchdog was disarmed; a missing or already
+/// disarmed watchdog is not an error (old installs have none).
+pub fn stop_watchdog(backend: Backend, name: &str) -> Result<bool, String> {
+    if watchdog_state(backend, name) != ServiceState::Running {
+        return Ok(false);
+    }
+    let watchdog = watchdog_name(backend, name);
+    let base = format!("could not stop the watchdog ({watchdog})");
+    match backend {
+        Backend::Systemd => {
+            let timer = format!("{watchdog}.timer");
+            let (stderr, ok) = command_stderr("systemctl", &["--user", "stop", &timer]);
+            if ok {
+                Ok(true)
+            } else {
+                Err(command_error(base, &stderr))
+            }
+        }
+        Backend::Launchd => {
+            if launchd_stop(&watchdog) {
+                Ok(true)
+            } else {
+                Err(base)
+            }
+        }
+        Backend::ScheduledTask => {
+            // `/end` alone only ends a heal run in flight; the
+            // repeating schedule would fire again. Disabling is
+            // what disarms it, and `start` re-enables it.
+            let _ = command_ok("schtasks", &["/end", "/tn", &watchdog]);
+            let (stderr, ok) =
+                command_stderr("schtasks", &["/change", "/tn", &watchdog, "/disable"]);
+            if ok {
+                Ok(true)
+            } else {
+                Err(command_error(base, &stderr))
+            }
+        }
+    }
+}
+
+/// Refresh the watchdog definition and re-arm it, so a restart picks
+/// up a new binary path or interval the way it picks up new unit
+/// files for the two services. Returns true when the watchdog was
+/// newly installed by this call.
+pub fn restart_watchdog(backend: Backend, name: &str, exe: &Path) -> Result<bool, String> {
+    let newly = ensure_watchdog(backend, name, exe)?;
+    if newly {
+        return Ok(true);
+    }
+    let watchdog = watchdog_name(backend, name);
+    match backend {
+        Backend::Systemd => {
+            // `enable --now` on an already active timer keeps the
+            // old schedule; restarting the timer applies the
+            // refreshed definition.
+            let timer = format!("{watchdog}.timer");
+            let (stderr, ok) = command_stderr("systemctl", &["--user", "restart", &timer]);
+            if ok {
+                Ok(false)
+            } else {
+                Err(command_error(
+                    format!("could not restart the watchdog timer ({timer})"),
+                    &stderr,
+                ))
+            }
+        }
+        Backend::Launchd => {
+            // A loaded agent keeps its old definition; reload it so
+            // the refreshed plist is the one that fires.
+            let _ = launchd_stop(&watchdog);
+            if launchd_start(&watchdog) {
+                Ok(false)
+            } else {
+                Err(format!("could not restart the watchdog agent ({watchdog})"))
+            }
+        }
+        // `ensure_watchdog` already rewrote the wrapper, recreated
+        // the repeating task, and enabled it; there is nothing
+        // further to restart.
+        Backend::ScheduledTask => Ok(false),
+    }
+}
+
 /// Remove both services: stop them, then delete their definitions.
 /// A missing service is not an error. No CLI calls this yet; it is
 /// the counterpart `deploy --remove` (or an undeploy command) will
@@ -382,30 +681,41 @@ pub fn installed(backend: Backend, name: &str) -> bool {
 #[allow(dead_code)]
 pub fn remove(backend: Backend, name: &str) -> Result<(), String> {
     let (mcp, tunnel) = service_names(backend, name);
+    let watchdog = watchdog_name(backend, name);
     match backend {
         Backend::Systemd => {
-            let _ = command_ok("systemctl", &["--user", "disable", "--now", &mcp, &tunnel]);
+            let timer = format!("{watchdog}.timer");
+            let _ = command_ok(
+                "systemctl",
+                &["--user", "disable", "--now", &mcp, &tunnel, &timer],
+            );
             let dir = systemd_unit_dir()?;
             let _ = fs::remove_file(dir.join(format!("{mcp}.service")));
             let _ = fs::remove_file(dir.join(format!("{tunnel}.service")));
+            let _ = fs::remove_file(dir.join(format!("{watchdog}.service")));
+            let _ = fs::remove_file(dir.join(format!("{watchdog}.timer")));
             let _ = command_ok("systemctl", &["--user", "daemon-reload"]);
         }
         Backend::Launchd => {
             if let Ok(uid) = user_id() {
                 let _ = command_ok("launchctl", &["bootout", &format!("gui/{uid}"), &mcp]);
                 let _ = command_ok("launchctl", &["bootout", &format!("gui/{uid}"), &tunnel]);
+                let _ = command_ok("launchctl", &["bootout", &format!("gui/{uid}"), &watchdog]);
             }
             if let Ok(dir) = launchd_agent_dir() {
                 let _ = fs::remove_file(dir.join(format!("{mcp}.plist")));
                 let _ = fs::remove_file(dir.join(format!("{tunnel}.plist")));
+                let _ = fs::remove_file(dir.join(format!("{watchdog}.plist")));
             }
         }
         Backend::ScheduledTask => {
             let _ = command_ok("schtasks", &["/delete", "/tn", &mcp, "/f"]);
             let _ = command_ok("schtasks", &["/delete", "/tn", &tunnel, "/f"]);
+            let _ = command_ok("schtasks", &["/delete", "/tn", &watchdog, "/f"]);
             if let Ok(dir) = config_dir() {
                 let _ = fs::remove_file(dir.join(format!("{}.cmd", mcp_service_name(name))));
                 let _ = fs::remove_file(dir.join(format!("{}.cmd", tunnel_service_name(name))));
+                let _ = fs::remove_file(dir.join(format!("{}.cmd", watchdog_service_name(name))));
             }
         }
     }
@@ -538,18 +848,23 @@ fn parse_launchctl_list(output: &str, label: &str) -> ServiceState {
 /// `Status:` line reads `Running` while it runs, `Ready` (and the
 /// other idle words) while it does not.
 fn parse_schtasks_status(output: &str) -> ServiceState {
+    match schtasks_status_word(output).as_deref() {
+        Some(word) if word.eq_ignore_ascii_case("Running") => ServiceState::Running,
+        _ => ServiceState::Stopped,
+    }
+}
+
+/// The `Status:` word in `schtasks /query /fo list /v` output
+/// (`Running`, `Ready`, `Disabled`, ...), when present.
+fn schtasks_status_word(output: &str) -> Option<String> {
     for line in output.lines() {
-        if let Some(value) = line.split_once(':') {
-            if value.0.trim().eq_ignore_ascii_case("Status") {
-                return if value.1.trim().eq_ignore_ascii_case("Running") {
-                    ServiceState::Running
-                } else {
-                    ServiceState::Stopped
-                };
+        if let Some((key, value)) = line.split_once(':') {
+            if key.trim().eq_ignore_ascii_case("Status") {
+                return Some(value.trim().to_string());
             }
         }
     }
-    ServiceState::Stopped
+    None
 }
 
 /// The plan lines `--dry-run` prints for one backend: the service
@@ -557,14 +872,19 @@ fn parse_schtasks_status(output: &str) -> ServiceState {
 /// and start them. No leading spaces; the caller indents.
 pub(crate) fn dry_run_lines(backend: Backend, name: &str) -> Result<Vec<String>, String> {
     let (mcp, tunnel) = service_names(backend, name);
+    let watchdog = watchdog_name(backend, name);
     match backend {
         Backend::Systemd => {
             let dir = systemd_unit_dir()?;
             Ok(vec![
                 dir.join(format!("{mcp}.service")).display().to_string(),
                 dir.join(format!("{tunnel}.service")).display().to_string(),
+                dir.join(format!("{watchdog}.service"))
+                    .display()
+                    .to_string(),
+                dir.join(format!("{watchdog}.timer")).display().to_string(),
                 "systemctl --user daemon-reload".to_string(),
-                format!("systemctl --user enable --now {mcp} {tunnel}"),
+                format!("systemctl --user enable --now {mcp} {tunnel} {watchdog}.timer"),
             ])
         }
         Backend::Launchd => {
@@ -573,6 +893,7 @@ pub(crate) fn dry_run_lines(backend: Backend, name: &str) -> Result<Vec<String>,
             Ok(vec![
                 dir.join(format!("{mcp}.plist")).display().to_string(),
                 dir.join(format!("{tunnel}.plist")).display().to_string(),
+                dir.join(format!("{watchdog}.plist")).display().to_string(),
                 format!(
                     "launchctl bootstrap gui/{uid} {}",
                     dir.join(format!("{mcp}.plist")).display()
@@ -581,12 +902,17 @@ pub(crate) fn dry_run_lines(backend: Backend, name: &str) -> Result<Vec<String>,
                     "launchctl bootstrap gui/{uid} {}",
                     dir.join(format!("{tunnel}.plist")).display()
                 ),
+                format!(
+                    "launchctl bootstrap gui/{uid} {}",
+                    dir.join(format!("{watchdog}.plist")).display()
+                ),
             ])
         }
         Backend::ScheduledTask => {
             let dir = config_dir()?;
             let mcp_cmd = dir.join(format!("{}.cmd", mcp_service_name(name)));
             let tunnel_cmd = dir.join(format!("{}.cmd", tunnel_service_name(name)));
+            let watchdog_cmd = dir.join(format!("{}.cmd", watchdog_service_name(name)));
             Ok(vec![
                 format!(
                     "schtasks /create /tn \"{mcp}\" /tr \"{}\" /sc onlogon /rl limited /f",
@@ -598,6 +924,10 @@ pub(crate) fn dry_run_lines(backend: Backend, name: &str) -> Result<Vec<String>,
                     tunnel_cmd.display()
                 ),
                 format!("schtasks /run /tn \"{tunnel}\""),
+                format!(
+                    "schtasks /create /tn \"{watchdog}\" /tr \"{}\" /sc minute /mo 2 /rl limited /f",
+                    watchdog_cmd.display()
+                ),
             ])
         }
     }
@@ -676,6 +1006,43 @@ fn tunnel_unit(spec: &ServiceSpec) -> String {
     )
 }
 
+/// The watchdog oneshot: one heal check. It probes the local and
+/// public health endpoints and restarts only the tunnel when the
+/// local server answers but the public URL does not, twice in a row.
+/// No env file: the heal check needs no token, only the deploy state.
+fn watchdog_unit(name: &str, exe: &Path) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Forge Anything tunnel watchdog ({name})\n\
+         \n\
+         [Service]\n\
+         Type=oneshot\n\
+         ExecStart={} tunnel-heal --name {name}\n",
+        exe.display()
+    )
+}
+
+/// The watchdog timer: first check two minutes after the timer is
+/// armed (deploy, login, reboot), then every two minutes after the
+/// previous check. `AccuracySec` keeps the interval honest; the
+/// systemd default would let a firing drift by up to a minute.
+fn watchdog_timer(name: &str) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Run the Forge Anything tunnel watchdog every two minutes ({name})\n\
+         \n\
+         [Timer]\n\
+         OnActiveSec=2min\n\
+         OnUnitActiveSec=2min\n\
+         AccuracySec=10s\n\
+         Unit={}.service\n\
+         \n\
+         [Install]\n\
+         WantedBy=timers.target\n",
+        watchdog_service_name(name)
+    )
+}
+
 /// `systemctl --user <args>`; true when it exits 0.
 fn systemctl_user(args: &[&str]) -> bool {
     command_ok("systemctl", &{
@@ -697,18 +1064,26 @@ fn install_systemd(spec: &ServiceSpec) -> Result<bool, String> {
     fs::create_dir_all(&wd).map_err(|e| format!("cannot create {}: {e}", wd.display()))?;
     let mcp = mcp_service_name(&spec.name);
     let tunnel = tunnel_service_name(&spec.name);
+    let watchdog = watchdog_service_name(&spec.name);
+    let timer = format!("{watchdog}.timer");
     let mcp_path = dir.join(format!("{mcp}.service"));
     let tunnel_path = dir.join(format!("{tunnel}.service"));
+    let watchdog_path = dir.join(format!("{watchdog}.service"));
+    let timer_path = dir.join(format!("{watchdog}.timer"));
     fs::write(&mcp_path, mcp_unit(spec))
         .map_err(|e| format!("cannot write {}: {e}", mcp_path.display()))?;
     fs::write(&tunnel_path, tunnel_unit(spec))
         .map_err(|e| format!("cannot write {}: {e}", tunnel_path.display()))?;
+    fs::write(&watchdog_path, watchdog_unit(&spec.name, &spec.exe))
+        .map_err(|e| format!("cannot write {}: {e}", watchdog_path.display()))?;
+    fs::write(&timer_path, watchdog_timer(&spec.name))
+        .map_err(|e| format!("cannot write {}: {e}", timer_path.display()))?;
     if !systemctl_user(&["daemon-reload"]) {
         return Ok(false);
     }
-    if !systemctl_user(&["enable", "--now", &mcp, &tunnel]) {
+    if !systemctl_user(&["enable", "--now", &mcp, &tunnel, &timer]) {
         return Err(format!(
-            "systemctl --user enable --now {mcp} {tunnel} failed"
+            "systemctl --user enable --now {mcp} {tunnel} {timer} failed"
         ));
     }
     // Best effort: keep the services running after logout and reboot.
@@ -779,6 +1154,41 @@ fn launchd_plist(
     env: &[(String, String)],
     log_path: &Path,
 ) -> String {
+    launchd_plist_with(label, program, env, log_path, true, true, None)
+}
+
+/// The watchdog plist: the heal check every two minutes
+/// (`StartInterval`), not kept alive and not run at load, so the
+/// first check lands one interval after the agent is armed. No
+/// environment: the heal check needs no token.
+fn watchdog_plist(name: &str, exe: &Path, log_path: &Path) -> String {
+    let program = vec![
+        exe.display().to_string(),
+        "tunnel-heal".to_string(),
+        "--name".to_string(),
+        name.to_string(),
+    ];
+    launchd_plist_with(
+        &watchdog_label(name),
+        &program,
+        &[],
+        log_path,
+        false,
+        false,
+        Some(120),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn launchd_plist_with(
+    label: &str,
+    program: &[String],
+    env: &[(String, String)],
+    log_path: &Path,
+    run_at_load: bool,
+    keep_alive: bool,
+    start_interval: Option<u64>,
+) -> String {
     let mut args = String::new();
     for a in program {
         args.push_str(&format!("    <string>{}</string>\n", xml_escape(a)));
@@ -791,6 +1201,12 @@ fn launchd_plist(
             xml_escape(v)
         ));
     }
+    let interval = match start_interval {
+        Some(secs) => format!(
+            "         \x20 <key>StartInterval</key>\n         \x20 <integer>{secs}</integer>\n"
+        ),
+        None => String::new(),
+    };
     // No WorkingDirectory when HOME cannot be resolved: launchd
     // then defaults to the user's home, as before.
     let workdir = workdir()
@@ -818,9 +1234,10 @@ fn launchd_plist(
          \x20 </dict>\n\
          {workdir}\
          \x20 <key>RunAtLoad</key>\n\
-         \x20 <true/>\n\
+         \x20 <{run_at_load}/>\n\
          \x20 <key>KeepAlive</key>\n\
-         \x20 <true/>\n\
+         \x20 <{keep_alive}/>\n\
+         {interval}\
          \x20 <key>StandardOutPath</key>\n\
          \x20 <string>{log}</string>\n\
          \x20 <key>StandardErrorPath</key>\n\
@@ -829,6 +1246,9 @@ fn launchd_plist(
          </plist>\n",
         log = xml_escape(&log_path.display().to_string()),
         workdir = workdir,
+        run_at_load = if run_at_load { "true" } else { "false" },
+        keep_alive = if keep_alive { "true" } else { "false" },
+        interval = interval,
     )
 }
 
@@ -892,8 +1312,11 @@ fn install_launchd(spec: &ServiceSpec) -> Result<bool, String> {
     if let Some(t) = &spec.tunnel_token {
         tunnel_env.push(("TUNNEL_TOKEN".to_string(), t.clone()));
     }
+    let watchdog = watchdog_label(&spec.name);
+    let watchdog_log = launchd_log_path(&watchdog)?;
     let mcp_path = dir.join(format!("{mcp}.plist"));
     let tunnel_path = dir.join(format!("{tunnel}.plist"));
+    let watchdog_path = dir.join(format!("{watchdog}.plist"));
     write_plist(
         &mcp_path,
         &launchd_plist(&mcp, &mcp_program, &mcp_env, &mcp_log),
@@ -901,6 +1324,10 @@ fn install_launchd(spec: &ServiceSpec) -> Result<bool, String> {
     write_plist(
         &tunnel_path,
         &launchd_plist(&tunnel, &tunnel_program, &tunnel_env, &tunnel_log),
+    )?;
+    write_plist(
+        &watchdog_path,
+        &watchdog_plist(&spec.name, &spec.exe, &watchdog_log),
     )?;
     let target = format!("gui/{uid}");
     if !command_ok(
@@ -912,6 +1339,20 @@ fn install_launchd(spec: &ServiceSpec) -> Result<bool, String> {
     ) {
         return Err(format!(
             "launchctl bootstrap {target} failed for {mcp} or {tunnel}"
+        ));
+    }
+    // A re-deploy rewrites the watchdog plist while the agent is
+    // already loaded; bootstrapping a loaded label fails, and the
+    // loaded agent keeps firing the heal check, so only bootstrap
+    // when it is not loaded yet.
+    if !command_ok("launchctl", &["list", &watchdog])
+        && !command_ok(
+            "launchctl",
+            &["bootstrap", &target, &watchdog_path.display().to_string()],
+        )
+    {
+        return Err(format!(
+            "launchctl bootstrap {target} failed for {watchdog}"
         ));
     }
     Ok(true)
@@ -1002,6 +1443,18 @@ fn schtasks_cmd(env_path: &Path, command: &[String]) -> String {
     out
 }
 
+/// The watchdog `.cmd` wrapper: one heal check. It reads no env
+/// file, because the heal check needs no token.
+fn watchdog_cmd(name: &str, exe: &Path) -> String {
+    let exe = exe.display().to_string();
+    let exe = if exe.contains(' ') {
+        format!("\"{exe}\"")
+    } else {
+        exe
+    };
+    format!("@echo off\r\n{exe} tunnel-heal --name {name}\r\n")
+}
+
 fn write_cmd(path: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -1056,6 +1509,26 @@ fn install_scheduled_task(spec: &ServiceSpec) -> Result<bool, String> {
         if !command_ok("schtasks", &["/run", "/tn", task]) {
             return Err(format!("schtasks /run failed for task {task}"));
         }
+    }
+    // The watchdog: a repeating task, every two minutes. It is not
+    // run once here; the first heal check lands on the schedule.
+    let watchdog = watchdog_task_name(&spec.name);
+    let watchdog_cmd_path = dir.join(format!("{}.cmd", watchdog_service_name(&spec.name)));
+    write_cmd(&watchdog_cmd_path, &watchdog_cmd(&spec.name, &spec.exe))?;
+    let tr = format!("\"{}\"", watchdog_cmd_path.display());
+    if !command_ok(
+        "schtasks",
+        &[
+            "/create", "/tn", &watchdog, "/tr", &tr, "/sc", "minute", "/mo", "2", "/rl", "limited",
+            "/f",
+        ],
+    ) {
+        return Err(format!("schtasks /create failed for task {watchdog}"));
+    }
+    if !command_ok("schtasks", &["/change", "/tn", &watchdog, "/enable"]) {
+        return Err(format!(
+            "schtasks /change /enable failed for task {watchdog}"
+        ));
     }
     Ok(true)
 }
@@ -1136,6 +1609,26 @@ mod tests {
         );
         assert_eq!(mcp_task_name("work"), "Forge Anything MCP (work)");
         assert_eq!(tunnel_task_name("work"), "Forge Anything MCP (work) Tunnel");
+        assert_eq!(
+            watchdog_service_name("forge-anything-mcp"),
+            "forge-anything-mcp-watchdog"
+        );
+        assert_eq!(
+            watchdog_service_name("work"),
+            "forge-anything-mcp-work-watchdog"
+        );
+        assert_eq!(
+            watchdog_label("forge-anything-mcp"),
+            "io.galyarderlabs.forge-anything-mcp-watchdog"
+        );
+        assert_eq!(
+            watchdog_task_name("forge-anything-mcp"),
+            "Forge Anything MCP Watchdog"
+        );
+        assert_eq!(
+            watchdog_task_name("work"),
+            "Forge Anything MCP (work) Watchdog"
+        );
     }
 
     #[test]
@@ -1295,6 +1788,63 @@ mod tests {
             parse_schtasks_status("TaskName: Forge Anything MCP\n"),
             ServiceState::Stopped
         );
+    }
+
+    #[test]
+    fn watchdog_units_run_the_heal_check_every_two_minutes() {
+        let s = spec();
+        let unit = watchdog_unit(&s.name, &s.exe).replace('\\', "/");
+        assert!(unit.contains("Type=oneshot"), "{unit}");
+        assert!(
+            unit.contains(
+                "ExecStart=/home/u/.local/bin/forge-anything tunnel-heal --name forge-anything-mcp"
+            ),
+            "{unit}"
+        );
+        // No token reaches the watchdog: it needs none.
+        assert!(!unit.contains("EnvironmentFile"), "{unit}");
+        assert!(!unit.contains("test-mcp-value"), "{unit}");
+        let timer = watchdog_timer(&s.name);
+        assert!(timer.contains("OnActiveSec=2min"), "{timer}");
+        assert!(timer.contains("OnUnitActiveSec=2min"), "{timer}");
+        assert!(
+            timer.contains("Unit=forge-anything-mcp-watchdog.service"),
+            "{timer}"
+        );
+        assert!(timer.contains("WantedBy=timers.target"), "{timer}");
+    }
+
+    #[test]
+    fn watchdog_plist_uses_start_interval_without_keepalive() {
+        let s = spec();
+        let log = Path::new(
+            "/home/u/.config/forge-anything/logs/io.galyarderlabs.forge-anything-mcp-watchdog.log",
+        );
+        let plist = watchdog_plist(&s.name, &s.exe, log).replace('\\', "/");
+        assert!(
+            plist.contains("<string>io.galyarderlabs.forge-anything-mcp-watchdog</string>"),
+            "{plist}"
+        );
+        assert!(plist.contains("<string>tunnel-heal</string>"), "{plist}");
+        assert!(plist.contains("<key>StartInterval</key>"), "{plist}");
+        assert!(plist.contains("<integer>120</integer>"), "{plist}");
+        assert!(plist.contains("<key>RunAtLoad</key>"), "{plist}");
+        assert!(plist.contains("<false/>"), "{plist}");
+        assert!(!plist.contains("FORGE_MCP_TOKEN"), "{plist}");
+    }
+
+    #[test]
+    fn watchdog_cmd_runs_the_heal_check_without_secrets() {
+        let s = spec();
+        let text = watchdog_cmd(&s.name, &s.exe);
+        assert!(
+            text.contains(
+                "/home/u/.local/bin/forge-anything tunnel-heal --name forge-anything-mcp"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("test-mcp-value"), "{text}");
+        assert!(!text.contains(".env"), "{text}");
     }
 
     #[test]

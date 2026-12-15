@@ -61,8 +61,9 @@ The command:
    image/video reference is in `docs/MCP.md`.
 6. Installs and starts two services for this OS (the MCP server
    and the tunnel), so the MCP keeps running after the terminal
-   closes and across reboots. See "Manage the services" below for
-   which backend each OS uses.
+   closes and across reboots, plus a tunnel watchdog that revives
+   a dead tunnel connection (see "Tunnel watchdog" below). See
+   "Manage the services" below for which backend each OS uses.
 7. Verifies the public URL answers, retrying briefly for DNS.
 
 It prints the public URL and the bearer token once:
@@ -80,14 +81,14 @@ be hunted out of a file by hand.
 
 ## Manage the services
 
-Deploy installs two services (default name shown), on the backend
-for the OS:
+Deploy installs two services plus the tunnel watchdog (default
+name shown), on the backend for the OS:
 
 | OS | Backend | What is installed |
 | --- | --- | --- |
-| Linux | systemd user services | Two units, `forge-anything-mcp` and `forge-anything-mcp-tunnel`, in `~/.config/systemd/user/` |
-| macOS | LaunchAgents | Two plists, `io.galyarderlabs.forge-anything-mcp` and `io.galyarderlabs.forge-anything-mcp-tunnel`, in `~/Library/LaunchAgents/` (0600; the token lives in the plist, so a redeploy rewrites it) |
-| Windows | Task Scheduler | Two tasks at logon, `Forge Anything MCP` and `Forge Anything MCP Tunnel`, running `.cmd` wrappers in the config dir that read the deploy env file |
+| Linux | systemd user services | Two units, `forge-anything-mcp` and `forge-anything-mcp-tunnel`, plus the watchdog oneshot and timer `forge-anything-mcp-watchdog.service` / `.timer`, in `~/.config/systemd/user/` |
+| macOS | LaunchAgents | Two plists, `io.galyarderlabs.forge-anything-mcp` and `io.galyarderlabs.forge-anything-mcp-tunnel`, plus the watchdog agent `io.galyarderlabs.forge-anything-mcp-watchdog` (`StartInterval` 120s), in `~/Library/LaunchAgents/` (0600; the token lives in the MCP plist, so a redeploy rewrites it) |
+| Windows | Task Scheduler | Two tasks at logon, `Forge Anything MCP` and `Forge Anything MCP Tunnel`, running `.cmd` wrappers in the config dir that read the deploy env file, plus the repeating watchdog task `Forge Anything MCP Watchdog` (every 2 minutes) |
 
 Manage them with the lifecycle commands (same names on every OS):
 
@@ -100,16 +101,66 @@ forge-anything status --name work
 ```
 
 `status` prints each service in plain words (running, stopped,
-failed, not installed) plus the public URL, and exits 0 whenever it
-could answer. `start` and `stop` leave services that are already in
-that state alone. `restart` stops both services and starts them
-again, so the running server picks up a new binary or new unit
-files; a re-deploy restarts the services itself when they were
-already installed. On macOS `stop` unloads the services, so they stay
-stopped until `start` loads them again. When no deploy by that name
-exists, or nothing was installed as a service (for example the
-deploy was made with `--no-service`), the commands say so instead
-of deploying anything.
+failed, not installed) plus the public URL, and probes real
+connectivity: the local health endpoint
+(`http://127.0.0.1:<port>/health`) and the public one
+(`https://<host>/health`), each with a short timeout. Process state
+alone can lie: after a wifi drop, `cloudflared` can stay alive with
+a dead connection, so the tunnel process is running while the
+public health endpoint answers HTTP 530. The probe results and the
+plain-words `Connection:` line (connected, disconnected, or error,
+with the reason and the fix) say whether the endpoint actually
+answers:
+
+```text
+forge-anything-mcp (https://mcp.example.com/mcp)
+  MCP server: running (local health http://127.0.0.1:8931/health: answering, HTTP 200)
+  Tunnel: running (public health https://mcp.example.com/health: HTTP 530)
+  Watchdog: running
+  Connection: disconnected — the MCP server answers locally but the public URL does not (HTTP 530); the tunnel connection is dead. Fix: forge-anything restart
+```
+
+`status` exits 0 whenever it could answer, even when a service is
+stopped or the connection is disconnected. `start` and `stop` leave
+services that are already in that state alone; `start` also arms
+the watchdog (installing it first on a deploy that predates it),
+and `stop` disarms it, so a stopped deploy stays stopped.
+`restart` restarts both services, so the running server picks up a
+new binary or new unit files, and refreshes and re-arms the
+watchdog; a re-deploy restarts the services itself when they were
+already installed. On macOS `stop` unloads the services, so they
+stay stopped until `start` loads them again. When no deploy by
+that name exists, or nothing was installed as a service (for
+example the deploy was made with `--no-service`), the commands say
+so instead of deploying anything.
+
+## Tunnel watchdog
+
+The watchdog runs `forge-anything tunnel-heal` about every two
+minutes (systemd timer, LaunchAgent `StartInterval`, or repeating
+scheduled task). Each check probes the local and public health
+endpoints. When the local MCP server answers but the public
+endpoint fails on two probes about ten seconds apart, and the
+tunnel process is running, it restarts only the tunnel service.
+That is the wifi-drop case: the tunnel process never exits, so the
+service manager's restart-on-exit never fires, and only a probe
+can see the connection is dead. A stopped tunnel is left alone, a
+local server that does not answer is never "fixed" by restarting
+the tunnel, and one failed probe is treated as a flap, not a dead
+tunnel. While the network is still down the check keeps restarting
+the tunnel every two minutes, which is harmless; the first check
+after the network returns brings the endpoint back.
+
+An install from before the watchdog existed picks it up without a
+redeploy: `forge-anything restart` (or `start`) installs and arms
+it, a re-deploy installs it, and `forge-anything upgrade` installs
+or refreshes it when a deploy exists — including an up-to-date
+run, which matters for the upgrade that first brings the watchdog,
+because that upgrade is still run by the old binary. So after
+upgrading to the first watchdog version, run `forge-anything
+upgrade` once more, or `forge-anything restart`, and the watchdog
+is in place; `status` shows `Watchdog: not installed` with that
+fix until then. Later upgrades refresh it on their own.
 
 Or use the OS commands directly:
 
