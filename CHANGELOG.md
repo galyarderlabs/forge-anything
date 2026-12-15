@@ -2,6 +2,16 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.2] - 2026-12-15
+
+### Added
+
+- **Workdir layout rules, enforced per tool call.** The Forge workdir has one canonical layout and the server creates it on start: log files in `logs/`, scripts in `scripts/`, render and build projects in `projects/` with output inside the project, generated images and screenshots in `images/`, generated videos in `videos/`. The rule is written into the workdir `AGENTS.md` (appended once to an existing one), the bootstrap skill, the media skills, and the tool descriptions: never scatter files in the workdir root or the user's home directory.
+
+### Changed
+
+- Scheduler log moves from the workdir root to `logs/schedules.log` (an existing root copy is migrated on start). `start-job` logs live in `logs/jobs/` and shaped `shell` full logs in `logs/`, instead of the temp directory. Browser screenshots save to `images/` instead of a temp file. The Windows upgrade helper log lands in the workdir `logs/` folder instead of beside the binary.
+
 ## [4.20.1] - 2026-12-14
 
 ### Added
