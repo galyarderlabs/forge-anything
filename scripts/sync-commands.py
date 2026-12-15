@@ -47,7 +47,7 @@ CURSOR_DIR = REPO_ROOT / ".cursor" / "commands"
 SKILLS_DIR = REPO_ROOT / "skills"
 # Antigravity plugin skills: the plugin root is the repo root, so the
 # command-skills render at skills/<name>/SKILL.md. The directory holds
-# ONLY these renders — the 181 Forge skills live in .agents/skills/ and
+# ONLY these renders — the 182 Forge skills live in .agents/skills/ and
 # reach agy as workspace skills in projects that have them.
 
 # (pattern, replacement) pairs for the trailing **Note** line. \1 / \2 are the
