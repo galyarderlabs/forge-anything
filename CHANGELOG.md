@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.5] - 2026-12-15
+
+### Fixed
+
+- **Status tells the truth about a dead tunnel, and the tunnel revives itself.** After a wifi drop, `cloudflared` can stay alive with a dead connection (public health answers HTTP 530) while `forge-anything status` said `Tunnel: running`, because it only reported process state, and `Restart=always` never fired because the process never exited. `status` now probes the local and public health endpoints and prints a plain-words `Connection:` line (connected, disconnected, or error, with the reason and the `forge-anything restart` fix). `deploy` also installs a tunnel watchdog on every backend (systemd timer + oneshot, launchd `StartInterval` agent, repeating scheduled task) that runs the internal `tunnel-heal` check every two minutes and restarts only the tunnel when the local server answers but the public endpoint fails on two probes about ten seconds apart. Existing installs pick the watchdog up via `restart`/`start`, a re-deploy, or `upgrade` (including an up-to-date run, since the upgrade into this version is run by the old binary); `stop` disarms it.
+
 ## [4.20.4] - 2026-12-15
 
 ### Fixed
