@@ -11,6 +11,7 @@ Manifests synced:
   - .claude-plugin/marketplace.json (metadata.version + plugins[0].version)
   - .omp-plugin/marketplace.json (metadata.version + plugins[0].version)
   - .hermes-plugin/plugin.yaml (version: line)
+  - plugin.yaml (version: line; root copy current Hermes requires)
 
 There is no root plugin.json: it was dropped (2 Dec 2026) because the
 root Agent Plugins manifest made Codex resolve the plugin as
@@ -47,6 +48,7 @@ JSON_MANIFESTS = [
 
 YAML_MANIFESTS = [
     REPO_ROOT / ".hermes-plugin" / "plugin.yaml",
+    REPO_ROOT / "plugin.yaml",
 ]
 
 VERSION_RE = re.compile(r'("version"\s*:\s*")[^"]*(")')

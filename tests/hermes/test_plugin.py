@@ -18,10 +18,18 @@ BOOTSTRAP_MARKER = "forge-anything:using-forge-anything bootstrap for hermes"
 
 
 def _load_plugin():
-    """Re-import plugin module fresh."""
-    if "__init__" in sys.modules:
-        del sys.modules["__init__"]
-    return importlib.import_module("__init__")
+    """Load the plugin module fresh by path.
+
+    By path, not ``import __init__``: the repo root now carries its own
+    ``__init__.py`` (the Hermes entry shim), so the bare name is ambiguous
+    under pytest.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "forge_hermes_plugin", os.path.join(_PLUGIN_DIR, "__init__.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _fire_pre_llm(ctx, **kwargs):
@@ -212,7 +220,9 @@ class TestCommandRegistration:
         plugin.register(mock_ctx)
         rendered = Path(plugin._commands_file())
         expected = {
-            entry["name"]: entry["description"]
+            plugin.HERMES_COMMAND_RENAMES.get(entry["name"], entry["name"]): entry[
+                "description"
+            ]
             for entry in __import__("json").loads(rendered.read_text())["commands"]
         }
         expected["agent"] = (
@@ -325,3 +335,37 @@ class TestAgentCommand:
         result = handler(args="research")
         assert mock_ctx._injected == []
         assert result.startswith("Usage: /agent <slug> <goal>")
+
+
+class TestHermesBuiltInConflicts:
+    """Hermes owns /plan and /review; Forge registers namespaced names."""
+
+    def test_plan_and_review_register_namespaced(self, mock_ctx):
+        plugin = _load_plugin()
+        plugin.register(mock_ctx)
+        assert "plan" not in mock_ctx._commands
+        assert "review" not in mock_ctx._commands
+        assert "forge-plan" in mock_ctx._commands
+        assert "forge-review" in mock_ctx._commands
+
+
+class TestRootShim:
+    """Current Hermes requires plugin.yaml + __init__.py at the plugin
+    root; the root shim must delegate to .hermes-plugin/."""
+
+    def test_root_manifest_matches_nested(self):
+        root = Path(__file__).resolve().parents[2]
+        assert (root / "plugin.yaml").read_text() == (
+            root / ".hermes-plugin" / "plugin.yaml"
+        ).read_text()
+
+    def test_root_shim_registers(self, mock_ctx):
+        root = Path(__file__).resolve().parents[2]
+        spec = importlib.util.spec_from_file_location(
+            "forge_root_shim", root / "__init__.py"
+        )
+        shim = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shim)
+        shim.register(mock_ctx)
+        assert "pre_llm_call" in mock_ctx._hooks
+        assert "forge-plan" in mock_ctx._commands

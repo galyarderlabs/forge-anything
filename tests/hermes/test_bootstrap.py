@@ -1,12 +1,13 @@
 import importlib
+import importlib.util
 import os
 import sys
 
 import pytest
 
-sys.path.insert(0, os.path.abspath(
+_PLUGIN_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "../../.hermes-plugin")
-))
+)
 
 BOOTSTRAP_MARKER = "forge-anything:using-forge-anything bootstrap for hermes"
 
@@ -16,9 +17,18 @@ HERMES_CONTEXT_SPILL_LIMIT = 10_000
 
 
 def _load():
-    if "__init__" in sys.modules:
-        del sys.modules["__init__"]
-    return importlib.import_module("__init__")
+    """Load the plugin module fresh by path.
+
+    By path, not ``import __init__``: the repo root now carries its own
+    ``__init__.py`` (the Hermes entry shim), so the bare name is ambiguous
+    under pytest.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "forge_hermes_plugin", os.path.join(_PLUGIN_DIR, "__init__.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _bootstrap():
