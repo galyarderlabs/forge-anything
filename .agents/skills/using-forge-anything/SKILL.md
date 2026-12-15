@@ -10,6 +10,7 @@ description: Use when starting any conversation - establishes how to find and us
 - **Evidence before completion.** A claim counts only with proof you can check: tests, builds, logs, screenshots, workflow runs, or citations.
 - **Smallest viable path.** Do the minimum that meets the goal. No speculative architecture.
 - **Durable handoff.** Useful work leaves a readable artifact: a report, a release note, a decision, a PR, an issue, a doc, or a reusable skill.
+- **Workdir layout, hard rule.** Every tool call that creates files puts them in their folder under the Forge workdir (`~/forge-anything`), never scattered in the workdir root or the user's home directory: log files (including redirected shell output and upgrade logs) in `logs/`, scripts in `scripts/`, render and build projects in `projects/` with output inside the project (`projects/<name>/out/`), generated images and screenshots in `images/`, generated videos in `videos/`, reports in `docs/reports/`. A file that fits no folder gets a folder, not the root. Clean up after yourself in the same task: a stray log or script left behind is unfinished work.
 
 ## The Flow
 

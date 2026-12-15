@@ -291,21 +291,56 @@ pub fn forge_home_root() -> PathBuf {
     env::temp_dir().join("forge-anything")
 }
 
+/// The canonical Forge workdir layout. Every file a tool call or an
+/// agent creates under the workdir belongs in one of these folders,
+/// never scattered in the workdir root or the user's home directory:
+/// log files in `logs/`, scripts in `scripts/`, render and build
+/// projects in `projects/` (their output stays inside the project),
+/// generated images in `images/`, generated videos in `videos/`.
+/// The root holds only the workdir's own files (AGENTS.md, MEMORY.md,
+/// USER.md, README.md, WORKFLOW.md, state.db, schedules.json).
+pub const WORKDIR_LAYOUT: &[&str] = &[
+    "agents",
+    "company",
+    "docs/departments",
+    "docs/design",
+    "docs/reports",
+    "images",
+    "issues",
+    "logs",
+    "projects",
+    "scripts",
+    "videos",
+];
+
+/// The layout rule as written into the workdir `AGENTS.md`, so every
+/// agent that opens the workdir reads it before creating files.
+pub const WORKDIR_LAYOUT_RULE: &str = "## Workdir layout\n\nHard rule, every tool call: files go in their folder, never scattered in the workdir root or the user's home directory.\n\n- `logs/` log files, including redirected shell output and upgrade logs.\n- `scripts/` scripts and one-off helpers.\n- `projects/` render and build projects; their output stays inside the project (for example `projects/<name>/out/video.mp4`).\n- `images/` generated images and screenshots.\n- `videos/` generated videos.\n- `docs/reports/` reports, `docs/design/` design docs, `docs/departments/` department work.\n\nThe workdir root holds only its own files: `AGENTS.md`, `MEMORY.md`, `USER.md`, `README.md`, `WORKFLOW.md`, `state.db`, `schedules.json`. A file that fits no folder gets a folder, not the root.\n";
+
+/// One canonical workdir subfolder, created when missing. Tool code
+/// that writes files under the workdir resolves its folder through
+/// here so the layout holds by construction, not by convention.
+pub fn workdir_subdir(forge_home: &Path, name: &str) -> PathBuf {
+    let dir = forge_home.join(name);
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 /// Create the workdir layout when missing: `AGENTS.md` (the rules
 /// for this directory), `README.md`, `MEMORY.md`, `USER.md`, and
-/// `agents/`. Existing files are never overwritten. Legacy state
-/// from `~/.forge-anything` (state.db, USER.md, agents/) moves in.
+/// the `WORKDIR_LAYOUT` folders. Existing files are never
+/// overwritten; an existing `AGENTS.md` that predates the layout
+/// rule gets the rule appended once. A `schedules.log` left in the
+/// root by an older version moves into `logs/`. Legacy state from
+/// `~/.forge-anything` (state.db, USER.md, agents/) moves in.
 pub fn ensure_workdir(forge_home: &Path, bundle: Option<&Path>) {
-    for dir in [
-        "agents",
-        "images",
-        "videos",
-        "company",
-        "issues",
-        "docs/reports",
-        "docs/design",
-    ] {
+    for dir in WORKDIR_LAYOUT {
         let _ = std::fs::create_dir_all(forge_home.join(dir));
+    }
+    let root_schedule_log = forge_home.join("schedules.log");
+    let layout_schedule_log = forge_home.join("logs").join("schedules.log");
+    if root_schedule_log.is_file() && !layout_schedule_log.exists() {
+        let _ = std::fs::rename(&root_schedule_log, &layout_schedule_log);
     }
     for dept in crate::curated::DEPARTMENTS {
         let dir = forge_home.join("docs/departments").join(dept);
@@ -341,7 +376,7 @@ pub fn ensure_workdir(forge_home: &Path, bundle: Option<&Path>) {
     let files: [(&str, &str); 5] = [
         (
             "AGENTS.md",
-            "# AGENTS.md: the Forge workdir\n\nThis directory is the Forge Anything home. Rules:\n\n- `MEMORY.md` is the shared project memory. `USER.md` is the operator profile.\n- `agents/<slug>/` holds one agent: `SOUL.md` (who it is) and `MEMORY.md` (its own memory, never shared).\n- `state.db` is the session database. Do not edit it by hand.\n- Skills live in `~/.agents/skills`, the standard directory, not here.\n- Generated images go to `images/`, videos to `videos/`, reports to `docs/reports/`, department work to `docs/departments/`.\n- Write memory through the `memory` tool so budgets and snapshots hold.\n",
+            "# AGENTS.md: the Forge workdir\n\nThis directory is the Forge Anything home. Rules:\n\n- `MEMORY.md` is the shared project memory. `USER.md` is the operator profile.\n- `agents/<slug>/` holds one agent: `SOUL.md` (who it is) and `MEMORY.md` (its own memory, never shared).\n- `state.db` is the session database. Do not edit it by hand.\n- Skills live in `~/.agents/skills`, the standard directory, not here.\n- Write memory through the `memory` tool so budgets and snapshots hold.\n\n",
         ),
         (
             "README.md",
@@ -360,7 +395,27 @@ pub fn ensure_workdir(forge_home: &Path, bundle: Option<&Path>) {
     for (name, content) in files {
         let path = forge_home.join(name);
         if !path.exists() {
-            let _ = std::fs::write(path, content);
+            let body = if name == "AGENTS.md" {
+                format!("{content}{WORKDIR_LAYOUT_RULE}")
+            } else {
+                content.to_string()
+            };
+            let _ = std::fs::write(path, body);
+        }
+    }
+    // An AGENTS.md from before the layout rule: append the rule once,
+    // keeping everything the operator already wrote.
+    let agents_md = forge_home.join("AGENTS.md");
+    if let Ok(existing) = std::fs::read_to_string(&agents_md) {
+        if !existing.contains("## Workdir layout") {
+            let sep = if existing.ends_with("\n\n") {
+                ""
+            } else if existing.ends_with('\n') {
+                "\n"
+            } else {
+                "\n\n"
+            };
+            let _ = std::fs::write(&agents_md, format!("{existing}{sep}{WORKDIR_LAYOUT_RULE}"));
         }
     }
     // Seed usable examples, never overwriting: a company profile to
@@ -535,5 +590,76 @@ fn absolutize(path: &Path) -> PathBuf {
     match env::current_dir() {
         Ok(cwd) => cwd.join(path),
         Err(_) => path.to_path_buf(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!("forge-layout-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn ensure_workdir_creates_the_canonical_layout() {
+        let home = scratch("layout");
+        ensure_workdir(&home, None);
+        for dir in ["logs", "scripts", "projects", "images", "videos"] {
+            assert!(home.join(dir).is_dir(), "{dir} exists");
+        }
+        let agents = std::fs::read_to_string(home.join("AGENTS.md")).unwrap();
+        assert!(agents.contains("## Workdir layout"), "{agents}");
+        assert!(agents.contains("`projects/`"), "{agents}");
+        // Idempotent: a second pass does not duplicate the rule.
+        ensure_workdir(&home, None);
+        let agents = std::fs::read_to_string(home.join("AGENTS.md")).unwrap();
+        assert_eq!(agents.matches("## Workdir layout").count(), 1);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn ensure_workdir_appends_rule_to_existing_agents_md_once() {
+        let home = scratch("append");
+        std::fs::write(home.join("AGENTS.md"), "# Mine\n\nKeep this.\n").unwrap();
+        ensure_workdir(&home, None);
+        ensure_workdir(&home, None);
+        let agents = std::fs::read_to_string(home.join("AGENTS.md")).unwrap();
+        assert!(agents.starts_with("# Mine\n\nKeep this.\n"), "{agents}");
+        assert_eq!(agents.matches("## Workdir layout").count(), 1);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn ensure_workdir_moves_root_schedules_log_into_logs() {
+        let home = scratch("schedules");
+        std::fs::write(home.join("schedules.log"), "old run\n").unwrap();
+        ensure_workdir(&home, None);
+        assert!(!home.join("schedules.log").exists());
+        assert_eq!(
+            std::fs::read_to_string(home.join("logs/schedules.log")).unwrap(),
+            "old run\n"
+        );
+        // An existing logs/schedules.log wins; the root copy stays put
+        // rather than overwriting it.
+        std::fs::write(home.join("schedules.log"), "root again\n").unwrap();
+        ensure_workdir(&home, None);
+        assert_eq!(
+            std::fs::read_to_string(home.join("logs/schedules.log")).unwrap(),
+            "old run\n"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn workdir_subdir_creates_and_returns_the_folder() {
+        let home = scratch("subdir");
+        let logs = workdir_subdir(&home, "logs");
+        assert_eq!(logs, home.join("logs"));
+        assert!(logs.is_dir());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

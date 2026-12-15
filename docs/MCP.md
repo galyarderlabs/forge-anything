@@ -281,7 +281,7 @@ projects in one call share a 60-second budget.
 | `plan` | Write a plan file from a goal (`docs/plans/<name>.md` under the project the server runs inside, or `path` when given; the working directory when the server runs outside any project). Needs `goal`. |
 | `execute` | Run several tool calls in one request, in order (a nested `execute` is rejected). Needs `calls`. |
 | `task-status` | The state of an async shell task (running, or done with its exit code, stdout, and stderr). The companion to `shell` and `session-interrupt`. Needs `task_id`. |
-| `start-job` | The unified process runner: start a long-running shell command in the background and return a job id. Runs `<shell> -c <command>` (default shell `sh`), in `cwd` when given, with stdout and stderr written to a log file under the temp dir. Optional readiness wait (below). Needs `command`. |
+| `start-job` | The unified process runner: start a long-running shell command in the background and return a job id. Runs `<shell> -c <command>` (default shell `sh`), in `cwd` when given, with stdout and stderr written to a log file under `logs/jobs/` in the Forge workdir. Optional readiness wait (below). Needs `command`. |
 | `get-job-output` | The status and recent output of a background job (read-only): its log tail while it runs and after it finishes. Needs `job_id`. |
 | `list-jobs` | List the background jobs (recent and running): one line per job with its id, status, label, command, elapsed seconds, and log path. |
 | `stop-job` | Stop a running background job by id (kills the shell process; its log stays readable with `get-job-output`). Needs `job_id`. |
@@ -330,7 +330,7 @@ up, without polling.
 
 | `skill-create` | Create a new skill: writes `.agents/skills/<name>/SKILL.md` in the project scope (or the Forge workdir when no project scope exists) with validated frontmatter. Needs `name` (lowercase slug), `description` (one line), and `body`. Refuses to overwrite an existing skill in any layer. |
 | `skill-patch` | Patch an existing skill's SKILL.md by exact-text replacement (`old` must match exactly once, same safety as `edit`). The frontmatter must still carry a name and description after the patch, or nothing is written. |
-| `schedule` | Local scheduled jobs in the Forge workdir (`schedules.json`), run by a background thread while the server process runs; results append to `schedules.log`. Op `create` needs `name` plus `cron` (5 fields, matched in UTC) or `interval_minutes`, and `command` (shell) or `checklist` (a HEARTBEAT.md-style file whose unchecked items are logged). Op `list` shows jobs; op `remove` needs `name`. Shell jobs follow the shell policy at run time: denied or ask-gated shell skips the run and logs it. Jobs do not run while the server is stopped. |
+| `schedule` | Local scheduled jobs in the Forge workdir (`schedules.json`), run by a background thread while the server process runs; results append to `logs/schedules.log` in the workdir. Op `create` needs `name` plus `cron` (5 fields, matched in UTC) or `interval_minutes`, and `command` (shell) or `checklist` (a HEARTBEAT.md-style file whose unchecked items are logged). Op `list` shows jobs; op `remove` needs `name`. Shell jobs follow the shell policy at run time: denied or ask-gated shell skips the run and logs it. Jobs do not run while the server is stopped. |
 
 ## ArtCraft apps
 
@@ -404,9 +404,25 @@ drive with a plain message.
 - **State lives in memory:** the todo list, the async shell tasks, the
   background jobs, and the event log (capped at 500 entries) all live
   in the running server and reset when it stops. A background job's
-  log file stays on disk under the temp dir, but without the registry
-  its job id no longer resolves after a restart, and a job whose
-  server stopped keeps running orphaned.
+  log file stays on disk under `logs/jobs/` in the workdir, but
+  without the registry its job id no longer resolves after a
+  restart, and a job whose server stopped keeps running orphaned.
+- **Workdir layout is enforced, not tidied after the fact:** the
+  Forge workdir (`~/forge-anything`) has one canonical layout and
+  every tool call that creates files puts them in their folder,
+  never scattered in the workdir root or the user's home directory.
+  Log files go to `logs/` (job logs in `logs/jobs/`, the scheduler
+  log at `logs/schedules.log`, full shell logs from shaped output),
+  scripts to `scripts/`, render and build projects to `projects/`
+  with their output inside the project (`projects/<name>/out/`),
+  generated images and screenshots to `images/`, generated videos
+  to `videos/`, reports to `docs/reports/`. The server creates the
+  folders on start, writes the rule into the workdir `AGENTS.md`,
+  and its own defaults (media output, screenshots, job and
+  scheduler logs, video-render output) already land in the layout.
+  The root holds only the workdir's own files: `AGENTS.md`,
+  `MEMORY.md`, `USER.md`, `README.md`, `WORKFLOW.md`, `state.db`,
+  `schedules.json`.
 - **Web tools use your own network:** `webfetch` and `websearch` shell
   out to the local `curl` binary. Without a configured web endpoint,
   `websearch` tries DuckDuckGo, Brave, then Bing (some networks block

@@ -492,7 +492,18 @@ fn install_binary_windows(
     use std::process::Stdio;
     let pid = std::process::id();
     let script = dir.join(format!(".forge-anything-upgrade.{pid}.ps1"));
-    let log = dir.join(format!(".forge-anything-upgrade.{pid}.log"));
+    // The helper script stays beside the binary (same volume, deletes
+    // itself); its log is a log file, so it lands in the workdir
+    // `logs/` folder per the layout rule, falling back to the install
+    // dir only when the workdir cannot be resolved.
+    let log = match service::workdir() {
+        Ok(workdir) => {
+            let logs = workdir.join("logs");
+            let _ = fs::create_dir_all(&logs);
+            logs.join(format!("upgrade-{pid}.log"))
+        }
+        Err(_) => dir.join(format!(".forge-anything-upgrade.{pid}.log")),
+    };
     let text = windows_helper_script(pid, stage, installed, &log, running);
     fs::write(&script, text).map_err(|e| format!("cannot write the upgrade helper: {e}"))?;
     Command::new("powershell")

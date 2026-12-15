@@ -825,9 +825,12 @@ fn read_last_lines(path: &Path, tail: usize) -> Result<String, String> {
 /// are never evicted.
 const MAX_JOBS: usize = 100;
 
-/// The directory background-job log files live in, under the temp dir.
-fn jobs_dir() -> PathBuf {
-    std::env::temp_dir().join("forge-jobs")
+/// The directory background-job log files live in: `logs/jobs/`
+/// under the Forge workdir, per the workdir layout rule. Job logs
+/// are log files, so they land in `logs/`, never the temp dir, the
+/// workdir root, or the user's home.
+fn jobs_dir(forge_home: &Path) -> PathBuf {
+    rs_source::workdir_subdir(forge_home, "logs").join("jobs")
 }
 
 /// Deterministic readiness conditions for `start-job`: every given
@@ -1874,7 +1877,8 @@ impl Server {
     /// `schedule`: create, list, or remove local scheduled jobs.
     /// Storage is `schedules.json` in the Forge workdir; the
     /// background thread (`spawn_scheduler`) runs due jobs while
-    /// this server process runs and appends to `schedules.log`.
+    /// this server process runs and appends to `logs/schedules.log`
+    /// in the workdir (the layout rule: log files live in `logs/`).
     fn tool_schedule(&self, args: &Json) -> Result<String, String> {
         let op = arg_str(args, "op").ok_or("schedule needs an 'op' argument (string)")?;
         let store = self.layers.forge_home.join("schedules.json");
@@ -1955,7 +1959,11 @@ impl Server {
                 save_schedules(&store, &jobs)?;
                 Ok(format!(
                     "scheduled job '{name}' created; it runs while this server process runs, results in '{}'",
-                    self.layers.forge_home.join("schedules.log").display()
+                    self.layers
+                        .forge_home
+                        .join("logs")
+                        .join("schedules.log")
+                        .display()
                 ))
             }
             "remove" => {
@@ -2211,7 +2219,12 @@ impl Server {
             }
         };
         let (stdout, stderr) = drain_child(&mut child);
-        Ok(format_shell_result(status.code(), &stdout, &stderr))
+        Ok(format_shell_result(
+            &rs_source::workdir_subdir(&self.layers.forge_home, "logs"),
+            status.code(),
+            &stdout,
+            &stderr,
+        ))
     }
 
     /// Start an async shell task: spawn the child, record it, and hand
@@ -2330,7 +2343,12 @@ impl Server {
                 code,
                 stdout,
                 stderr,
-            }) => Ok(format_shell_result(*code, stdout, stderr)),
+            }) => Ok(format_shell_result(
+                &rs_source::workdir_subdir(&self.layers.forge_home, "logs"),
+                *code,
+                stdout,
+                stderr,
+            )),
             None => Err(format!("no shell task {id}")),
         }
     }
@@ -2339,7 +2357,8 @@ impl Server {
     //
     // Long shell commands with a log tail: `start-job` runs one in the
     // background and returns a job id at once; the child's stdout and
-    // stderr go to a log file under the temp dir, so `get-job-output`
+    // stderr go to a log file under `logs/jobs/` in the workdir, so
+    // `get-job-output`
     // reads live output while the job runs and the output stays
     // readable after it finishes or is stopped. Unlike `shell` async
     // tasks (whose output only appears when done, and which
@@ -2363,7 +2382,7 @@ impl Server {
             }
         }
         let wait = parse_wait_spec(args)?;
-        let dir = jobs_dir();
+        let dir = jobs_dir(&self.layers.forge_home);
         fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create job log dir '{}': {e}", dir.display()))?;
         // Take the next id and make room first, so a start past the
@@ -2811,8 +2830,7 @@ impl Server {
     /// folder, timestamped, so generated media lands in the normal
     /// workdir layout instead of a temp directory.
     fn media_output(&self, folder: &str, prefix: &str, ext: &str) -> PathBuf {
-        let dir = self.layers.forge_home.join(folder);
-        let _ = fs::create_dir_all(&dir);
+        let dir = rs_source::workdir_subdir(&self.layers.forge_home, folder);
         let epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -3430,7 +3448,7 @@ impl Server {
         let full_page = arg_bool(args, "full_page").unwrap_or(false);
         if let Some(ff) = self.firefox_handle() {
             let png = self.firefox_screenshot(&ff, full_page)?;
-            let path = temp_file("forge-screenshot", "png");
+            let path = self.media_output("images", "forge-screenshot", "png");
             fs::write(&path, &png)
                 .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
             let text = format!("saved {} bytes to '{}'", png.len(), path.display());
@@ -3442,7 +3460,7 @@ impl Server {
                 .await
                 .map_err(|e| format!("browser-screenshot: cannot capture the page: {e}"))
         })?;
-        let path = temp_file("forge-screenshot", "png");
+        let path = self.media_output("images", "forge-screenshot", "png");
         fs::write(&path, &png).map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
         let text = format!("saved {} bytes to '{}'", png.len(), path.display());
         Ok((text, base64_encode(&png)))
@@ -7341,16 +7359,17 @@ fn drain_child(child: &mut Child) -> (String, String) {
 
 /// One shell result as text: exit code, stdout, stderr. Large
 /// output is shaped (error and stack lines plus the tail) and the
-/// full log is saved to a session buffer file named in the result,
-/// so nothing is lost to a blind truncation.
-fn format_shell_result(code: Option<i32>, stdout: &str, stderr: &str) -> String {
+/// full log is saved under the workdir `logs/` folder, named in the
+/// result, so nothing is lost to a blind truncation and no log file
+/// scatters outside the workdir layout.
+fn format_shell_result(logs_dir: &Path, code: Option<i32>, stdout: &str, stderr: &str) -> String {
     let shaped_out = shape_output(stdout);
     let shaped_err = shape_output(stderr);
     let mut note = String::new();
     if shaped_out.is_some() || shaped_err.is_some() {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join("forge-shell");
+        let dir = logs_dir.to_path_buf();
         let path = dir.join(format!(
             "shell-{}-{}.log",
             std::process::id(),
@@ -7926,7 +7945,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "shell",
-            "Run a command through the local shell (sh -c on Unix, PowerShell on Windows). Sync by default; async returns a task id.",
+            "Run a command through the local shell (sh -c on Unix, PowerShell on Windows). Sync by default; async returns a task id. Workdir layout rule: files a command creates go in their folder under the Forge workdir, never scattered in the workdir root or the user home: redirected logs to logs/, scripts to scripts/, render or build projects to projects/ (output stays inside the project), images to images/, videos to videos/.",
             vec![
                 ("command", str_prop("The command to run.")),
                 (
@@ -7954,7 +7973,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "start-job",
-            "Start a long-running shell command in the background and return a job id (the unified process runner). The command runs as <shell> -c <command> (default shell sh) with stdout and stderr written to a log file under the temp dir; read the log with get-job-output, list jobs with list-jobs, stop one with stop-job. Optional readiness wait: wait_for_regex (pattern in the log), wait_for_port (TCP port open on localhost), and settle_ms must all hold before the call returns ready, bounded by wait_timeout seconds; a process that exits first fails fast. Jobs live in memory only and do not survive a server restart. For a command that must finish before you continue, use shell instead.",
+            "Start a long-running shell command in the background and return a job id (the unified process runner). The command runs as <shell> -c <command> (default shell sh) with stdout and stderr written to a log file under logs/jobs/ in the Forge workdir; read the log with get-job-output, list jobs with list-jobs, stop one with stop-job. Optional readiness wait: wait_for_regex (pattern in the log), wait_for_port (TCP port open on localhost), and settle_ms must all hold before the call returns ready, bounded by wait_timeout seconds; a process that exits first fails fast. Jobs live in memory only and do not survive a server restart. For a command that must finish before you continue, use shell instead.",
             vec![
                 ("command", str_prop("The command to run.")),
                 (
@@ -8034,7 +8053,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "image-generate",
-            "Generate an image from a prompt (OpenAI-compatible images endpoint). Needs an API key: --image-api-key, FORGE_IMAGE_API_KEY, or the saved config (optional --image-api-base / FORGE_IMAGE_API_BASE, default https://api.openai.com/v1, and --image-model / FORGE_IMAGE_MODEL, default dall-e-3).",
+            "Generate an image from a prompt (OpenAI-compatible images endpoint). Default output is images/ in the Forge workdir. Needs an API key: --image-api-key, FORGE_IMAGE_API_KEY, or the saved config (optional --image-api-base / FORGE_IMAGE_API_BASE, default https://api.openai.com/v1, and --image-model / FORGE_IMAGE_MODEL, default dall-e-3).",
             vec![
                 ("prompt", str_prop("The image prompt.")),
                 ("size", str_prop("Image size, e.g. '1024x1024' (default).")),
@@ -8047,7 +8066,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "video-generate",
-            "Generate a video from a prompt (OpenAI-compatible videos endpoint). Needs an API key: --video-api-key, FORGE_VIDEO_API_KEY, or the saved config (optional --video-api-base / FORGE_VIDEO_API_BASE, default https://api.openai.com/v1, and --video-model / FORGE_VIDEO_MODEL, default sora-2).",
+            "Generate a video from a prompt (OpenAI-compatible videos endpoint). Default output is videos/ in the Forge workdir. Needs an API key: --video-api-key, FORGE_VIDEO_API_KEY, or the saved config (optional --video-api-base / FORGE_VIDEO_API_BASE, default https://api.openai.com/v1, and --video-model / FORGE_VIDEO_MODEL, default sora-2).",
             vec![
                 ("prompt", str_prop("The video prompt.")),
                 ("size", str_prop("Video size, e.g. '1280x720' (default).")),
@@ -8554,7 +8573,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "video-render",
-            "Render programmatic video to an mp4 through Remotion or HyperFrames installed on this machine (bridge: Forge carries no renderer). Detection: the project's node_modules/.bin, then PATH, then npx when the project declares the dependency in package.json; neither engine available is a plain-words error with install guidance. Needs project (the composition project directory); composition is the Remotion composition id or the HyperFrames composition file; entry is the Remotion entry point (optional, auto-detected); output defaults to out/video.mp4 in the project; engine forces remotion or hyperframes when both are present; timeout defaults to 900s, max 3600. Runs the project's own code, like shell.",
+            "Render programmatic video to an mp4 through Remotion or HyperFrames installed on this machine (bridge: Forge carries no renderer). Workdir layout rule: a new render project lives under projects/ in the Forge workdir, never the workdir root or the user home, and the output stays inside the project. Detection: the project's node_modules/.bin, then PATH, then npx when the project declares the dependency in package.json; neither engine available is a plain-words error with install guidance. Needs project (the composition project directory); composition is the Remotion composition id or the HyperFrames composition file; entry is the Remotion entry point (optional, auto-detected); output defaults to out/video.mp4 in the project; engine forces remotion or hyperframes when both are present; timeout defaults to 900s, max 3600. Runs the project's own code, like shell.",
             vec![
                 (
                     "project",
@@ -8654,7 +8673,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "schedule",
-            "Local scheduled jobs, stored in the Forge workdir (schedules.json) and run by a background thread while this server process runs; results append to schedules.log in the workdir. Op create needs name plus cron (5 fields, matched in UTC) or interval_minutes, and command (shell) or checklist (path to a HEARTBEAT.md-style file whose unchecked items are logged). Op list shows jobs. Op remove needs name. Creating a job that runs shell follows the shell policy at run time: denied or ask-gated shell means the run is skipped and logged.",
+            "Local scheduled jobs, stored in the Forge workdir (schedules.json) and run by a background thread while this server process runs; results append to logs/schedules.log in the workdir. Op create needs name plus cron (5 fields, matched in UTC) or interval_minutes, and command (shell) or checklist (path to a HEARTBEAT.md-style file whose unchecked items are logged). Op list shows jobs. Op remove needs name. Creating a job that runs shell follows the shell policy at run time: denied or ask-gated shell means the run is skipped and logged.",
             vec![
                 ("op", str_prop("create, list, or remove.")),
                 ("name", str_prop("Job name (unique).")),
@@ -9606,7 +9625,11 @@ fn unchecked_items(text: &str) -> Vec<String> {
 /// Run one due job and return the log text. Shell jobs follow the
 /// shell policy: anything but allow skips the run. Checklist jobs
 /// log their unchecked items. Never panics; every failure is text.
-fn run_scheduled_job(job: &ScheduledJob, policy: &crate::security::Policy) -> String {
+fn run_scheduled_job(
+    job: &ScheduledJob,
+    policy: &crate::security::Policy,
+    forge_home: &Path,
+) -> String {
     if let Some(command) = &job.command {
         match policy.verdict("shell") {
             crate::security::Verdict::Allow => {}
@@ -9660,7 +9683,12 @@ fn run_scheduled_job(job: &ScheduledJob, policy: &crate::security::Policy) -> St
         };
         let stdout = out_thread.and_then(|t| t.join().ok()).unwrap_or_default();
         let stderr = err_thread.and_then(|t| t.join().ok()).unwrap_or_default();
-        return format_shell_result(status.code(), &stdout, &stderr);
+        return format_shell_result(
+            &rs_source::workdir_subdir(forge_home, "logs"),
+            status.code(),
+            &stdout,
+            &stderr,
+        );
     }
     if let Some(checklist) = &job.checklist {
         let path = absolutize(checklist);
@@ -9689,7 +9717,7 @@ fn run_scheduled_job(job: &ScheduledJob, policy: &crate::security::Policy) -> St
 
 /// The scheduler thread: every 30 seconds, load `schedules.json`
 /// from the workdir, run due jobs one at a time, stamp their last
-/// run, and append results to `schedules.log`. Runs only while the
+/// run, and append results to `logs/schedules.log`. Runs only while the
 /// server process runs; tool calls never wait on it.
 fn spawn_scheduler(forge_home: &Path, policy: &crate::security::Policy) {
     let home = forge_home.to_path_buf();
@@ -9713,10 +9741,10 @@ fn spawn_scheduler(forge_home: &Path, policy: &crate::security::Policy) {
                 if !job_due(job, now) {
                     continue;
                 }
-                let result = run_scheduled_job(job, &policy);
+                let result = run_scheduled_job(job, &policy, &home);
                 job.last_run_epoch = Some(now);
                 changed = true;
-                let log = home.join("schedules.log");
+                let log = rs_source::workdir_subdir(&home, "logs").join("schedules.log");
                 if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&log) {
                     let _ = writeln!(file, "[{now}] {}: {result}", job.name);
                 }
@@ -10362,13 +10390,18 @@ mod tests {
         assert!(shaped.contains("final line"), "{shaped}");
         assert!(!shaped.contains("noise line 10\n"), "{shaped}");
         assert!(shaped.len() < text.len());
-        // format_shell_result names the full log when shaping.
-        let result = format_shell_result(Some(1), &text, "");
+        // format_shell_result names the full log when shaping, and
+        // the log lands in the given workdir logs/ folder.
+        let logs =
+            std::env::temp_dir().join(format!("forge-shell-logs-test-{}", std::process::id()));
+        let result = format_shell_result(&logs, Some(1), &text, "");
+        assert!(result.contains(&logs.display().to_string()), "{result}");
+        let _ = std::fs::remove_dir_all(&logs);
         assert!(result.contains("full log:"), "{result}");
         assert!(result.contains("error: boom"), "{result}");
         // Small results are unchanged.
         assert_eq!(
-            format_shell_result(Some(0), "hi\n", ""),
+            format_shell_result(Path::new("logs"), Some(0), "hi\n", ""),
             "exit 0:\nstdout:\nhi\n\nstderr:\n"
         );
     }
