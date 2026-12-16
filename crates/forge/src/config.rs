@@ -392,7 +392,7 @@ const CONFIG_HELP: &str = "forge-anything config: store CLI settings once.\n\
      \n\
      sudo-password is the operator's sudo password in plaintext\n\
      (the Hermes Agent trade): with it set, the packages tool runs\n\
-     system updates through `sudo -S` and a literal `sudo` in the\n\
+     system updates through `sudo -A` (askpass) and a literal `sudo` in the\n\
      shell tool is fed the password on stdin. It is never printed,\n\
      logged, or returned by a tool, and get/list mask it fully.\n\
      Prefer a narrow passwordless-sudo rule when you can; store\n\

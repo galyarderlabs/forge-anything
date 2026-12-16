@@ -127,6 +127,10 @@ fn run() -> Result<ExitCode, (u8, String)> {
         // Internal: the tunnel watchdog's heal check, run by the
         // timer/agent/task `deploy` installs. Not in the help list.
         "tunnel-heal" => lifecycle::run_tunnel_heal(&rest),
+        // Internal: the SUDO_ASKPASS helper the MCP server points
+        // sudo at when a sudo password is stored. Prints the stored
+        // password for sudo's prompt; not in the help list.
+        "askpass" => run_askpass(),
         "upgrade" => upgrade::run(&rest),
         "smoke" => run_script_command(&command, &rest),
         "verify" => verify::run(&rest),
@@ -135,6 +139,22 @@ fn run() -> Result<ExitCode, (u8, String)> {
             print!("{}", help_text());
             Ok(ExitCode::from(1))
         }
+    }
+}
+
+/// `forge-anything askpass` (internal): print the stored sudo
+/// password on stdout, for sudo's askpass mechanism. sudo invokes
+/// the helper for every password prompt, so a PAM stack that runs
+/// pam_fprintd first — which consumes the single line `sudo -S`
+/// buffers, then times out — still gets the password when pam_unix
+/// finally prompts. The password never travels in argv or stdin.
+fn run_askpass() -> Result<ExitCode, (u8, String)> {
+    match config::sudo_password() {
+        Some(password) if !password.is_empty() => {
+            println!("{password}");
+            Ok(ExitCode::from(0))
+        }
+        _ => Ok(ExitCode::from(1)),
     }
 }
 

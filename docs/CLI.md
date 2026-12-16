@@ -248,8 +248,13 @@ Unset, they use the built-in search engines and a direct fetch.
 plaintext in the 0600 config file — the same trade Hermes Agent
 makes with `sudo_password`. With it set, the MCP `packages` tool
 runs system managers (pacman, apt, dnf, snap, fwupd) through
-`sudo -S`, feeding the password on stdin, and a literal `sudo` at
-a command position in the `shell` tool is rewritten the same way.
+`sudo -A`, serving the password from a temporary SUDO_ASKPASS
+helper, and a literal `sudo` at a command position in the `shell`
+tool is rewritten the same way. Askpass, not stdin: a
+fingerprint-first PAM stack (pam_fprintd) consumes the line
+`sudo -S` buffers and then times out, while the helper is invoked
+again when the password prompt finally arrives — expect that
+fingerprint timeout before authentication completes.
 The password is never printed, logged, put in argv, or returned
 by a tool; `get`/`list` mask it completely. Prefer a narrow
 passwordless-sudo rule when you can; store this only on a machine
