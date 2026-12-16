@@ -449,6 +449,27 @@ mod tests {
     }
 
     #[test]
+    fn setting_same_key_twice_overwrites_not_appends() {
+        // Regression: repeated `config set sudo-password ...` must
+        // replace the stored value, never grow it.
+        let dir = test_dir("overwrite");
+        let path = test_path(&dir);
+        for value in ["abcdef", "your-sudo-password-here", "abcdef"] {
+            let mut values = load_from(&path);
+            values.insert(SUDO_PASSWORD_ENV.to_string(), value.to_string());
+            save_to(&path, &values).expect("save");
+            let loaded = load_from(&path);
+            assert_eq!(
+                loaded.get(SUDO_PASSWORD_ENV).map(String::as_str),
+                Some(value)
+            );
+            let text = fs::read_to_string(&path).expect("read");
+            assert_eq!(text.matches(SUDO_PASSWORD_ENV).count(), 1);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn save_and_load_round_trip() {
         let dir = test_dir("round-trip");
         let path = test_path(&dir);
