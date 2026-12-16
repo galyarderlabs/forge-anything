@@ -9277,17 +9277,44 @@ struct SudoAskpass {
 
 impl Drop for SudoAskpass {
     fn drop(&mut self) {
-        let dir = self.dir.clone();
-        let lifetime = self.lifetime;
-        std::thread::spawn(move || {
-            std::thread::sleep(lifetime);
-            let _ = fs::remove_dir_all(&dir);
+        // One shared cleanup thread for every helper, not a
+        // thread per drop.
+        static CLEANUP: std::sync::OnceLock<
+            std::sync::mpsc::Sender<(PathBuf, std::time::Instant)>,
+        > = std::sync::OnceLock::new();
+        let tx = CLEANUP.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<(PathBuf, std::time::Instant)>();
+            std::thread::spawn(move || {
+                let mut pending: Vec<(PathBuf, std::time::Instant)> = Vec::new();
+                loop {
+                    let wait = pending
+                        .iter()
+                        .map(|(_, at)| at.saturating_duration_since(std::time::Instant::now()))
+                        .min()
+                        .unwrap_or(std::time::Duration::from_secs(3600));
+                    match rx.recv_timeout(wait) {
+                        Ok(item) => pending.push(item),
+                        Err(_) => {}
+                    }
+                    let now = std::time::Instant::now();
+                    pending.retain(|(dir, at)| {
+                        if *at <= now {
+                            let _ = fs::remove_dir_all(dir);
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+            });
+            tx
         });
+        let _ = tx.send((self.dir.clone(), std::time::Instant::now() + self.lifetime));
     }
 }
 
 fn sudo_askpass() -> Option<SudoAskpass> {
-    sudo_askpass_with_lifetime(std::time::Duration::from_secs(3600))
+    sudo_askpass_with_lifetime(std::time::Duration::from_secs(180))
 }
 
 fn sudo_askpass_with_lifetime(lifetime: std::time::Duration) -> Option<SudoAskpass> {
@@ -10634,12 +10661,12 @@ mod tests {
         // Simulate `sudo ... &`: shell call ends (helper dropped)
         // before sudo invokes the askpass script.
         let helper =
-            sudo_askpass_with_lifetime(std::time::Duration::from_millis(300)).expect("helper");
+            sudo_askpass_with_lifetime(std::time::Duration::from_millis(500)).expect("helper");
         let script = helper.script.clone();
         let dir = helper.dir.clone();
         drop(helper);
         assert!(script.exists(), "background sudo would find no helper");
-        std::thread::sleep(std::time::Duration::from_millis(600));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
         assert!(!dir.exists(), "helper not cleaned up after grace period");
     }
 
