@@ -9261,19 +9261,68 @@ fn run_capture_command(
 /// directory that execs this binary's internal `askpass` command,
 /// which prints the stored sudo password. The password itself is
 /// never written to disk here — the script only names the binary.
-/// Removed on drop, when the command that needed sudo finishes.
+/// Not removed on drop: a backgrounded sudo (`sudo pacman ... &`)
+/// outlives the shell call that spawned it, and sudo only invokes
+/// the helper when it authenticates — after the call returned.
+/// Deleting on drop left it pointing at a missing script
+/// ("unable to run .../askpass.sh: No such file or directory").
+/// Instead drop schedules deletion after a grace period long
+/// enough for the background job to authenticate; the script
+/// holds no password, so the grace window leaks nothing.
 struct SudoAskpass {
     dir: PathBuf,
     script: PathBuf,
+    lifetime: std::time::Duration,
 }
 
 impl Drop for SudoAskpass {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
+        // One shared cleanup thread for every helper, not a
+        // thread per drop.
+        static CLEANUP: std::sync::OnceLock<
+            std::sync::mpsc::Sender<(PathBuf, std::time::Instant)>,
+        > = std::sync::OnceLock::new();
+        let tx = CLEANUP.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<(PathBuf, std::time::Instant)>();
+            std::thread::spawn(move || {
+                let mut pending: Vec<(PathBuf, std::time::Instant)> = Vec::new();
+                loop {
+                    let wait = pending
+                        .iter()
+                        .map(|(_, at)| at.saturating_duration_since(std::time::Instant::now()))
+                        .min()
+                        .unwrap_or(std::time::Duration::from_secs(3600));
+                    if let Ok(item) = rx.recv_timeout(wait) {
+                        pending.push(item);
+                    }
+                    let now = std::time::Instant::now();
+                    // Retry a failed removal next pass instead of
+                    // leaking the dir.
+                    let mut retry = Vec::new();
+                    pending.retain(|(dir, at)| {
+                        if *at <= now {
+                            if fs::remove_dir_all(dir).is_err() && dir.exists() {
+                                retry.push((dir.clone(), now + std::time::Duration::from_secs(30)));
+                            }
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    pending.extend(retry);
+                }
+            });
+            tx
+        });
+        let _ = tx.send((self.dir.clone(), std::time::Instant::now() + self.lifetime));
     }
 }
 
 fn sudo_askpass() -> Option<SudoAskpass> {
+    sudo_askpass_with_lifetime(std::time::Duration::from_secs(180))
+}
+
+fn sudo_askpass_with_lifetime(lifetime: std::time::Duration) -> Option<SudoAskpass> {
     #[cfg(not(unix))]
     {
         None
@@ -9285,8 +9334,12 @@ fn sudo_askpass() -> Option<SudoAskpass> {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir =
-            std::env::temp_dir().join(format!("forge-askpass-{}-{nanos}", std::process::id()));
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "forge-askpass-{}-{nanos}-{seq}",
+            std::process::id()
+        ));
         // 0700 from creation, not tightened afterwards: no window
         // where another local user can reach the helper.
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -9294,6 +9347,7 @@ fn sudo_askpass() -> Option<SudoAskpass> {
         let helper = SudoAskpass {
             script: dir.join("askpass.sh"),
             dir,
+            lifetime,
         };
         let quoted = exe.to_string_lossy().replace('\'', "'\\''");
         let mut file = fs::OpenOptions::new()
@@ -10601,7 +10655,24 @@ mod tests {
         );
         let dir = helper.dir.clone();
         drop(helper);
-        assert!(!dir.exists());
+        // Backgrounded sudo authenticates after the shell call
+        // returns, so the helper must outlive drop.
+        assert!(dir.exists(), "helper deleted on drop");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sudo_askpass_helper_survives_drop_for_background_sudo() {
+        // Simulate `sudo ... &`: shell call ends (helper dropped)
+        // before sudo invokes the askpass script.
+        let helper =
+            sudo_askpass_with_lifetime(std::time::Duration::from_millis(500)).expect("helper");
+        let script = helper.script.clone();
+        let dir = helper.dir.clone();
+        drop(helper);
+        assert!(script.exists(), "background sudo would find no helper");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(!dir.exists(), "helper not cleaned up after grace period");
     }
 
     #[test]
