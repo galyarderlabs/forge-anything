@@ -9296,14 +9296,20 @@ impl Drop for SudoAskpass {
                         pending.push(item);
                     }
                     let now = std::time::Instant::now();
+                    // Retry a failed removal next pass instead of
+                    // leaking the dir.
+                    let mut retry = Vec::new();
                     pending.retain(|(dir, at)| {
                         if *at <= now {
-                            let _ = fs::remove_dir_all(dir);
+                            if fs::remove_dir_all(dir).is_err() && dir.exists() {
+                                retry.push((dir.clone(), now + std::time::Duration::from_secs(30)));
+                            }
                             false
                         } else {
                             true
                         }
                     });
+                    pending.extend(retry);
                 }
             });
             tx
