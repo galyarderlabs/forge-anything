@@ -9292,9 +9292,8 @@ impl Drop for SudoAskpass {
                         .map(|(_, at)| at.saturating_duration_since(std::time::Instant::now()))
                         .min()
                         .unwrap_or(std::time::Duration::from_secs(3600));
-                    match rx.recv_timeout(wait) {
-                        Ok(item) => pending.push(item),
-                        Err(_) => {}
+                    if let Ok(item) = rx.recv_timeout(wait) {
+                        pending.push(item);
                     }
                     let now = std::time::Instant::now();
                     pending.retain(|(dir, at)| {
