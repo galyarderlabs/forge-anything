@@ -218,18 +218,32 @@ forge-anything config <action> [options]
 | --- | --- |
 | `set <key> <value>` | Store one setting |
 | `get <key>` | Show whether one setting is set (masked, never the full value) |
-| `list` | Show all eleven settings (masked or not set) |
+| `list` | Show all twelve settings (masked or not set) |
 | `unset <key>` | Remove one setting |
 
 Settings (key, base URL, model, for each of image and video, then
 key, base URL, and the search/fetch models for the web endpoint):
 `image-api-key`, `image-api-base`, `image-model`, `video-api-key`,
 `video-api-base`, `video-model`, `web-api-key`, `web-api-base`,
-`web-search-model`, `web-fetch-model`, `update-scripts`. The web settings point
+`web-search-model`, `web-fetch-model`, `update-scripts`,
+`sudo-password`. The web settings point
 `websearch`/`webfetch` at an OpenAI-compatible gateway
 (`{base}/search`, `{base}/web/fetch`); the two models are separate
 because gateways route search and fetch to different providers.
 Unset, they use the built-in search engines and a direct fetch.
+
+`sudo-password` is the operator's sudo password, stored in
+plaintext in the 0600 config file — the same trade Hermes Agent
+makes with `sudo_password`. With it set, the MCP `packages` tool
+runs system managers (pacman, apt, dnf, snap, fwupd) through
+`sudo -S`, feeding the password on stdin, and a literal `sudo` at
+a command position in the `shell` tool is rewritten the same way.
+The password is never printed, logged, put in argv, or returned
+by a tool; `get`/`list` mask it completely. Prefer a narrow
+passwordless-sudo rule when you can; store this only on a machine
+whose config file only you can read. Set it without shell history
+or the process list seeing it: `config set sudo-password -` reads
+one line from stdin.
 
 `update-scripts` is a comma-separated allowlist of the operator's
 own `update-*` scripts (in `~/.local/bin` and `~/bin`) that the MCP
@@ -256,6 +270,7 @@ forge-anything config set web-api-key <key>
 forge-anything config set web-search-model <search-provider>
 forge-anything config set web-fetch-model <fetch-provider>
 forge-anything config set update-scripts update-multica,update-hermes
+forge-anything config set sudo-password -
 forge-anything config get image-api-key
 forge-anything config list
 forge-anything config unset image-api-key

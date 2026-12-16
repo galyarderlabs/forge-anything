@@ -31,10 +31,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// The eleven settings, each as (CLI name, environment variable name),
+/// The twelve settings, each as (CLI name, environment variable name),
 /// in the order the tools document them: key, base URL, model, for
-/// each of image and video, then key and base URL for the web tools.
-pub const SETTINGS: [(&str, &str); 11] = [
+/// each of image and video, then key and base URL for the web tools,
+/// then the packages allowlist and the sudo password.
+pub const SETTINGS: [(&str, &str); 12] = [
     ("image-api-key", "FORGE_IMAGE_API_KEY"),
     ("image-api-base", "FORGE_IMAGE_API_BASE"),
     ("image-model", "FORGE_IMAGE_MODEL"),
@@ -46,10 +47,37 @@ pub const SETTINGS: [(&str, &str); 11] = [
     ("web-search-model", "FORGE_WEB_SEARCH_MODEL"),
     ("web-fetch-model", "FORGE_WEB_FETCH_MODEL"),
     ("update-scripts", "FORGE_UPDATE_SCRIPTS"),
+    ("sudo-password", "FORGE_SUDO_PASSWORD"),
 ];
 
+/// The environment variable holding the operator's sudo password,
+/// when they chose to store one. Plaintext in the 0600 config file,
+/// the same trade Hermes Agent makes with `sudo_password`: it lets
+/// the packages tool (and a literal `sudo` in the shell tool) run
+/// system updates without a passwordless-sudo rule. It is never
+/// printed, logged, put in argv, or returned by any tool; display
+/// masks it completely, not even the last four characters.
+pub const SUDO_PASSWORD_ENV: &str = "FORGE_SUDO_PASSWORD";
+
+/// The stored sudo password, resolved like every setting (the
+/// environment variable beats the saved config). Read fresh on
+/// every use, so `config set` applies without a server restart.
+pub fn sudo_password() -> Option<String> {
+    resolve(&None, SUDO_PASSWORD_ENV, &load())
+}
+
+/// Display mask for one setting. The sudo password masks fully:
+/// even its last four characters are a credential hint.
+pub fn mask_for(cli_name: &str, value: &str) -> String {
+    if cli_name == "sudo-password" {
+        "****".to_string()
+    } else {
+        mask(value)
+    }
+}
+
 /// The environment variable name for a CLI setting name, or None
-/// when the name is not one of the eleven settings.
+/// when the name is not one of the twelve settings.
 pub fn env_name(cli_name: &str) -> Option<&'static str> {
     SETTINGS
         .iter()
@@ -190,7 +218,7 @@ pub fn resolve(
     resolve_with(flag, std::env::var(env_name).ok(), config, env_name)
 }
 
-/// Store one setting. The key must be one of the eleven settings; the
+/// Store one setting. The key must be one of the twelve settings; the
 /// value must be non-empty and a single line (a stored value is one
 /// `NAME=value` line, so a newline in it would corrupt the file).
 /// The value is trimmed: a key never means to carry surrounding
@@ -278,7 +306,21 @@ fn need_key<'a>(rest: &'a [String], action: &str) -> Result<&'a str, (u8, String
 
 fn run_set(rest: &[String]) -> Result<ExitCode, (u8, String)> {
     let (key, value) = need_key_value(rest, "set")?;
-    set(key, value).map_err(|e| (1, format!("config set: {e}")))?;
+    // A value of `-` reads one line from stdin instead, so a secret
+    // (the sudo password above all) never lands in shell history or
+    // the process list: `forge-anything config set sudo-password -`.
+    let value = if value == "-" {
+        use std::io::BufRead;
+        let mut line = String::new();
+        std::io::stdin()
+            .lock()
+            .read_line(&mut line)
+            .map_err(|e| (1, format!("config set: cannot read value from stdin: {e}")))?;
+        line.trim_end_matches(['\n', '\r']).to_string()
+    } else {
+        value.to_string()
+    };
+    set(key, &value).map_err(|e| (1, format!("config set: {e}")))?;
     println!("{key}: set");
     Ok(ExitCode::from(0))
 }
@@ -295,7 +337,7 @@ fn run_get(rest: &[String]) -> Result<ExitCode, (u8, String)> {
         )
     })?;
     match load().get(env) {
-        Some(v) => println!("{key}: {}", mask(v)),
+        Some(v) => println!("{key}: {}", mask_for(key, v)),
         None => println!("{key}: not set"),
     }
     Ok(ExitCode::from(0))
@@ -311,7 +353,7 @@ fn run_list(rest: &[String]) -> Result<ExitCode, (u8, String)> {
     let values = load();
     for (cli, env) in SETTINGS {
         match values.get(env) {
-            Some(v) => println!("{cli}: {}", mask(v)),
+            Some(v) => println!("{cli}: {}", mask_for(cli, v)),
             None => println!("{cli}: not set"),
         }
     }
@@ -334,14 +376,24 @@ const CONFIG_HELP: &str = "forge-anything config: store CLI settings once.\n\
      Actions:\n\
      \x20 set <key> <value>  Store one setting\n\
      \x20 get <key>          Show whether one setting is set (masked)\n\
-     \x20 list               Show all ten settings (masked or not set)\n\
+     \x20 list               Show all twelve settings (masked or not set)\n\
      \x20 unset <key>        Remove one setting\n\
      \x20 help               Show this help message\n\
      \n\
      Settings (key, base URL, model, for image and video; key and base URL for web):\n\
      \x20 image-api-key, image-api-base, image-model,\n\
      \x20 video-api-key, video-api-base, video-model,\n\
-     \x20 web-api-key, web-api-base, web-search-model, web-fetch-model\n\
+     \x20 web-api-key, web-api-base, web-search-model, web-fetch-model,\n\
+     \x20 update-scripts, sudo-password\n\
+     \n\
+     sudo-password is the operator's sudo password in plaintext\n\
+     (the Hermes Agent trade): with it set, the packages tool runs\n\
+     system updates through `sudo -S` and a literal `sudo` in the\n\
+     shell tool is fed the password on stdin. It is never printed,\n\
+     logged, or returned by a tool, and get/list mask it fully.\n\
+     Prefer a narrow passwordless-sudo rule when you can; store\n\
+     this only on a machine whose config file only you can read.\n\
+     Set it without shell history: config set sudo-password -\n\
      \n\
      Settings are stored in ~/.config/forge-anything/config.env\n\
      (mode 0600) and read by `forge-anything mcp` and\n\
@@ -375,7 +427,7 @@ mod tests {
 
     #[test]
     fn settings_map_to_the_eight_env_names() {
-        assert_eq!(SETTINGS.len(), 11);
+        assert_eq!(SETTINGS.len(), 12);
         assert_eq!(env_name("image-api-key"), Some("FORGE_IMAGE_API_KEY"));
         assert_eq!(env_name("image-api-base"), Some("FORGE_IMAGE_API_BASE"));
         assert_eq!(env_name("image-model"), Some("FORGE_IMAGE_MODEL"));
@@ -387,6 +439,7 @@ mod tests {
         assert_eq!(env_name("web-search-model"), Some("FORGE_WEB_SEARCH_MODEL"));
         assert_eq!(env_name("web-fetch-model"), Some("FORGE_WEB_FETCH_MODEL"));
         assert_eq!(env_name("update-scripts"), Some("FORGE_UPDATE_SCRIPTS"));
+        assert_eq!(env_name("sudo-password"), Some("FORGE_SUDO_PASSWORD"));
         assert_eq!(env_name("bogus-key"), None);
         assert_eq!(env_name("FORGE_IMAGE_API_KEY"), None);
     }
@@ -478,6 +531,12 @@ mod tests {
             !mask("sk-test-1234").contains("sk-test"),
             "masked value leaks nothing"
         );
+    }
+
+    #[test]
+    fn sudo_password_masks_fully() {
+        assert_eq!(mask_for("sudo-password", "hunter2-secret"), "****");
+        assert_eq!(mask_for("image-api-key", "sk-test-1234"), "****1234");
     }
 
     #[test]
