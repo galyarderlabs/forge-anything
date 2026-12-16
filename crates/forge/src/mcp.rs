@@ -2208,10 +2208,15 @@ impl Server {
             Some(_) => sudo_askpass(),
             None => None,
         };
+        // No helper (non-Unix, or temp creation failed): fall back
+        // to `sudo -S` with the password line repeated on stdin,
+        // so a PAM module that consumes a line still leaves one.
         let (command, fed_sudo) = match (&sudo_password, &askpass) {
             (Some(_), Some(_)) => rewrite_sudo(&command),
+            (Some(_), None) => rewrite_sudo_as(&command, "sudo -S -p ''"),
             _ => (command, false),
         };
+        let stdin_fallback = fed_sudo && askpass.is_none();
         // A fingerprint prompt can sit for its full PAM timeout
         // (30s by default) before the password prompt arrives, so
         // a fed sudo gets a longer default than other commands.
@@ -2220,7 +2225,11 @@ impl Server {
             .clamp(1, 300) as u64;
         let mut shell = crate::platform::shell_command(&command);
         shell
-            .stdin(Stdio::null())
+            .stdin(if stdin_fallback {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if fed_sudo {
@@ -2231,6 +2240,12 @@ impl Server {
         let mut child = shell
             .spawn()
             .map_err(|e| format!("cannot run shell: {e}"))?;
+        if stdin_fallback {
+            if let (Some(password), Some(mut stdin)) = (&sudo_password, child.stdin.take()) {
+                use std::io::Write;
+                let _ = stdin.write_all(format!("{password}\n").repeat(4).as_bytes());
+            }
+        }
         let start = Instant::now();
         let status = loop {
             match child
@@ -9265,7 +9280,6 @@ fn sudo_askpass() -> Option<SudoAskpass> {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let exe = std::env::current_exe().ok()?;
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -9273,19 +9287,24 @@ fn sudo_askpass() -> Option<SudoAskpass> {
             .unwrap_or(0);
         let dir =
             std::env::temp_dir().join(format!("forge-askpass-{}-{nanos}", std::process::id()));
-        fs::create_dir(&dir).ok()?;
+        // 0700 from creation, not tightened afterwards: no window
+        // where another local user can reach the helper.
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
         let helper = SudoAskpass {
             script: dir.join("askpass.sh"),
             dir,
         };
-        let _ = fs::set_permissions(&helper.dir, fs::Permissions::from_mode(0o700));
         let quoted = exe.to_string_lossy().replace('\'', "'\\''");
-        fs::write(
-            &helper.script,
-            format!("#!/bin/sh\nexec '{quoted}' askpass\n"),
-        )
-        .ok()?;
-        fs::set_permissions(&helper.script, fs::Permissions::from_mode(0o700)).ok()?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o700)
+            .open(&helper.script)
+            .ok()?;
+        use std::io::Write;
+        file.write_all(format!("#!/bin/sh\nexec '{quoted}' askpass\n").as_bytes())
+            .ok()?;
         Some(helper)
     }
 }
@@ -9303,6 +9322,10 @@ fn sudo_askpass() -> Option<SudoAskpass> {
 /// (`echo sudo`), is left alone. Returns the rewritten command
 /// and whether any sudo was fed.
 fn rewrite_sudo(command: &str) -> (String, bool) {
+    rewrite_sudo_as(command, "sudo -A")
+}
+
+fn rewrite_sudo_as(command: &str, replacement: &str) -> (String, bool) {
     let chars: Vec<char> = command.chars().collect();
     let mut out = String::with_capacity(command.len() + 16);
     let mut fed = false;
@@ -9356,7 +9379,7 @@ fn rewrite_sudo(command: &str) -> (String, bool) {
                     if next == "-A" || next == "-S" || next == "-n" || next.starts_with("-S") {
                         out.push_str(&word);
                     } else {
-                        out.push_str("sudo -A");
+                        out.push_str(replacement);
                         fed = true;
                     }
                 } else {
