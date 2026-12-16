@@ -2195,12 +2195,36 @@ impl Server {
         if arg_bool(args, "async").unwrap_or(false) {
             return self.tool_shell_async(&command);
         }
+        // A literal sudo at a command position is fed the stored
+        // sudo password on stdin (Hermes-style), when one is set.
+        // The password is scrubbed from the output before shaping,
+        // so it reaches neither the result nor the saved log.
+        let sudo_password = crate::config::sudo_password();
+        let (command, fed_sudo) = match &sudo_password {
+            Some(_) => rewrite_sudo(&command),
+            None => (command, false),
+        };
         let mut child = crate::platform::shell_command(&command)
-            .stdin(Stdio::null())
+            .stdin(if fed_sudo {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("cannot run shell: {e}"))?;
+        if fed_sudo {
+            if let (Some(password), Some(mut stdin)) = (&sudo_password, child.stdin.take()) {
+                use std::io::Write;
+                // A few lines: sudo caches credentials after the
+                // first, but a second prompt in the same command
+                // still finds one.
+                for _ in 0..3 {
+                    let _ = writeln!(stdin, "{password}");
+                }
+            }
+        }
         let start = Instant::now();
         let status = loop {
             match child
@@ -2219,6 +2243,13 @@ impl Server {
             }
         };
         let (stdout, stderr) = drain_child(&mut child);
+        let (stdout, stderr) = match &sudo_password {
+            Some(password) if !password.is_empty() => (
+                stdout.replace(password.as_str(), "****"),
+                stderr.replace(password.as_str(), "****"),
+            ),
+            _ => (stdout, stderr),
+        };
         Ok(format_shell_result(
             &rs_source::workdir_subdir(&self.layers.forge_home, "logs"),
             status.code(),
@@ -4995,16 +5026,43 @@ impl Server {
                 }
                 "update" => {
                     if *sudo {
-                        let mut cmd = vec!["sudo", "-n"];
-                        cmd.extend(update.iter());
-                        let (ok, out) = run_capture(&cmd, 900);
-                        if ok {
-                            sections.push(format!("## {name}\nupdated:\n{}", tail_lines(&out, 20)));
-                        } else {
-                            sections.push(format!(
-                                "## {name}\nneeds the operator's sudo password; run: sudo {}",
-                                update.join(" ")
-                            ));
+                        // With a stored sudo password (config set
+                        // sudo-password), feed it on stdin via
+                        // `sudo -S`; without one, passwordless
+                        // `sudo -n` or report the exact command.
+                        match crate::config::sudo_password() {
+                            Some(password) => {
+                                let mut cmd = vec!["sudo", "-S", "-p", ""];
+                                cmd.extend(update.iter());
+                                let (ok, out) = run_capture_stdin(&cmd, 900, &password);
+                                if ok {
+                                    sections.push(format!(
+                                        "## {name}\nupdated:\n{}",
+                                        tail_lines(&out, 20)
+                                    ));
+                                } else {
+                                    sections.push(format!(
+                                        "## {name}\nupdate failed (stored sudo password was used):\n{}",
+                                        tail_lines(&out, 20)
+                                    ));
+                                }
+                            }
+                            None => {
+                                let mut cmd = vec!["sudo", "-n"];
+                                cmd.extend(update.iter());
+                                let (ok, out) = run_capture(&cmd, 900);
+                                if ok {
+                                    sections.push(format!(
+                                        "## {name}\nupdated:\n{}",
+                                        tail_lines(&out, 20)
+                                    ));
+                                } else {
+                                    sections.push(format!(
+                                        "## {name}\nneeds the operator's sudo password; run: sudo {}, or store it once: forge-anything config set sudo-password -",
+                                        update.join(" ")
+                                    ));
+                                }
+                            }
                         }
                     } else {
                         let (ok, out) = run_capture(update, 900);
@@ -8636,7 +8694,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "packages",
-            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global). Op update applies them: user-level managers (yay, paru, flatpak, npm, brew, winget) run directly; system managers (pacman, apt, dnf, snap, fwupd) run through passwordless sudo when available and otherwise report the exact command for the operator. The operator's own update-* scripts in ~/.local/bin and ~/bin are listed by outdated and run by update. Optional manager argument limits the work to one manager, to scripts, or to one script by name.",
+            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global). Op update applies them: user-level managers (yay, paru, flatpak, npm, brew, winget) run directly; system managers (pacman, apt, dnf, snap, fwupd) run through sudo: with a stored sudo password (forge-anything config set sudo-password) it is piped on stdin via sudo -S and never returned; otherwise passwordless sudo when available, else the exact command is reported for the operator. The operator's own update-* scripts in ~/.local/bin and ~/bin are listed by outdated and run by update. Optional manager argument limits the work to one manager, to scripts, or to one script by name.",
             vec![
                 ("op", str_prop("outdated or update.")),
                 (
@@ -9056,6 +9114,144 @@ fn diagnostics_summary(files: &[PathBuf], enabled: bool) -> String {
 /// exist), so callers read the output either way.
 fn run_capture(argv: &[&str], secs: u64) -> (bool, String) {
     run_capture_in(argv, None, secs)
+}
+
+/// Like `run_capture`, but writes `stdin_text` to the child's stdin
+/// and scrubs it back out of the captured output. This is how the
+/// stored sudo password reaches `sudo -S`: on stdin, never in argv,
+/// and never echoed into a tool result or log even if the command
+/// prints its own input.
+fn run_capture_stdin(argv: &[&str], secs: u64, stdin_text: &str) -> (bool, String) {
+    let mut command = std::process::Command::new(argv[0]);
+    command.args(&argv[1..]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = match command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return (false, format!("{}: {e}", argv[0])),
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        let _ = stdin.write_all(stdin_text.as_bytes());
+        let _ = stdin.write_all(b"\n");
+    }
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let scrub = |text: String| -> String {
+        if stdin_text.is_empty() {
+            text
+        } else {
+            text.replace(stdin_text, "****")
+        }
+    };
+    match rx.recv_timeout(std::time::Duration::from_secs(secs)) {
+        Ok(Ok(output)) => {
+            let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+            let err = String::from_utf8_lossy(&output.stderr);
+            if !err.trim().is_empty() {
+                text.push_str(&err);
+            }
+            (output.status.success(), scrub(text))
+        }
+        Ok(Err(e)) => (false, format!("{}: {e}", argv[0])),
+        Err(_) => {
+            #[cfg(unix)]
+            {
+                let _ = std::process::Command::new("kill")
+                    .args(["-9", &format!("-{pid}")])
+                    .status();
+            }
+            #[cfg(windows)]
+            {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .status();
+            }
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
+            (false, format!("{}: timed out after {secs}s", argv[0]))
+        }
+    }
+}
+
+/// Rewrite a literal `sudo` at a command position (start of the
+/// command, or right after `&&`, `||`, `;`, `|`, `(`) to
+/// `sudo -S -p ''`, so the stored password can be piped on stdin.
+/// A `sudo` that already carries `-S` or `-n`, or one inside a
+/// quoted string or mid-argument (`echo sudo`), is left alone.
+/// Returns the rewritten command and whether any sudo was fed.
+fn rewrite_sudo(command: &str) -> (String, bool) {
+    let chars: Vec<char> = command.chars().collect();
+    let mut out = String::with_capacity(command.len() + 16);
+    let mut fed = false;
+    let mut i = 0;
+    let mut quote: Option<char> = None;
+    // True when the next word starts a command.
+    let mut at_command = true;
+    while i < chars.len() {
+        let b = chars[i];
+        if let Some(q) = quote {
+            out.push(b);
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            '\'' | '"' => {
+                quote = Some(b);
+                at_command = false;
+                out.push(b);
+                i += 1;
+            }
+            ';' | '|' | '(' | '\n' | '&' => {
+                // `&&`, `||`, `;`, `|`, `(` and a newline all put
+                // the next word at a command position.
+                at_command = true;
+                out.push(b);
+                i += 1;
+            }
+            ' ' | '\t' => {
+                out.push(b);
+                i += 1;
+            }
+            _ => {
+                let start = i;
+                while i < chars.len()
+                    && !matches!(chars[i], ' ' | '\t' | ';' | '|' | '&' | '(' | ')' | '\n')
+                {
+                    i += 1;
+                }
+                let word: String = chars[start..i].iter().collect();
+                if at_command && word == "sudo" {
+                    // Peek at the next word: leave -S/-n alone.
+                    let rest: String = chars[i..].iter().collect();
+                    let next = rest.split_whitespace().next().unwrap_or("");
+                    if next == "-S" || next == "-n" || next.starts_with("-S") {
+                        out.push_str(&word);
+                    } else {
+                        out.push_str("sudo -S -p ''");
+                        fed = true;
+                    }
+                } else {
+                    out.push_str(&word);
+                }
+                at_command = false;
+            }
+        }
+    }
+    (out, fed)
 }
 
 fn run_capture_in(argv: &[&str], dir: Option<&Path>, secs: u64) -> (bool, String) {
@@ -10210,6 +10406,48 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn rewrite_sudo_feeds_only_literal_command_position_sudo() {
+        assert_eq!(
+            rewrite_sudo("sudo pacman -Syu"),
+            ("sudo -S -p '' pacman -Syu".to_string(), true)
+        );
+        assert_eq!(
+            rewrite_sudo("echo hi && sudo apt-get upgrade -y"),
+            (
+                "echo hi && sudo -S -p '' apt-get upgrade -y".to_string(),
+                true
+            )
+        );
+        assert_eq!(rewrite_sudo("echo sudo"), ("echo sudo".to_string(), false));
+        assert_eq!(
+            rewrite_sudo("echo 'sudo pacman'"),
+            ("echo 'sudo pacman'".to_string(), false)
+        );
+        assert_eq!(
+            rewrite_sudo("sudo -n pacman -Syu"),
+            ("sudo -n pacman -Syu".to_string(), false)
+        );
+        assert_eq!(
+            rewrite_sudo("sudo -S pacman -Syu"),
+            ("sudo -S pacman -Syu".to_string(), false)
+        );
+        assert_eq!(rewrite_sudo("ls -la"), ("ls -la".to_string(), false));
+        // Non-ASCII survives the rewrite untouched.
+        assert_eq!(
+            rewrite_sudo("echo café && sudo true"),
+            ("echo café && sudo -S -p '' true".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn run_capture_stdin_scrubs_the_secret_from_output() {
+        let (ok, out) = run_capture_stdin(&["cat"], 10, "hunter2-secret");
+        assert!(ok);
+        assert!(!out.contains("hunter2-secret"), "secret leaked: {out}");
+        assert!(out.contains("****"), "{out}");
+    }
     use super::*;
 
     fn scratch_dir(name: &str) -> PathBuf {
