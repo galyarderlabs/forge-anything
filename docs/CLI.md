@@ -15,6 +15,7 @@ forge-anything <command> [options]
 | `mcp` | Run the Forge Anything MCP server |
 | `deploy` | Put the MCP server on the internet |
 | `mcp-key` | Show, create, rotate, or delete the MCP bearer token |
+| `config` | Store settings once (image/video/web keys, update-scripts, sudo-password) |
 | `memory` | Add, patch, or remove one curated memory entry; render the snapshot; reflect a source |
 | `session-search` | Search persisted session records (SQLite FTS5) |
 | `policy` | Show or change the security policy file |
@@ -22,13 +23,15 @@ forge-anything <command> [options]
 | `stop` | Stop the deployed MCP server and tunnel |
 | `restart` | Restart the deployed MCP server and tunnel |
 | `status` | Show whether the deployed services run and answer |
-| `upgrade` | Upgrade the installed binary and the harness plugins |
+| `upgrade` | Upgrade the installed binary (and the harness plugins with `--plugins`) |
 | `smoke` | Run system integrity checks |
 | `verify` | Run the verification end to end (stdio, or HTTP with `--http`) |
 | `version` | Show the installed version |
 | `help` | Show the top-level help |
 
-`forge-anything --help` prints the same table. There is no subcommand
+`forge-anything --help` prints the command table, except that
+`session-search` is not listed there (run
+`forge-anything session-search --help` for it). There is no subcommand
 that calls the MCP over HTTP: the server is checked with `verify`
 (`--http` for the HTTP path), and the tools themselves are called by
 a chatbot or an agent through the MCP.
@@ -37,7 +40,7 @@ a chatbot or an agent through the MCP.
 
 Initialize a new Forge Anything project.
 
-```bash
+```text
 forge-anything scaffold [OPTIONS] [dir]
 ```
 
@@ -64,7 +67,7 @@ forge-anything scaffold
 
 Work with agent-company packages.
 
-```bash
+```text
 forge-anything company <action> [options]
 ```
 
@@ -77,7 +80,7 @@ forge-anything company <action> [options]
 
 ### company import
 
-```bash
+```text
 forge-anything company import --from <path> [OPTIONS] [dir]
 ```
 
@@ -95,6 +98,7 @@ are not copied into the project's root `.agents/agents/`. See
 [docs/company-import.md](company-import.md).
 
 ```bash
+# import ./my-company into ./my-project, overwriting it if already imported
 forge-anything company import --from ./my-company ./my-project --force
 ```
 
@@ -108,9 +112,13 @@ The project directory defaults to the current directory. Each
 imported company is listed with its name, slug, description, and
 manifest counts.
 
+```bash
+forge-anything company list ./my-project
+```
+
 ### company read
 
-```bash
+```text
 forge-anything company read <slug> [dir]
 ```
 
@@ -118,12 +126,16 @@ The project directory defaults to the current directory. Prints the
 company's full COMPANY.md body, then one line per manifest in the
 package.
 
+```bash
+forge-anything company read lean-dev-shop ./my-project
+```
+
 ## mcp
 
 Run the Forge Anything MCP server. Stdio by default; `--http` serves
 the same JSON-RPC over HTTP.
 
-```bash
+```text
 forge-anything mcp [OPTIONS]
 ```
 
@@ -132,21 +144,21 @@ forge-anything mcp [OPTIONS]
 | `--source <dir>` | auto-detect, else the built-in copy (`FORGE_SOURCE`) | Forge Anything checkout to read skills from |
 | `--http` | off (stdio) | Serve JSON-RPC over HTTP instead of stdio |
 | `--host <addr>` | `127.0.0.1` | HTTP listen address |
-| `--port <n>` | `8931` | HTTP listen port |
-| `--auth-token <t>` | `FORGE_MCP_TOKEN`, else the saved file `~/.config/forge-anything/mcp-token` (generated and saved when there is none) | Bearer token for HTTP mode |
-| `--public-url <u>` | derived from each request | Base URL the OAuth metadata advertises |
-| `--policy <f>` | `FORGE_MCP_POLICY`, else `~/.config/forge-anything/policy.json` when it exists, else the mode defaults | Policy file for the security layer |
+| `--port <port>` | `8931` | HTTP listen port |
+| `--auth-token <token>` | `FORGE_MCP_TOKEN`, else the saved file `~/.config/forge-anything/mcp-token` (generated and saved when there is none) | Bearer token for HTTP mode |
+| `--public-url <url>` | derived from each request | Base URL the OAuth metadata advertises |
+| `--policy <file>` | `FORGE_MCP_POLICY`, else `~/.config/forge-anything/policy.json` when it exists, else no restriction (every tool allowed) | Policy file for the security layer |
 | `--public` | off | Mark the server public (reported by the `security` tool; policy defaults allow everything either way) |
-| `--image-api-key <k>` | `FORGE_IMAGE_API_KEY` | API key for image-generate |
-| `--image-api-base <u>` | `FORGE_IMAGE_API_BASE`, default `https://api.openai.com/v1` | Base URL for image-generate |
-| `--image-model <m>` | `FORGE_IMAGE_MODEL`, default `dall-e-3` | Model for image-generate |
-| `--video-api-key <k>` | `FORGE_VIDEO_API_KEY` | API key for video-generate |
-| `--video-api-base <u>` | `FORGE_VIDEO_API_BASE`, default `https://api.openai.com/v1` | Base URL for video-generate |
-| `--video-model <m>` | `FORGE_VIDEO_MODEL`, default `sora-2` | Model for video-generate |
-| `--web-api-key <k>` | `FORGE_WEB_API_KEY` | API key for the web endpoint (optional) |
-| `--web-api-base <u>` | `FORGE_WEB_API_BASE` | Base URL of an OpenAI-compatible web endpoint for websearch/webfetch; unset means the built-in search engines and direct fetch |
-| `--web-search-model <m>` | `FORGE_WEB_SEARCH_MODEL` | Model/provider name sent to the endpoint's search route (optional) |
-| `--web-fetch-model <m>` | `FORGE_WEB_FETCH_MODEL` | Model/provider name sent to the endpoint's fetch route (optional) |
+| `--image-api-key <key>` | `FORGE_IMAGE_API_KEY` | API key for image-generate |
+| `--image-api-base <url>` | `FORGE_IMAGE_API_BASE`, default `https://api.openai.com/v1` | Base URL for image-generate |
+| `--image-model <model>` | `FORGE_IMAGE_MODEL`, default `dall-e-3` | Model for image-generate |
+| `--video-api-key <key>` | `FORGE_VIDEO_API_KEY` | API key for video-generate |
+| `--video-api-base <url>` | `FORGE_VIDEO_API_BASE`, default `https://api.openai.com/v1` | Base URL for video-generate |
+| `--video-model <model>` | `FORGE_VIDEO_MODEL`, default `sora-2` | Model for video-generate |
+| `--web-api-key <key>` | `FORGE_WEB_API_KEY` | API key for the web endpoint (optional) |
+| `--web-api-base <url>` | `FORGE_WEB_API_BASE` | Base URL of an OpenAI-compatible web endpoint for websearch/webfetch; unset means the built-in search engines and direct fetch |
+| `--web-search-model <model>` | `FORGE_WEB_SEARCH_MODEL` | Model/provider name sent to the endpoint's search route (optional) |
+| `--web-fetch-model <model>` | `FORGE_WEB_FETCH_MODEL` | Model/provider name sent to the endpoint's fetch route (optional) |
 
 The server speaks JSON-RPC 2.0 (MCP) over stdin/stdout by default:
 `initialize`, `ping`, `tools/list`, `tools/call` (68 tools). With
@@ -162,7 +174,7 @@ forge-anything mcp --http --port 8931
 
 Put the MCP server on the internet through Cloudflare Tunnel.
 
-```bash
+```text
 forge-anything deploy --domain <host> [OPTIONS]
 ```
 
@@ -170,9 +182,9 @@ forge-anything deploy --domain <host> [OPTIONS]
 | --- | --- | --- |
 | `--domain <host>` | required | Hostname for the MCP, e.g. mcp.example.com (the domain must be on the user's Cloudflare account) |
 | `--name <name>` | `forge-anything-mcp` | Tunnel and deploy name |
-| `--port <n>` | `8931` | Local MCP port |
+| `--port <port>` | `8931` | Local MCP port |
 | `--host <addr>` | `127.0.0.1` | Local MCP listen address |
-| `--cloudflared <p>` | `cloudflared` | cloudflared binary |
+| `--cloudflared <path>` | `cloudflared` | cloudflared binary |
 | `--service` | on when a service backend is available | Install the services for this OS (see below) |
 | `--no-service` | off | Run the MCP server and the tunnel in the foreground instead (Ctrl-C stops both) |
 | `--force` | off | Recreate the bearer token and redo the tunnel and DNS even when a saved deploy exists |
@@ -202,15 +214,15 @@ below manage what deploy installed; `FORGE_SERVICE_BACKEND`
 for testing.
 
 ```bash
-forge-anything deploy --domain mcp.example.com --dry-run
-forge-anything deploy --domain mcp.example.com
+forge-anything deploy --domain "<your-domain>" --dry-run
+forge-anything deploy --domain "<your-domain>"
 ```
 
 ## config
 
 Store CLI settings once, so flags and variables need not repeat.
 
-```bash
+```text
 forge-anything config <action> [options]
 ```
 
@@ -248,6 +260,7 @@ example:
 
 ```bash
 forge-anything config set sudo-password -
+# type your sudo password on the next line; it is read from stdin
 <your-sudo-password>
 ```
 
@@ -260,33 +273,40 @@ Settings are stored in `~/.config/forge-anything/config.env`
 (`%APPDATA%\forge-anything\config.env` on Windows,
 `~/Library/Application Support/forge-anything/config.env` on macOS)
 (mode 0600) and read by `forge-anything mcp` and
-`forge-anything deploy` when neither a flag nor an environment
-variable is given. Precedence: flag beats variable, variable beats
+`forge-anything deploy --domain "<your-domain>"` when neither a
+flag nor an environment variable is given. Precedence: flag beats variable, variable beats
 saved config, saved config beats the built-in default. Values are
 never printed in full: `get` and `list` show a masked form. A
 stored setting applies on the next server start; a deployed service
-reads its own env file, so change it there (or redeploy) and restart
-the service.
+reads `config.env` on start too, so change it with
+`forge-anything config set image-api-key "<your-image-key>"` (for
+example) and restart the service with `forge-anything restart`.
 
 ```bash
-forge-anything config set image-api-key <key>
-forge-anything config set image-api-base http://127.0.0.1:20128/v1
-forge-anything config set web-api-base http://127.0.0.1:20128/v1
-forge-anything config set web-api-key <key>
-forge-anything config set web-search-model <search-provider>
-forge-anything config set web-fetch-model <fetch-provider>
-forge-anything config set update-scripts update-multica,update-hermes
-forge-anything config set sudo-password -
+forge-anything config set image-api-key "<your-image-key>"
+forge-anything config set image-api-base "https://api.openai.com/v1"
+forge-anything config set image-model "<your-image-model>"
+forge-anything config set video-api-key "<your-video-key>"
+forge-anything config set video-api-base "https://api.openai.com/v1"
+forge-anything config set video-model "<your-video-model>"
+forge-anything config set web-api-key "<your-web-key>"
+forge-anything config set web-api-base "https://api.openai.com/v1"
+forge-anything config set web-search-model "<your-search-model>"
+forge-anything config set web-fetch-model "<your-fetch-model>"
+forge-anything config set update-scripts "<your-update-script>,<your-other-update-script>"
 forge-anything config get image-api-key
 forge-anything config list
 forge-anything config unset image-api-key
+forge-anything config set sudo-password -
+# type your sudo password on the next line; it is read from stdin
+<your-sudo-password>
 ```
 
 ## start
 
 Start the deployed MCP server and tunnel.
 
-```bash
+```text
 forge-anything start [--name <name>]
 ```
 
@@ -294,7 +314,8 @@ forge-anything start [--name <name>]
 | --- | --- | --- |
 | `--name <name>` | `forge-anything-mcp` | Deploy name |
 
-Starts the two services `deploy` installed for the named deploy, on
+Starts the two services installed by
+`forge-anything deploy --domain "<your-domain>"` for the named deploy, on
 the service backend for this OS, and arms the tunnel watchdog
 (installing it first when the deploy predates it). Services that
 already run are left alone and reported as already running. When no deploy by that name
@@ -311,7 +332,7 @@ forge-anything start --name work
 
 Stop the deployed MCP server and tunnel.
 
-```bash
+```text
 forge-anything stop [--name <name>]
 ```
 
@@ -319,7 +340,8 @@ forge-anything stop [--name <name>]
 | --- | --- | --- |
 | `--name <name>` | `forge-anything-mcp` | Deploy name |
 
-Stops the two services `deploy` installed for the named deploy and
+Stops the two services installed by
+`forge-anything deploy --domain "<your-domain>"` for the named deploy and
 disarms the tunnel watchdog, so the deploy stays stopped. Services
 that are already stopped are left alone and reported as already
 stopped. On macOS the services are unloaded, so they stay
@@ -329,13 +351,14 @@ instead of deploying anything. See [docs/DEPLOY.md](DEPLOY.md).
 
 ```bash
 forge-anything stop
+forge-anything stop --name work
 ```
 
 ## restart
 
 Restart the deployed MCP server and tunnel.
 
-```bash
+```text
 forge-anything restart [--name <name>]
 ```
 
@@ -343,7 +366,8 @@ forge-anything restart [--name <name>]
 | --- | --- | --- |
 | `--name <name>` | `forge-anything-mcp` | Deploy name |
 
-Restarts the two services `deploy` installed for the named deploy,
+Restarts the two services installed by
+`forge-anything deploy --domain "<your-domain>"` for the named deploy,
 and refreshes and re-arms the tunnel watchdog (installing it first
 when the deploy predates it).
 A re-deploy rewrites the unit files and the binary on disk, but an
@@ -357,13 +381,14 @@ service, the command says so instead of deploying anything. See
 
 ```bash
 forge-anything restart
+forge-anything restart --name work
 ```
 
 ## status
 
 Show whether the deployed services run and answer.
 
-```bash
+```text
 forge-anything status [--name <name>]
 ```
 
@@ -389,6 +414,7 @@ every two minutes; internal, not typed by hand).
 
 ```bash
 forge-anything status
+forge-anything status --name work
 ```
 
 ```text
@@ -408,7 +434,7 @@ state (`deploy-<name>.json`) and the env file the services read
 (`deploy-<name>.env`). Every subcommand updates both, so the
 operator never has to find either path by hand.
 
-```bash
+```text
 forge-anything mcp-key <show|create|rotate|delete> [--name <name>]
 ```
 
@@ -427,14 +453,17 @@ forge-anything mcp-key <show|create|rotate|delete> [--name <name>]
 `create` refuses when a token already exists (use `rotate`).
 `rotate` is the recovery when a token leaked. `delete` stops the
 services because the old token stays valid in the running server's
-memory until they stop; bring the endpoint back with `mcp-key
-create` and `forge-anything start`. `deploy --force` rotates the
-token too, as part of a full redeploy; `mcp-key` does it without
-touching the tunnel, the DNS, or the unit files.
+memory until they stop; bring the endpoint back with
+`forge-anything mcp-key create` and `forge-anything start`.
+`forge-anything deploy --domain "<your-domain>" --force` rotates the
+token too, as part of a full redeploy;
+`forge-anything mcp-key rotate` does it without touching the tunnel, the DNS, or the unit files.
 
 ```bash
 forge-anything mcp-key show
+forge-anything mcp-key create
 forge-anything mcp-key rotate
+forge-anything mcp-key delete
 ```
 
 ## memory
@@ -444,10 +473,12 @@ Add, patch, or remove one curated memory entry: the project
 The CLI mirror of the `memory` MCP tool, and the only write path
 for curated memory.
 
-```bash
-forge-anything memory <add|patch|remove> --target memory|user [--file project|<agent-slug>] [--old-text <span>] <content>
+```text
+forge-anything memory add --target memory|user [--file project|<agent-slug>] <content>
+forge-anything memory patch --target memory|user [--file project|<agent-slug>] --old-text <span> <content>
+forge-anything memory remove --target memory|user [--file project|<agent-slug>] --old-text <span>
 forge-anything memory snapshot [--agent <slug>]
-forge-anything memory reflect --source session|<path> [--apply]
+forge-anything memory reflect --source session|<path> [--apply] [--target memory|user] [--file project|<agent-slug>]
 forge-anything session-search <query> [--session <id>] [--max-results N]
 ```
 
@@ -475,6 +506,9 @@ forge-anything memory add "the deploy uses the browser"
 forge-anything memory patch --old-text "uses the browser" "uses the browser, always"
 forge-anything memory remove --old-text "uses the browser"
 forge-anything memory add --target user "prefers the CLI over the GUI"
+forge-anything memory snapshot
+forge-anything memory reflect --source session
+forge-anything session-search "deploy"
 ```
 
 ## policy
@@ -485,8 +519,11 @@ first, then `FORGE_MCP_POLICY`, then
 `~/.config/forge-anything/policy.json`. A change only takes effect
 when the server restarts (`forge-anything restart` for a deploy).
 
-```bash
-forge-anything policy <show|allow|ask|deny|remove|default> [args] [--policy <file>]
+```text
+forge-anything policy show [--policy <file>]
+forge-anything policy <allow|ask|deny> <tool> [--policy <file>]
+forge-anything policy remove <tool> [--policy <file>]
+forge-anything policy default <allow|ask|deny|clear> [--policy <file>]
 ```
 
 | Action | What it does |
@@ -510,21 +547,25 @@ deploy, or start the server again.
 ```bash
 forge-anything policy show
 forge-anything policy allow artcraft-open
+forge-anything policy deny shell
+forge-anything policy remove shell
 forge-anything policy default ask
+forge-anything policy default clear
 ```
 
 ## upgrade
 
-Replace the installed binary with a newer release, and upgrade the
-harness plugins. This is the upgrade path: no curl, no install script.
+Replace the installed binary with a newer release; with `--plugins`
+it also upgrades the harness plugins. This is the upgrade path: no
+curl, no install script.
 
-```bash
-forge-anything upgrade [--version <ver>] [--check] [--plugins]
+```text
+forge-anything upgrade [--version <version>] [--check] [--plugins]
 ```
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--version <ver>` | latest release | Upgrade to a specific version instead of the latest |
+| `--version <version>` | latest release | Upgrade to a specific version instead of the latest |
 | `--check` | off | Only report whether an upgrade is available, install nothing |
 | `--plugins` | off | Also upgrade the installed harness plugins |
 
@@ -558,8 +599,10 @@ config was rewritten. If the recovery itself fails, both errors are
 reported.
 
 ```bash
+forge-anything upgrade
 forge-anything upgrade --check
 forge-anything upgrade --plugins
+forge-anything upgrade --version 4.20.7
 ```
 
 ## smoke
@@ -604,7 +647,7 @@ With `--http` (8 checks): `version`, `scaffold`, `gitkeep`,
 project), `http-company-read` (`list_companies` and `read_company`
 over HTTP). The server starts on 127.0.0.1 with an ephemeral port
 and a generated token, and is stopped when done. See
-[docs/QUICK_START.md](QUICK_START.md), phases 3 and 4.
+[docs/QUICK_START.md](QUICK_START.md), phases 3 and 5.
 
 ```bash
 forge-anything verify
@@ -617,7 +660,7 @@ Show the installed version.
 
 ```bash
 forge-anything version
-# prints: Forge Anything v4.20.2
+# prints: Forge Anything v4.20.7
 ```
 
 ## help

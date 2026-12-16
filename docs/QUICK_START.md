@@ -9,9 +9,10 @@ is a domain on your Cloudflare account.
 ## Prerequisites
 
 - A project where you want to deploy the operating structure, such as `~/projects/my-startup`
-- Node.js 20+ for the skills install (`npx skills add`)
+- Node.js 20+ for the skills install (`npx skills add galyarderlabs/forge-anything`)
+- The CLI for your harness (Claude Code, Codex, OpenCode, or whichever you use) installed, for the plugin install in phase 4
 - Git installed
-- Rust 1.85+ only if you build the Forge Anything CLI ( `forge-anything` ) from source; the prebuilt install below needs no Rust toolchain
+- Rust 1.85+ only if you build the Forge Anything CLI (`forge-anything`) from source; the prebuilt install below needs no Rust toolchain
 
 ## Phase 1: Install the CLI
 
@@ -25,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/i
 Or install a specific version:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.20.2
+curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh -s -- --version 4.20.7
 ```
 
 On Windows (PowerShell):
@@ -37,7 +38,7 @@ irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.
 Or install a specific version on Windows:
 
 ```powershell
-$env:FORGE_VERSION = '4.20.2'; irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex
+$env:FORGE_VERSION = '4.20.7'; irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex
 ```
 
 The script downloads the binary for your platform from the latest GitHub
@@ -78,7 +79,12 @@ cd ~/projects/my-startup
 forge-anything scaffold
 ```
 
-To scaffold from a different checkout than the one the binary carries (for example your own edited copy), clone the repo once and pass `--source ~/forge-anything`.
+To scaffold from a different checkout than the one the binary carries (for example your own edited copy), clone the repo once and pass it as the source:
+
+```bash
+git clone https://github.com/galyarderlabs/forge-anything.git ~/forge-anything
+forge-anything scaffold ~/projects/my-startup --source ~/forge-anything
+```
 
 ## Phase 3: Verify it works locally
 
@@ -94,7 +100,7 @@ It prints one PASS or FAIL line per step, then an overall verdict:
 
 ```text
 verify: working in /tmp/forge-verify-12345 (removed when done)
-Forge Anything v4.20.2
+Forge Anything v4.20.7
 PASS version
 PASS scaffold
 PASS gitkeep
@@ -143,7 +149,9 @@ per-harness reference is in [docs/INTEGRATION.md](INTEGRATION.md).
 
 ### Claude Code
 
-```bash
+In Claude Code chat:
+
+```text
 /plugin marketplace add galyarderlabs/forge-anything
 /plugin install forge-anything@forge-anything-marketplace
 ```
@@ -188,13 +196,11 @@ agy plugin install https://github.com/galyarderlabs/forge-anything
 
 ### OpenCode
 
-Add forge-anything to the `plugin` array in your `opencode.json`
-(global or project-level), then restart OpenCode:
+Install the plugin through the OpenCode CLI, which registers it,
+then restart OpenCode:
 
-```json
-{
-  "plugin": ["forge-anything@git+https://github.com/galyarderlabs/forge-anything.git"]
-}
+```bash
+opencode plugin add forge-anything@git+https://github.com/galyarderlabs/forge-anything.git
 ```
 
 ### GitHub Copilot CLI
@@ -228,7 +234,7 @@ It prints one PASS or FAIL line per step, then an overall verdict:
 ```text
 verify: working in /tmp/forge-verify-12345 (removed when done)
 verify: http server on 127.0.0.1:38397 (stopped when done)
-Forge Anything v4.20.2
+Forge Anything v4.20.7
 PASS version
 PASS scaffold
 PASS gitkeep
@@ -260,17 +266,18 @@ The plain `forge-anything verify` (no flag) runs the same checks over
 stdio instead; see phase 3.
 
 `image-generate` / `video-generate` need their keys. Save all six
-settings once with `forge-anything config set` — the server reads
+settings once (starting with
+`forge-anything config set image-api-key "<your-image-key>"`) — the server reads
 the saved config on every run, so no flag or variable has to be
 repeated:
 
 ```bash
 forge-anything config set image-api-key "<your-image-key>"
-forge-anything config set image-api-base "http://127.0.0.1:20128/v1"
-forge-anything config set image-model "your-image-model"
+forge-anything config set image-api-base "https://api.openai.com/v1"
+forge-anything config set image-model "<your-image-model>"
 forge-anything config set video-api-key "<your-video-key>"
-forge-anything config set video-api-base "http://127.0.0.1:20128/v1"
-forge-anything config set video-model "your-video-model"
+forge-anything config set video-api-base "https://api.openai.com/v1"
+forge-anything config set video-model "<your-video-model>"
 ```
 
 The base URLs and models above are examples — point them at the
@@ -283,7 +290,10 @@ variables; a flag beats a variable, a variable beats the saved
 config. The full list is in [docs/MCP.md](MCP.md), "Image and video".
 The deployed server reads the same saved config, so these six lines
 are also the whole setup for image/video on a deploy — nothing is
-passed at deploy time.
+passed at deploy time. The web endpoint settings (`web-api-key`,
+`web-api-base`, `web-search-model`, `web-fetch-model`) work the same
+way and are covered in [docs/MCP.md](MCP.md), "Image, video, and web
+endpoints".
 
 ## Phase 6: Put it on the internet
 
@@ -309,12 +319,13 @@ forge-anything deploy --domain mcp.example.com
 # (use the token deploy printed)
 curl -s https://mcp.example.com/mcp -H "Authorization: Bearer <your-token>" -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -o '"name":"[^"]*"' | wc -l
-# prints: 56
+# prints: 68
 ```
 
 Image/video generation on the deployed server needs nothing extra:
 it reads the same six settings you saved in phase 5. If you have
-not set them yet, set them with `forge-anything config set` first.
+not set them yet, set them first (for example
+`forge-anything config set image-api-key "<your-image-key>"`).
 
 How to stop the services and rotate the token is in
 [docs/DEPLOY.md](DEPLOY.md).
@@ -342,7 +353,7 @@ failure cases are in [docs/CHATBOT.md](CHATBOT.md).
 ## How the pieces connect
 
 1. **Forge Anything** provides the agents, skills, commands, and workflow.
-2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import`](company-import.md)), and serves the MCP server over HTTP (`forge-anything mcp --http`, always behind a bearer token). `forge-anything deploy` puts that same server on the internet through your own Cloudflare account. The MCP server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so it serves the full library from any working directory and a project's own skills override the global ones; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only pins the repo scope to a different checkout. The full MCP reference, with all 68 tools and step-by-step install, is in [docs/MCP.md](MCP.md). The full command reference, with every subcommand and its flags, is in [docs/CLI.md](CLI.md).
+2. **The `forge-anything` CLI** scaffolds the project structure (`forge-anything scaffold`), imports company packages ([`forge-anything company import --from ./my-company ./my-project`](company-import.md)), and serves the MCP server over HTTP (`forge-anything mcp --http`, always behind a bearer token). `forge-anything deploy --domain "<your-domain>"` puts that same server on the internet through your own Cloudflare account. The MCP server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so it serves the full library from any working directory and a project's own skills override the global ones; `--source <dir>` (or the `FORGE_SOURCE` environment variable) only pins the repo scope to a different checkout. The full MCP reference, with all 68 tools and step-by-step install, is in [docs/MCP.md](MCP.md). The full command reference, with every subcommand and its flags, is in [docs/CLI.md](CLI.md).
 3. **Your harness plugin** loads the skills, commands, and MCP server into the agent you already use.
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.
@@ -355,7 +366,7 @@ New releases arrive through one command, no curl and no install script:
 forge-anything upgrade
 ```
 
-That replaces the installed binary with the latest release (checksum-verified) and restarts the deployed services so they pick up the new binary. Add `--plugins` to also upgrade the installed harness plugins. `forge-anything upgrade --check` only reports whether an upgrade is available, and `--version <ver>` upgrades to a specific version instead of the latest. The full reference is in [docs/CLI.md](CLI.md).
+That replaces the installed binary with the latest release (checksum-verified) and restarts the deployed services so they pick up the new binary. Run `forge-anything upgrade --plugins` to also upgrade the installed harness plugins. `forge-anything upgrade --check` only reports whether an upgrade is available, and `forge-anything upgrade --version 4.20.7` upgrades to that specific version instead of the latest. The full reference is in [docs/CLI.md](CLI.md).
 
 ## Troubleshooting
 

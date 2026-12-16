@@ -21,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/i
 forge-anything --version
 ```
 
-It prints `Forge Anything v4.19.14` (or newer). Details are in
+It prints `Forge Anything v4.20.7` (or newer). Details are in
 [docs/MCP.md](MCP.md).
 
 ## Step 2: get the MCP an address the chatbot can reach
@@ -36,13 +36,13 @@ the tunnel as services that keep running after the terminal closes.
 1. See the plan first, without creating anything:
 
    ```bash
-   forge-anything deploy --domain mcp.example.com --dry-run
+   forge-anything deploy --domain mcp.<your-domain> --dry-run
    ```
 
 2. Run it:
 
    ```bash
-   forge-anything deploy --domain mcp.example.com
+   forge-anything deploy --domain mcp.<your-domain>
    ```
 
    The first run opens your browser once for the Cloudflare login.
@@ -51,9 +51,12 @@ the tunnel as services that keep running after the terminal closes.
 3. It prints the public URL and the bearer token once:
 
    ```text
-   MCP is live at https://mcp.example.com/mcp
+   MCP is live at https://mcp.<your-domain>/mcp
    bearer token (printed once, saved in ~/.config/forge-anything/deploy-forge-anything-mcp.json):
    <64 hex characters>
+   Keep the token secret: anyone with it can call the MCP.
+   Browser clients (Gemini web, Claude web, ChatGPT) connect with OAuth at the same URL;
+   the authorize screen asks for this token as the secret.
    ```
 
    Save the token. Anyone with it can call the MCP, and the MCP can
@@ -66,7 +69,7 @@ the tunnel as services that keep running after the terminal closes.
 
 ## Step 3: connect the chatbot
 
-Use the deployed URL from step 2 (`https://mcp.example.com/mcp`)
+Use the deployed URL from step 2 (`https://mcp.<your-domain>/mcp`)
 as the MCP server URL. The steps below are what
 each vendor's docs say; the menus change often, so when a step no
 longer matches what you see, trust the vendor's page.

@@ -207,7 +207,7 @@ Each report states the current state, what changed, the risks, and the decisions
 ## Risks
 - Runway risk:
 - Narrative risk:
-- pipeline risk:
+- Pipeline risk:
 
 ## Founder Decisions Needed
 - Decision 1:
@@ -231,7 +231,7 @@ Each report states the current state, what changed, the risks, and the decisions
 ## Technical Risk
 - Architectural concern:
 - Reliability concern:
-- debt concern:
+- Debt concern:
 
 ## Decisions Needed
 - Decision 1:
@@ -249,22 +249,22 @@ Each report states the current state, what changed, the risks, and the decisions
 
 ## Demand Status
 - Acquisition quality:
-- strongest channel:
-- weakest channel:
+- Strongest channel:
+- Weakest channel:
 
 ## Funnel Status
 - Conversion issue:
-- retention issue:
-- experiment status:
+- Retention issue:
+- Experiment status:
 
 ## Messaging Status
-- current positioning strength:
-- content / launch status:
+- Current positioning strength:
+- Content / launch status:
 
 ## Risks
 - Demand risk:
 - Conversion risk:
-- attribution risk:
+- Attribution risk:
 
 ## Decisions Needed
 - Decision 1:

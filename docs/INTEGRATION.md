@@ -159,11 +159,20 @@ to `plugin list` and cannot be updated). Do not add the entry to the
 
 Restart OpenCode. The plugin auto-installs and registers all skills, all agents (mode `all` through `ctx.agent.transform`, rendered from `.opencode/agents/*.md`), and the MCP server, and the commands are registered by the plugin through `ctx.command.transform` (from `.opencode/commands/*.md` — OpenCode never scans an installed plugin package's command directory, so the files alone register nothing). Full instructions: `.opencode/INSTALL.md`.
 
-Update with `forge-anything upgrade --plugins`. If `plugin update`
-reports the plugin is not configured (an install set up under the
-`plugins` key), the upgrade reinstalls it (`plugin remove`, then
-`plugin add`) and reports the recovery; the same remove + add is
-the manual recovery.
+Update with `forge-anything upgrade --plugins`, which runs:
+
+```bash
+opencode plugin update forge-anything@git+https://github.com/galyarderlabs/forge-anything.git
+```
+
+If that reports the plugin is not configured (an install set up under the
+`plugins` key), the upgrade reinstalls it and reports the recovery;
+the same remove + add is the manual recovery:
+
+```bash
+opencode plugin remove forge-anything@git+https://github.com/galyarderlabs/forge-anything.git
+opencode plugin add forge-anything@git+https://github.com/galyarderlabs/forge-anything.git
+```
 
 ### GitHub Copilot CLI
 
@@ -182,7 +191,12 @@ Install Forge Anything as a Hermes plugin from this repository:
 hermes plugins install galyarderlabs/forge-anything --enable
 ```
 
-**Security scan.** On current Hermes (v1.0.4, verified on a fresh profile) the install-time security scan returns a DANGEROUS verdict for this repository and blocks the install; `--force` does not override it. The findings are pattern matches on skill text that legitimately discusses things like `authorized_keys`, `AGENTS.md` persistence, and shell pipelines — the skills teach agents to work on real systems, so the vocabulary trips the scanner. If you have reviewed the repository and accept that, set `plugins.scan_on_install: false` in `~/.hermes/config.yaml` before installing. That disables the scan for every plugin install, not just this one, so turn it back on afterwards if you install other plugins.
+**Security scan.** On current Hermes (v1.0.4, verified on a fresh profile) the install-time security scan returns a DANGEROUS verdict for this repository and blocks the install; `--force` does not override it. The findings are pattern matches on skill text that legitimately discusses things like `authorized_keys`, `AGENTS.md` persistence, and shell pipelines — the skills teach agents to work on real systems, so the vocabulary trips the scanner. If you have reviewed the repository and accept that, set `plugins.scan_on_install: false` in `~/.hermes/config.yaml` before installing:
+
+```yaml
+plugins:
+  scan_on_install: false # set back to true after installing Forge Anything
+``` That disables the scan for every plugin install, not just this one, so turn it back on afterwards if you install other plugins.
 
 Restart any active Hermes sessions after installing. The plugin registers the skills with Hermes' native skill loader, registers every Forge command as a native Hermes slash command, and injects the `using-forge-anything` bootstrap on the first turn via the `pre_llm_call` hook. Agents run through the `/agent` command: bare `/agent` lists the Forge agents, and `/agent <slug> <goal>` spawns that Forge agent as a native subagent via `delegate_task`, reading its soul and memory from `.agents/agents/<slug>/`. A session that compacts over its first turn gets the bootstrap re-injected on the next turn (the `post_compaction` hook arms it, `pre_llm_call` delivers it); on a Hermes build that predates that hook, a compacted session still loses the bootstrap — start a fresh session if skills stop triggering.
 
@@ -208,7 +222,7 @@ mcp_servers:
     args: ["mcp"]
 ```
 
-Restart Hermes after both steps. The full MCP reference, with all 68 tools, is in [docs/MCP.md](MCP.md).
+Restart Hermes after both steps. The full MCP reference, with all 68 tools, is in [MCP.md](MCP.md).
 
 ## Update
 
@@ -218,7 +232,7 @@ The binary and the harness plugins update together, with no curl and no install 
 forge-anything upgrade --plugins
 ```
 
-`forge-anything upgrade` alone replaces the installed binary with the latest release (checksum-verified). `--plugins` also runs each harness's own update command, so the plugin copies match the new binary. Cursor has no CLI update path, so it is reported as a manual step: re-add the marketplace, reinstall from the `/plugin` UI, and restart the agent. Every harness needs a reload, a restart, or a new session to load the new plugin copy. The full reference, with every flag, is in [docs/CLI.md](CLI.md).
+`forge-anything upgrade` alone replaces the installed binary with the latest release (checksum-verified). `--plugins` also runs each harness's own update command, so the plugin copies match the new binary. Cursor has no CLI update path, so it is reported as a manual step: re-add the marketplace, reinstall from the `/plugin` UI, and restart the agent. Every harness needs a reload, a restart, or a new session to load the new plugin copy. The full reference, with every flag, is in [CLI.md](CLI.md).
 
 ## Skills only (no harness plugin)
 
@@ -235,7 +249,7 @@ This installs the skills into the harness of your choice (project or global scop
 To bring an existing agent-company package into a project:
 
 ```bash
-forge-anything company import --from <path> [dir]
+forge-anything company import --from <path-to-company-package> [<target-project-dir>]
 ```
 
 This validates the package (`COMPANY.md` with `agentcompanies/v1` frontmatter) and copies it self-contained into `company/<slug>/`. See [company-import.md](company-import.md) for the full reference.
@@ -272,7 +286,7 @@ Agents start from one source, `.agents/agents/<slug>/SOUL.md`, and `scripts/sync
 
 One server, declared everywhere in the same shape: the `forge-anything` CLI over stdio, local only, command `forge-anything`, args `["mcp"]`. `scripts/sync-agents.py` owns the declarations and `--check` verifies the ones that live elsewhere name the same server.
 
-The server carries 68 tools: the Forge 7 (`list_skills`, `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`, `read_company`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory`, `memory-snapshot`, `memory-reflect`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`, `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`, `browser-close`, `security`, `artcraft-open`, `artcraft-call`, `artcraft-list`, `computer-call`, `computer-list`, `video-render`, `notify`, `clipboard`, `desktop-screenshot`, `packages`, `skill-create`, `skill-patch`, and `schedule`. The stdio server opens no socket; the web tools run through the local shell and curl on the operator's own network. HTTP transport exists too: `forge-anything mcp --http` serves the same tools over HTTP behind a bearer token (with a minimal OAuth 2.1 shim for browser-based clients), and `forge-anything deploy` puts it on the internet through the user's own Cloudflare account; see docs/MCP.md and docs/DEPLOY.md.
+The server carries 68 tools: the Forge 7 (`list_skills`, `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`, `read_company`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory`, `memory-snapshot`, `memory-reflect`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`, `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`, `browser-close`, `security`, `artcraft-open`, `artcraft-call`, `artcraft-list`, `computer-call`, `computer-list`, `video-render`, `notify`, `clipboard`, `desktop-screenshot`, `packages`, `skill-create`, `skill-patch`, and `schedule`. The stdio server opens no socket; the web tools run through the local shell and curl on the operator's own network. HTTP transport exists too: `forge-anything mcp --http` serves the same tools over HTTP behind a bearer token (with a minimal OAuth 2.1 shim for browser-based clients), and `forge-anything deploy --domain mcp.<your-domain>` puts it on the internet through the user's own Cloudflare account; see docs/MCP.md and docs/DEPLOY.md.
 
 - **Claude Code:** `.mcp.json` at the plugin root (the manifest pointed at it before the file existed; that dangling reference is fixed now).
 - **OMP:** `mcp.json` at the repo root, Agent Plugins 1.0.0 schema. **Pi:** the `.pi` extension registers the server with `pi.registerMcpServer()` (Pi ≥ 0.99.0); upstream Pi never reads a plugin's `mcp.json`, so `pi install` alone used to bring no MCP server.

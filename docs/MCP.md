@@ -17,8 +17,8 @@ stdout, and exits with code 0 when stdin closes.
 With `--http` it serves the same JSON-RPC over HTTP instead
 (`POST /mcp`, plus `GET /health` without a token). HTTP mode always
 needs a bearer token, because the tools can read and write files and
-run shell commands. `forge-anything deploy` puts it on the internet
-for any user through their own Cloudflare account; see
+run shell commands. `forge-anything deploy --domain "<your-domain>"`
+puts it on the internet for any user through their own Cloudflare account; see
 [docs/DEPLOY.md](DEPLOY.md).
 
 ## Install, step by step
@@ -34,13 +34,19 @@ for any user through their own Cloudflare account; see
    GitHub Release, verifies its SHA256 checksum, and installs it to
    `~/.local/bin`.
 
+   On Windows (PowerShell):
+
+   ```powershell
+   irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex
+   ```
+
 2. Make sure `~/.local/bin` is in your PATH, then check the install:
 
    ```bash
    forge-anything --version
    ```
 
-   It prints `Forge Anything v4.20.2` (or newer).
+   It prints `Forge Anything v4.20.7` (or newer).
 
 ## Run it, step by step
 
@@ -62,7 +68,8 @@ and commands from `.agents/` in three layers, in priority order:
    `artcraft-call`) works under that folder instead of loose in
    `$HOME`. A found repo keeps its own directory.
 2. **User scope** — `~/.agents`. Skills installed with
-   `npx skills add` land here, and every harness reads them from here.
+   `npx skills add galyarderlabs/forge-anything` land here, and every
+   harness reads them from here.
    This is the global library on the machine.
 3. **The copy built into the binary** — extracted once to a cache dir
    under your home directory. The last layer: the full library (182
@@ -81,13 +88,13 @@ To serve a different Forge Anything checkout than the one the server
 would find (for example your own edited copy), point it at one instead:
 
 ```bash
-forge-anything mcp --source /path/to/forge-anything
+forge-anything mcp --source ~/forge-anything
 ```
 
 or set the environment variable:
 
 ```bash
-FORGE_SOURCE=/path/to/forge-anything forge-anything mcp
+FORGE_SOURCE=~/forge-anything forge-anything mcp
 ```
 
 An explicit `--source` / `FORGE_SOURCE` pins the repo scope: it must
@@ -117,8 +124,8 @@ The same server, the same tools, over HTTP instead of stdio:
 forge-anything mcp --http
 ```
 
-It listens on `127.0.0.1:8931` by default (`--host` to change the
-address, `--port` to change the port) and answers:
+It listens on `127.0.0.1:8931` by default (`--host 127.0.0.1` to
+change the address, `--port 8931` to change the port) and answers:
 
 - `POST /mcp` — the JSON-RPC 2.0 request body, exactly as over stdio.
   Every request must carry `Authorization: Bearer <token>` (or the
@@ -130,14 +137,15 @@ address, `--port` to change the port) and answers:
 - `GET /health` — `{"status":"ok","server":"forge-anything",...}`,
   no token needed.
 
-The token comes from `--auth-token`, the `FORGE_MCP_TOKEN`
+The token comes from `--auth-token "<your-token>"`, the `FORGE_MCP_TOKEN`
 environment variable, or the saved file
 `~/.config/forge-anything/mcp-token`. With none of those, the CLI
 generates one, saves it to that file, prints it once, and reuses it
 on later runs, so the operator never makes a token by hand. HTTP
 mode always has a token: an unauthenticated endpoint would hand the
-machine to anyone who reaches it. `forge-anything deploy` generates
-the token for you; see [docs/DEPLOY.md](DEPLOY.md).
+machine to anyone who reaches it.
+`forge-anything deploy --domain "<your-domain>"` generates the
+token for you; see [docs/DEPLOY.md](DEPLOY.md).
 
 ### OAuth for browser-based clients
 
@@ -163,8 +171,10 @@ registration). The endpoints, all public:
   exchange returns the bearer token itself (`access_token`,
   `expires_in` 3600, `refresh_token` the same token, scope `mcp`).
 
-The base URL the metadata advertises comes from `--public-url`
-(what `deploy` passes), or from each request's Host header. The
+The base URL the metadata advertises comes from
+`--public-url "https://mcp.example.com"` (what
+`forge-anything deploy --domain "<your-domain>"` passes), or from
+each request's Host header. The
 OAuth layer is for client compatibility, not multi-user auth: the
 bearer token is still the credential, and the authorize screen is
 the only gate. The whole flow, from install to a chatbot calling
@@ -189,12 +199,12 @@ config:
 
 No working directory is needed: the server reads the library from the
 user scope and the copy built into the binary. Add
-`"args": ["mcp", "--source", "/path/to/forge-anything"]`
+`"args": ["mcp", "--source", "~/forge-anything"]`
 only to serve a different checkout.
 
 ## The tools (68)
 
-Four groups. The Forge tools read the repo itself; the OpenCode tools
+Five groups. The Forge tools read the repo itself; the OpenCode tools
 are the general coding-agent set; the rest are the Forge additions
 on top of that set.
 
@@ -206,7 +216,7 @@ on top of that set.
 | `read_skill` | Read a skill by name. Returns its SKILL.md content, plus the files in its `references/` directory when it has one. Needs `name`. |
 | `read_command` | Read a slash command by name. Returns the command's `.md` file content. Needs `name`. |
 | `scaffold` | Scaffold a new Forge Anything project into a target directory (the docs structure and department folders, plus the empty `.agents/` layout for the project's own skills, agents, and commands). Needs `target`. |
-| `company_import` | Import an agent-company package into a project (copies it under `company/<slug>/`, self-contained). Same validation and copy as `forge-anything company import`. Needs `from`. |
+| `company_import` | Import an agent-company package into a project (copies it under `company/<slug>/`, self-contained). Same validation and copy as `forge-anything company import --from ./my-company ./my-project`. Needs `from`. |
 | `list_companies` | List the agent-company packages imported in a project (one line per company: name, slug, description, manifest counts). |
 | `read_company` | Read one imported agent-company package: its full COMPANY.md body, then one line per manifest in the package. Needs `slug`. |
 
@@ -273,7 +283,7 @@ projects in one call share a 60-second budget.
 | `automation` | Run a script file through the local shell (same timeout as `shell`). Needs `script`. |
 | `machine` | This machine's facts (OS, architecture, working directory, CPU count, `forge-anything` version). |
 
-### Forge additions (24)
+### Forge additions (37)
 
 | Tool | What it does |
 | --- | --- |
@@ -285,22 +295,6 @@ projects in one call share a 60-second budget.
 | `get-job-output` | The status and recent output of a background job (read-only): its log tail while it runs and after it finishes. Needs `job_id`. |
 | `list-jobs` | List the background jobs (recent and running): one line per job with its id, status, label, command, elapsed seconds, and log path. |
 | `stop-job` | Stop a running background job by id (kills the shell process; its log stays readable with `get-job-output`). Needs `job_id`. |
-
-#### Unified process runner
-
-`start-job` is the one background path to reach for; `shell` with
-`async: true` plus `task-status` stays working for compatibility,
-but jobs keep a live log and take readiness conditions. With
-`wait_for_regex` (a pattern matched against the job log),
-`wait_for_port` (a TCP port accepting connections on 127.0.0.1),
-and `settle_ms` (a pause after the conditions hold), the call
-blocks until every given condition holds, then returns
-`wait: ready`. The wait is bounded by `wait_timeout` seconds
-(default 30, max 300): on timeout the job keeps running and the
-result says so, and a process that exits before the conditions
-hold fails fast with its exit code instead of burning the timeout.
-That is how a chatbot starts a dev server and knows it is actually
-up, without polling.
 | `memory-search` | Search the Forge memory corpus (project `MEMORY.md`, agent `MEMORY.md` files, department READMEs, then the user scope, then the built-in bundle) for a literal string. One matching line per result, as `path:line: text`. Needs `query`. |
 | `memory-snapshot` | The frozen curated memory for this session: project `MEMORY.md`, user `USER.md`, and one agent's `MEMORY.md` with `agent`. Rendered once, then identical all session. |
 | `memory-reflect` | Reflect a source (`session` or a file path) into deterministic memory proposals. Dry run by default; `apply` writes new and merge through the `memory` semantics, conflicts never apply. Needs `source`. |
@@ -327,10 +321,25 @@ up, without polling.
 | `clipboard` | Read or write the operator's clipboard text. Op `read` returns it; op `write` needs `text`. |
 | `desktop-screenshot` | Screenshot the whole desktop screen as PNG, saved under workdir `images/` and returned as image content. Optional `output`. |
 | `packages` | Package updates: op `outdated` lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global) plus the operator's own executable `update-*` scripts in `~/.local/bin` and `~/bin`; op `update` applies them: with a stored `sudo-password` setting it feeds the password to `sudo -S` on stdin (never returned), otherwise passwordless sudo or the exact command is reported. The `manager` argument limits the work to one manager, to `scripts`, or to one script by name; the `update-scripts` config setting narrows the script list to the ones in use. |
-
 | `skill-create` | Create a new skill: writes `.agents/skills/<name>/SKILL.md` in the project scope (or the Forge workdir when no project scope exists) with validated frontmatter. Needs `name` (lowercase slug), `description` (one line), and `body`. Refuses to overwrite an existing skill in any layer. |
 | `skill-patch` | Patch an existing skill's SKILL.md by exact-text replacement (`old` must match exactly once, same safety as `edit`). The frontmatter must still carry a name and description after the patch, or nothing is written. |
-| `schedule` | Local scheduled jobs in the Forge workdir (`schedules.json`), run by a background thread while the server process runs; results append to `logs/schedules.log` in the workdir. Op `create` needs `name` plus `cron` (5 fields, matched in UTC) or `interval_minutes`, and `command` (shell) or `checklist` (a HEARTBEAT.md-style file whose unchecked items are logged). Op `list` shows jobs; op `remove` needs `name`. Shell jobs follow the shell policy at run time: denied or ask-gated shell skips the run and logs it. Jobs do not run while the server is stopped: a stdio session's jobs stop when the session closes, so for schedules that must run around the clock, run the server as a service (`forge-anything deploy` or `forge-anything start`). |
+| `schedule` | Local scheduled jobs in the Forge workdir (`schedules.json`), run by a background thread while the server process runs; results append to `logs/schedules.log` in the workdir. Op `create` needs `name` plus `cron` (5 fields, matched in UTC) or `interval_minutes`, and `command` (shell) or `checklist` (a HEARTBEAT.md-style file whose unchecked items are logged). Op `list` shows jobs; op `remove` needs `name`. Shell jobs follow the shell policy at run time: denied or ask-gated shell skips the run and logs it. Jobs do not run while the server is stopped: a stdio session's jobs stop when the session closes, so for schedules that must run around the clock, run the server as a service (`forge-anything deploy --domain "<your-domain>"` or `forge-anything start`). |
+
+#### Unified process runner
+
+`start-job` is the one background path to reach for; `shell` with
+`async: true` plus `task-status` stays working for compatibility,
+but jobs keep a live log and take readiness conditions. With
+`wait_for_regex` (a pattern matched against the job log),
+`wait_for_port` (a TCP port accepting connections on 127.0.0.1),
+and `settle_ms` (a pause after the conditions hold), the call
+blocks until every given condition holds, then returns
+`wait: ready`. The wait is bounded by `wait_timeout` seconds
+(default 30, max 300): on timeout the job keeps running and the
+result says so, and a process that exits before the conditions
+hold fails fast with its exit code instead of burning the timeout.
+That is how a chatbot starts a dev server and knows it is actually
+up, without polling.
 
 ## ArtCraft apps
 
@@ -382,11 +391,12 @@ the agent opens the app itself and designs visibly in it.
   `artcraft-call` needs — through the same lookup the other two
   tools use, so the answer matches exactly what a call would find.
   It spawns nothing and takes no arguments.
-- Both tools are `Dangerous` in the security layer: denied on a
-  public deploy, allowed in local mode. They only work when the
-  server runs on the same machine as the screen and the app.
-  `artcraft-list` is a read instead: it only probes for binaries,
-  so it is allowed on a public deploy like any other read.
+- Both tools follow the opt-in policy like every other tool:
+  allowed by default, local or deployed, and restricted only when a
+  policy file says so (see [Security](#security)). They only work
+  when the server runs on the same machine as the screen and the
+  app. `artcraft-list` is a read instead: it only probes for
+  binaries.
 - `FORGE_ARTCRAFT_CLI_DIR` is a directory searched first for the
   app binaries, for nonstandard installs (and for the mock server
   in the tests).
@@ -437,7 +447,9 @@ drive with a plain message.
   that it is not configured.
 - **Browser tools need a browser:** `browser-open`, `browser-click`,
   `browser-type`, `browser-read`, `browser-screenshot`, and
-  `browser-close` drive a system browser, headless by default: the
+  `browser-close` drive a system browser in a visible window on a
+  machine with a screen (headless on servers, or with
+  `headless=true`): the
   Chromium family (Chrome/Chromium/Brave) over CDP through
   chromiumoxide, or the Firefox family (Firefox/LibreWolf/Waterfox)
   over WebDriver BiDi when no Chromium-family binary exists. The
@@ -488,7 +500,8 @@ ignored, so rules can be pre-written for tools that do not exist yet.
 The policy is read once at startup; restart the server to apply a
 change. The effective verdict is per-tool override, then the file's
 `default`, then allow. Manage the file with
-`forge-anything policy` instead of hand-editing it (see
+`forge-anything policy show` (and `forge-anything policy deny shell`,
+for example) instead of hand-editing it (see
 [docs/CLI.md](CLI.md)).
 
 **Approvals.** An `ask` call does not run: it is queued
@@ -538,32 +551,33 @@ outside MCP. Approval entries store arguments and results redacted.
 
 Both tools call an OpenAI-compatible endpoint, so any provider that
 speaks that shape works — OpenAI itself, or your own gateway. Save
-the key, base URL, and model once with `forge-anything config set`
-and the server reads the saved config on every run; or pass CLI
-flags on the server; or set environment variables. A flag beats the
+the key, base URL, and model once with
+`forge-anything config set image-api-key "<your-image-key>"` (and the
+matching settings below) and the server reads the saved config on
+every run; or pass CLI flags on the server; or set environment variables. A flag beats the
 matching variable, the variable beats the saved config; without any
 of them, the tools fall back to the defaults below (and report not
 configured when the key is missing entirely):
 
 | Flag | Variable | What it sets | Default |
 | --- | --- | --- | --- |
-| `--image-api-key` | `FORGE_IMAGE_API_KEY` | The key `image-generate` sends | — (required; without it the tool reports not configured) |
-| `--image-api-base` | `FORGE_IMAGE_API_BASE` | The base URL `image-generate` posts to | `https://api.openai.com/v1` |
-| `--image-model` | `FORGE_IMAGE_MODEL` | The model `image-generate` asks for | `dall-e-3` |
-| `--video-api-key` | `FORGE_VIDEO_API_KEY` | The key `video-generate` sends | — (required; without it the tool reports not configured) |
-| `--video-api-base` | `FORGE_VIDEO_API_BASE` | The base URL `video-generate` posts to | `https://api.openai.com/v1` |
-| `--video-model` | `FORGE_VIDEO_MODEL` | The model `video-generate` asks for | `sora-2` |
-| `--web-api-key` | `FORGE_WEB_API_KEY` | The key `websearch`/`webfetch` send to the web endpoint | — (optional; a local gateway may need none) |
-| `--web-api-base` | `FORGE_WEB_API_BASE` | The base URL of an OpenAI-compatible web endpoint | — (unset: built-in search engines and direct fetch) |
-| `--web-search-model` | `FORGE_WEB_SEARCH_MODEL` | Model/provider name sent in the search request body | — (optional; gateways that route by model need it) |
-| `--web-fetch-model` | `FORGE_WEB_FETCH_MODEL` | Model/provider name sent in the fetch request body | — (optional; gateways that route by model need it) |
+| `--image-api-key "<your-image-key>"` | `FORGE_IMAGE_API_KEY` | The key `image-generate` sends | — (required; without it the tool reports not configured) |
+| `--image-api-base "https://api.openai.com/v1"` | `FORGE_IMAGE_API_BASE` | The base URL `image-generate` posts to | `https://api.openai.com/v1` |
+| `--image-model "<your-image-model>"` | `FORGE_IMAGE_MODEL` | The model `image-generate` asks for | `dall-e-3` |
+| `--video-api-key "<your-video-key>"` | `FORGE_VIDEO_API_KEY` | The key `video-generate` sends | — (required; without it the tool reports not configured) |
+| `--video-api-base "https://api.openai.com/v1"` | `FORGE_VIDEO_API_BASE` | The base URL `video-generate` posts to | `https://api.openai.com/v1` |
+| `--video-model "<your-video-model>"` | `FORGE_VIDEO_MODEL` | The model `video-generate` asks for | `sora-2` |
+| `--web-api-key "<your-web-key>"` | `FORGE_WEB_API_KEY` | The key `websearch`/`webfetch` send to the web endpoint | — (optional; a local gateway may need none) |
+| `--web-api-base "https://api.openai.com/v1"` | `FORGE_WEB_API_BASE` | The base URL of an OpenAI-compatible web endpoint | — (unset: built-in search engines and direct fetch) |
+| `--web-search-model "<your-search-model>"` | `FORGE_WEB_SEARCH_MODEL` | Model/provider name sent in the search request body | — (optional; gateways that route by model need it) |
+| `--web-fetch-model "<your-fetch-model>"` | `FORGE_WEB_FETCH_MODEL` | Model/provider name sent in the fetch request body | — (optional; gateways that route by model need it) |
 
 Example, pointing both tools at your own OpenAI-compatible gateway:
 
 ```bash
 forge-anything mcp --http --port 8931 \
-  --image-api-key "<redacted>" --image-api-base "http://127.0.0.1:20128/v1" --image-model "your-image-model" \
-  --video-api-key "<redacted>" --video-api-base "http://127.0.0.1:20128/v1" --video-model "your-video-model"
+  --image-api-key "<your-image-key>" --image-api-base "https://api.openai.com/v1" --image-model "<your-image-model>" \
+  --video-api-key "<your-video-key>" --video-api-base "https://api.openai.com/v1" --video-model "<your-video-model>"
 ```
 
 A base you paste as the full endpoint (`https://host/v1/images/generations`)
@@ -571,11 +585,15 @@ is accepted too: the tools strip the endpoint path they would otherwise
 append, so both forms reach the same URL.
 
 The model names above are placeholders — use whatever image/video
-model your endpoint actually serves. The same eight settings also work
+model your endpoint actually serves. The same ten settings also work
 as environment variables, which is how a harness plugin's server gets
 them (a plugin launches `forge-anything mcp` with no arguments, so it
 cannot pass flags — set the variables in the shell before launching
 the harness, and the server inherits them):
+
+```bash
+FORGE_IMAGE_API_KEY="<your-image-key>" forge-anything mcp
+```
 
 The base URL is the whole endpoint prefix: the image tool posts to
 `{base}/images/generations`, the video tool posts to `{base}/videos`,
@@ -587,17 +605,18 @@ tolerantly (a bare array, or `results`/`data`/`items` of
 `{title, url}`); fetch responses from `markdown`, `content`, or
 `text`, at the top level or under `data`. When the endpoint fails,
 both tools fall back to the built-in paths instead of erroring.
-polls `{base}/videos/{job}` until it completes (up to 10 minutes),
+For video, the tool then polls `{base}/videos/{job}` until it
+completes (up to 10 minutes),
 then downloads `{base}/videos/{job}/content`. A trailing slash on the
 base URL is tolerated. The image is saved to `output` when given, else
 a temp file; same for the video.
 
-- **Deployed server (`forge-anything deploy`):** the service reads
-  the same eight settings from the saved config (`forge-anything
-  config set`), exactly like a local run — nothing is passed at
-  deploy time. To change them later, set them with `config set` and
-  restart the service (`forge-anything stop &&
-  forge-anything start`). See `docs/DEPLOY.md`.
+- **Deployed server (`forge-anything deploy --domain "<your-domain>"`):** the service reads
+  the same ten settings from the saved config (for example
+  `forge-anything config set image-api-key "<your-image-key>"`),
+  exactly like a local run — nothing is passed at deploy time. To
+  change them later, set them the same way and restart the service
+  (`forge-anything restart`). See `docs/DEPLOY.md`.
 
 ## Verify it yourself
 
@@ -612,12 +631,15 @@ printf '%s\n' \
 ```
 
 The reply to id 2 carries a `tools` array. Count the `"name"` entries
-in it: **56**. The end-to-end tests in `crates/forge/tests/mcp.rs`
+in it: **68**. The end-to-end tests in `crates/forge/tests/mcp.rs`
 drive the same session (initialize, tools/list, a call for every tool,
 ping, an unknown method, a notification) and must pass with 0 failures:
 
 ```bash
-cargo test --test mcp
+cd ~/forge-anything && cargo test --test mcp
 ```
+
+That needs a repo checkout (clone it first if you do not have one;
+run it from wherever your checkout lives).
 
 MCP protocol version: `2025-06-18`.

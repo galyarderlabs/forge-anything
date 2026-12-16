@@ -5,7 +5,7 @@ This document maps each agent to the skills it uses.
 
 An agent is the one doing the work; a skill is a rule the agent follows while doing it. The mapping shows which skills belong with which agent, so an agent loads the rules that fit its work and nothing else.
 
-Generated from the live agent rosters (`.agents/agents/<name>/README.md`) on 28 Nov 2026. When a roster changes, this file changes with it.
+Generated from the live agent rosters (`.agents/agents/<name>/README.md`) on 16 Dec 2026. When a roster changes, this file changes with it.
 
 ## Mapping Rules
 - An agent does the work; a skill is a rule for how the work is done.
@@ -79,7 +79,6 @@ Primary skills:
 Primary skills:
 - `release`
 - `release-changelog`
-- `finishing-a-development-branch`
 
 ### `software-engineer`
 Primary skills:
@@ -95,14 +94,10 @@ Primary skills:
 - `verification-before-completion`
 - `finishing-a-development-branch`
 - `create-agent-adapter`
-- `performance-optimization`
-- `browser-testing-with-devtools`
-- `constraint-driven-development`
 
 ### `super-architect`
 Primary skills:
-- `api-and-interface-design`
-- `deprecation-and-migration`
+- none
 
 ## Creative
 ### `design-engineer`
@@ -381,7 +376,11 @@ Primary skills:
 - `dating-coach`
 
 ## Unpaired skills
-None. All 182 skills are rostered to an agent above.
+- `api-and-interface-design`
+- `browser-testing-with-devtools`
+- `constraint-driven-development`
+- `deprecation-and-migration`
+- `performance-optimization`
 
 ## Current Priorities
 1. Keep this mapping in step with the agent rosters; a roster change updates this file.

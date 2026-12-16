@@ -34,7 +34,7 @@ Purpose:
 - founder narrative and market credibility
 
 Lead agent:
-- `fundraising-operator` (temporary seat; the Q2 department question is still open)
+- `forge-ceo` (coordinator; Executive has no dedicated lead agent — fundraising sits in External Relations)
 
 Key outputs:
 - founder context
@@ -279,7 +279,8 @@ Purpose:
 - churn prevention
 - support triage and issue ownership
 
-Lead agent:
+Lead agents:
+- `cs-manager`
 - `support-lead`
 
 Key outputs:
@@ -363,6 +364,7 @@ Purpose:
 
 Lead agents:
 - `fundraising-operator`
+- `pr-comms`
 
 Key outputs:
 - releases and media kits

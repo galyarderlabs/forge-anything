@@ -1,12 +1,12 @@
 # Deploy the MCP server to the internet
 
-`forge-anything deploy` puts the MCP server on the internet for any
-user, through that user's own Cloudflare account. Nothing here is tied
+`forge-anything deploy --domain "<your-domain>"` puts the MCP
+server on the internet for any user, through that user's own Cloudflare account. Nothing here is tied
 to the maintainer or any one account, domain, or token. You only give
 the domain; the command does the rest:
 
 ```bash
-forge-anything deploy --domain mcp.example.com
+forge-anything deploy --domain "<your-domain>"
 ```
 
 ## What you need first
@@ -27,13 +27,13 @@ login is saved on the machine.
 Preview the whole plan first (nothing is created):
 
 ```bash
-forge-anything deploy --dry-run --domain mcp.example.com
+forge-anything deploy --domain "<your-domain>" --dry-run
 ```
 
 Then deploy:
 
 ```bash
-forge-anything deploy --domain mcp.example.com
+forge-anything deploy --domain "<your-domain>"
 ```
 
 The command:
@@ -43,7 +43,8 @@ The command:
    `~/.cloudflared/cert.pem`). Skipped when you are already logged
    in.
 2. Finds the tunnel named `forge-anything-mcp`, or creates it
-   (change the name with `--name`).
+   (change the name with
+   `forge-anything deploy --domain "<your-domain>" --name work`).
 3. Points the hostname at the tunnel (`cloudflared tunnel route
    dns`: automatic DNS CNAME). A stale login is refreshed once and
    retried.
@@ -55,7 +56,8 @@ The command:
    token to `~/.config/forge-anything/deploy-<name>.env` (mode 0600).
    The env file holds only the token: image/video generation on the
    deployed server reads the same saved config as a local run, so
-   set the keys once with `forge-anything config set` (see
+   set the keys once with
+   `forge-anything config set image-api-key "<your-image-key>"` (see
    [docs/QUICK_START.md](QUICK_START.md), phase 5) and the deployed
    server picks them up. Nothing is passed at deploy time. The full
    image/video reference is in `docs/MCP.md`.
@@ -93,6 +95,8 @@ name shown), on the backend for the OS:
 Manage them with the lifecycle commands (same names on every OS):
 
 ```bash
+# alternatives, not a sequence: run the one you need.
+# add --name work (as in the last line) for a deploy made with --name work.
 forge-anything status
 forge-anything stop
 forge-anything start
@@ -164,26 +168,44 @@ fix until then. Later upgrades refresh it on their own.
 
 Or use the OS commands directly:
 
+Linux:
+
 ```bash
-# Linux
-systemctl --user status forge-anything-mcp forge-anything-mcp-tunnel
+systemctl --user status forge-anything-mcp forge-anything-mcp-tunnel forge-anything-mcp-watchdog.timer
 systemctl --user restart forge-anything-mcp
 systemctl --user stop forge-anything-mcp forge-anything-mcp-tunnel
-systemctl --user disable --now forge-anything-mcp forge-anything-mcp-tunnel
-# macOS
+# uninstall: disable and stop the MCP, tunnel, and watchdog units
+systemctl --user disable --now forge-anything-mcp forge-anything-mcp-tunnel forge-anything-mcp-watchdog.timer forge-anything-mcp-watchdog.service
+```
+
+macOS:
+
+```bash
 launchctl print gui/$(id -u)/io.galyarderlabs.forge-anything-mcp
 launchctl kickstart -k gui/$(id -u)/io.galyarderlabs.forge-anything-mcp
+# uninstall: boot out the MCP, tunnel, and watchdog agents
 launchctl bootout gui/$(id -u)/io.galyarderlabs.forge-anything-mcp
-# Windows
+launchctl bootout gui/$(id -u)/io.galyarderlabs.forge-anything-mcp-tunnel
+launchctl bootout gui/$(id -u)/io.galyarderlabs.forge-anything-mcp-watchdog
+```
+
+Windows:
+
+```powershell
 schtasks /query /tn "Forge Anything MCP" /fo list /v
 schtasks /run /tn "Forge Anything MCP"
 schtasks /end /tn "Forge Anything MCP"
+# uninstall: delete the MCP, tunnel, and watchdog tasks
 schtasks /delete /tn "Forge Anything MCP" /f
+schtasks /delete /tn "Forge Anything MCP Tunnel" /f
+schtasks /delete /tn "Forge Anything MCP Watchdog" /f
 ```
 
-To run in the foreground instead (both stop with Ctrl-C), pass
-`--no-service`. On a machine without a service backend,
-`deploy` falls back to the foreground on its own and says so.
+To run in the foreground instead (both stop with Ctrl-C), run
+`forge-anything deploy --domain "<your-domain>" --no-service`. On a
+machine without a service backend,
+`forge-anything deploy --domain "<your-domain>"` falls back to the
+foreground on its own and says so.
 
 One honest limit: the macOS and Windows backends are covered by
 the fake-command tests only. No real macOS or Windows run has
@@ -233,12 +255,19 @@ The whole flow, from install to a chatbot calling tools, is in
 
 ## Run it again
 
-Running `deploy` again with the same `--name` reuses the saved tunnel
-and bearer token instead of creating new ones. To start over with a
-new token, pass `--force` (the tunnel is found by name and reused).
-To use a different hostname under the same name, pass `--force` too;
-without it the command refuses, because the saved deploy belongs to
-the old hostname.
+Running `forge-anything deploy --domain "<your-domain>"` again with
+the same name reuses the saved tunnel and bearer token instead of
+creating new ones. To start over with a new token, run
+`forge-anything deploy --domain "<your-domain>" --force` (the tunnel
+is found by name and reused). To use a different hostname under the
+same name, run that `--force` form too; without it the command
+refuses, because the saved deploy belongs to the old hostname. A
+second deploy under its own name, or on a different local port:
+
+```bash
+forge-anything deploy --domain "<your-domain>" --name work
+forge-anything deploy --domain "<your-domain>" --port 8932
+```
 
 ## Rotate the bearer token
 
@@ -249,52 +278,59 @@ forge-anything mcp-key rotate
 This generates a new token, saves it to the deploy state and the
 env file the services read, and restarts the services, so the new
 token is live at once. Clients using the old token stop working.
-This is the recovery when a token leaked. `forge-anything deploy
---domain mcp.example.com --force` rotates the token too, as part of
-a full redeploy; `mcp-key` does it without touching the tunnel, the
-DNS, or the unit files. `mcp-key show`, `create`, and `delete`
-cover the rest of the key's lifecycle; see `docs/CLI.md`.
+This is the recovery when a token leaked.
+`forge-anything deploy --domain "<your-domain>" --force` rotates
+the token too, as part of a full redeploy; `forge-anything mcp-key rotate` does it without
+touching the tunnel, the DNS, or the unit files.
+`forge-anything mcp-key show`, `forge-anything mcp-key create`, and
+`forge-anything mcp-key delete` cover the rest of the key's
+lifecycle; see `docs/CLI.md`.
 
 ## Serve over HTTP without the tunnel
 
-`deploy` is a wrapper around the HTTP transport. To serve the MCP on
+`forge-anything deploy --domain "<your-domain>"` is a wrapper
+around the HTTP transport. To serve the MCP on
 your own network (or behind your own reverse proxy) without
 Cloudflare, run the server directly:
 
 ```bash
-forge-anything mcp --http --port 8931 --public-url https://mcp.example.com
+forge-anything mcp --http --port 8931 --public-url "https://mcp.example.com"
 ```
 
 With no token given, the CLI generates one and saves it to
 `~/.config/forge-anything/mcp-token` (mode 0600), prints it once,
-and reuses it on later runs. Pass `--auth-token <token>` or set
+and reuses it on later runs. Pass `--auth-token "<your-token>"` or set
 `FORGE_MCP_TOKEN` to use your own instead. It listens on `127.0.0.1`
 by default; pass `--host 0.0.0.0` only behind a proxy you trust, and
 never expose it without the token. When the server sits behind a
-proxy or tunnel, pass `--public-url` with the public base URL, so the
-OAuth metadata advertises the right address (`deploy` does this for
+proxy or tunnel, pass `--public-url "https://mcp.example.com"` with
+the public base URL, so the OAuth metadata advertises the right
+address (`forge-anything deploy --domain "<your-domain>"` does this for
 you). Without it, the base is derived from each request's Host
 header. See [docs/MCP.md](MCP.md).
 
 ## Troubleshooting
 
 - **`cloudflared` is not on PATH.** Install it from the link above,
-  then run `deploy` again.
+  then run `forge-anything deploy --domain "<your-domain>"` again.
 - **Not logged in, and no terminal.** The login needs a browser, so
   a non-interactive run cannot do it. Run
   `cloudflared tunnel login` once in a terminal first.
-- **Cloudflare rejected the saved login.** `deploy` refreshes the
+- **Cloudflare rejected the saved login.**
+  `forge-anything deploy --domain "<your-domain>"` refreshes the
   login once and retries. If it still fails, run
   `cloudflared tunnel login` yourself and try again.
 - **The tunnel credentials file is missing.** The tunnel exists but
   its credentials are gone (usually `~/.cloudflared` was wiped).
-  Delete the tunnel (`cloudflared tunnel delete <name>`) and run
-  `deploy` again.
+  Delete the tunnel (`cloudflared tunnel delete forge-anything-mcp`;
+  substitute your deploy name if you deployed with `--name work`) and
+  run `forge-anything deploy --domain "<your-domain>"` again.
 - **The DNS CNAME already exists and points elsewhere.** The
   command refuses to overwrite it. Delete or change the record in
   the Cloudflare dashboard first.
 - **The port is in use.** Another server already listens on the MCP
-  port (default 8931). Pass `--port <other>` to `deploy`.
+  port (default 8931). Deploy on a different port:
+  `forge-anything deploy --domain "<your-domain>" --port 8932`.
 - **The API path: no Cloudflare zone holds the hostname.** The
   domain is not on your Cloudflare account, or the token cannot see
   its zone.

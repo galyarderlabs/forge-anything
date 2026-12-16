@@ -5,8 +5,11 @@ This note records the HOL plugin scanner (`plugin-scanner`) findings for
 layout decisions, so a reviewer does not have to re-derive them. It is
 kept next to the fixes in the same change that raised the score for the
 awesome-codex-plugins listing (PR #818 there). The local reproduction
-command is `plugin-scanner scan . --format text` from the repo root, with
-the scanner pinned to the same version the catalog uses.
+command is `plugin-scanner scan . --format text` from the repo root. CI
+runs the scanner through the pinned
+`hashgraph-online/ai-plugin-scanner-action` (v1.2.823) in
+`.github/workflows/hol-scanner.yml`; no local CLI version is pinned in
+this repo.
 
 ## Fixed in the same change
 
@@ -52,7 +55,7 @@ documentation examples, not credentials:
 No real credential is committed anywhere in this repo. Tokens and keys
 are generated at deploy time, live in 0600 files under the operator's
 config directory, and are never printed except by the explicit
-`mcp-key show` command.
+`forge-anything mcp-key show` command.
 
 ### Risky skill instructions in security skills
 

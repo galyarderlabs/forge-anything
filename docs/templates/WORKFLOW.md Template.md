@@ -1,8 +1,9 @@
 # Workflow
 
-The workflow turns a goal into reviewed, shipped work. The loop is
-Goal, Plan, Build, Verify, Ship. The full operating rules are in
-`AGENTS.md`.
+The workflow follows the flow `intention > goal > shipped > earned >
+hopeback`. Inside it, the goal-to-ship loop — Goal, Plan, Build,
+Verify, Ship — turns a goal into reviewed, shipped work and ends at
+distribution. The full operating rules are in `AGENTS.md`.
 
 ## Foundation protocols
 

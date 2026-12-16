@@ -11,7 +11,7 @@ Assess the state of the Security department in the whole system: how well securi
 - License checks for open source use
 - Incident response steps
 
-The scaffold carries defensive and compliance basics only. Specialist offensive work is out of scope here.
+The scaffold ships no skills — skills come via plugin/MCP. Defensive and compliance basics are the default; specialist offensive work only with the operator's explicit approval.
 
 ## What is in place
 - [ ] Lead agent for security is named and active

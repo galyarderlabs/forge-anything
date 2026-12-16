@@ -1,6 +1,6 @@
 # Forge Anything - Organization Chart
 
-Regenerated from the live agent rosters (`.agents/agents/<name>/README.md`) on 28 Nov 2026. When a roster changes, this file changes with it.
+Regenerated from the live agent rosters (`.agents/agents/<name>/README.md`) on 16 Dec 2026. When a roster changes, this file changes with it.
 
 ## Executive Layer
 
@@ -46,7 +46,7 @@ Regenerated from the live agent rosters (`.agents/agents/<name>/README.md`) on 2
 ## Department Structure
 
 ### 1. Executive
-**Department Head:** `fundraising-operator` (temporary seat; the Q2 department question is still open)
+**Department Head:** `fundraising-operator`
 
 **Purpose:** Founder context, investor relations, board updates, and diligence readiness
 
@@ -100,7 +100,7 @@ Regenerated from the live agent rosters (`.agents/agents/<name>/README.md`) on 2
 - `super-architect` - System design and technical decisions
 
 **Skills:**
-- `adversarial-review`, `adversarial-thinking`, `analytics-tracking`, `brainstorming`, `bug-hunt`, `business-intelligence`, `coding-discipline`, `create-agent-adapter`, `data-analysis`, `experimentation`, `finishing-a-development-branch`, `market-research`, `mcp-builder`, `playwright-pro`, `pr-report`, `prompt-eval`, `qa-core`, `rag-design`, `release`, `release-changelog`, `subagent-driven-development`, `systematic-debugging`, `test-driven-development`, `verification-before-completion`
+- `adversarial-review`, `adversarial-thinking`, `analytics-tracking`, `api-and-interface-design`, `brainstorming`, `browser-testing-with-devtools`, `bug-hunt`, `business-intelligence`, `coding-discipline`, `constraint-driven-development`, `create-agent-adapter`, `data-analysis`, `deprecation-and-migration`, `experimentation`, `finishing-a-development-branch`, `market-research`, `mcp-builder`, `performance-optimization`, `playwright-pro`, `pr-report`, `prompt-eval`, `qa-core`, `rag-design`, `release`, `release-changelog`, `subagent-driven-development`, `systematic-debugging`, `test-driven-development`, `verification-before-completion`
 
 **Reports to Founder:**
 - Delivery status

@@ -14,7 +14,12 @@ The audit-grade smoke test. Run it from the repo root:
 bash scripts/smoke.sh
 ```
 
-It runs 8 checks:
+What it runs depends on where it runs. In a scaffolded target project
+it runs the project checks: the department structure under
+`docs/departments/` exists, the `forge-anything` binary is reachable in
+PATH, and the workspace is mature. The 8-check source audit below runs
+only in a source tree that has `package.json` plus root `agents/`,
+`skills/`, and `commands/` directories:
 
 1. Runtime integrity: the canonical `.agents/agents/`, `.agents/skills/`, and `.agents/commands/` directories and the root `AGENTS.md` are present.
 2. CLI accessibility: the `forge-anything` binary is reachable in PATH.
@@ -25,30 +30,36 @@ It runs 8 checks:
 7. Broken symlinks: no broken symlinks in the runtime.
 8. Marketplace manifest: the canonical marketplace manifest points at the root runtime.
 
-In a scaffolded target project the same script runs the 4 project checks instead. `forge-anything smoke` runs the same test through the CLI.
+`forge-anything smoke` runs the same test through the CLI.
 
 ### 2. Rust tests: `cargo test`
 
-The Rust workspace (`crates/forge` and `crates/forge-scaffold`) has unit tests and end-to-end acceptance tests:
+The two Rust crates (`crates/forge` and `crates/forge-scaffold`) have unit tests and end-to-end acceptance tests. There is no root Cargo workspace, so each command names its crate with `--manifest-path`:
 
 ```bash
-cargo test --locked
+cargo test --locked --manifest-path crates/forge/Cargo.toml
+cargo test --locked --manifest-path crates/forge-scaffold/Cargo.toml
 ```
 
 Formatting and linting are part of the same gate:
 
 ```bash
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo fmt --check --manifest-path crates/forge/Cargo.toml
+cargo fmt --check --manifest-path crates/forge-scaffold/Cargo.toml
+cargo clippy --manifest-path crates/forge/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path crates/forge-scaffold/Cargo.toml --all-targets -- -D warnings
 ```
 
 ### 3. CI
 
-Three workflows run on pull requests (see `.github/workflows/`):
+Six workflows run on pull requests (see `.github/workflows/`):
 
-- `smoke-test.yml`: runs `bash scripts/smoke.sh` and checks plugin manifest versions.
-- `rust.yml`: installs Rust 1.85, checks formatting, runs clippy with warnings as errors, builds, runs `cargo test`, then builds the scaffold and the CLI in release mode and verifies them end to end (`forge-anything help` / `forge-anything version`, scaffold through the CLI, smoke through the CLI).
-- `repo-hygiene.yml`: checks that every tracked path is Windows-safe, plus the other hygiene checks.
+- `smoke-test.yml`: runs `bash scripts/smoke.sh`, `bash scripts/review-new-skills.sh --all`, `python3 scripts/sync-plugin-version.py --check`, `python3 scripts/sync-skills-manifest.py --check`, `python3 scripts/sync-commands.py --check`, `python3 scripts/sync-agents.py --check`, and `python3 scripts/check-frontmatter.py`.
+- `rust.yml`: installs Rust 1.85 and, per crate (`crates/forge-scaffold` and `crates/forge`, as the working directory), runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo build --locked`, and `cargo test --locked`; then builds the scaffold and the CLI in release mode (`cargo build --release --locked`) and verifies them end to end (scaffold into an empty folder, smoke through the CLI, and on Windows/macOS `cargo test --locked` plus an MCP smoke).
+- `repo-hygiene.yml`: runs `python3 scripts/check-windows-paths.py` so every tracked path is Windows-safe, plus the other hygiene checks.
+- `hol-scanner.yml`: runs the HOL plugin scanner action (pinned, v1.2.823) over the repo.
+- `python-tests.yml`: runs `pip install pytest`, then `python -m pytest tests/hermes/ -q`.
+- `windows-installer.yml`: parse-checks `install.ps1`, builds the CLI for Windows (`cargo build --release --locked --target x86_64-pc-windows-msvc`), and installs from a staged fake release.
 
 ## Skill tests: `tests/claude-code/`
 
@@ -193,7 +204,7 @@ find ~/.claude/projects -name "*.jsonl" -mmin -60 | sort -r | head -5
 **Problem**: skill not found when running headless tests.
 
 **Solutions**:
-1. Ensure you are running from the forge-anything directory: `cd /path/to/forge-anything && tests/...`
+1. Ensure you are running from the forge-anything directory: `cd <path-to-forge-anything-checkout> && tests/...`
 2. Check `~/.claude/settings.json` has `"forge-anything@forge-anything-marketplace": true` in `enabledPlugins`.
 3. Verify the skill exists in the `.agents/skills/` directory.
 
@@ -203,7 +214,7 @@ find ~/.claude/projects -name "*.jsonl" -mmin -60 | sort -r | head -5
 
 **Solutions**:
 1. Use `--permission-mode bypassPermissions` flag.
-2. Use `--add-dir /path/to/test/dir` to grant access to test directories.
+2. Use `--add-dir <path-to-test-dir>` to grant access to test directories.
 3. Check file permissions on test directories.
 
 ### Test timeouts
@@ -211,7 +222,7 @@ find ~/.claude/projects -name "*.jsonl" -mmin -60 | sort -r | head -5
 **Problem**: test takes too long and times out.
 
 **Solutions**:
-1. Increase timeout: `timeout 1800 claude ...` (30 minutes).
+1. Increase timeout: `timeout 1800 claude -p "<your-prompt>" ...` (30 minutes).
 2. Check for infinite loops in skill logic.
 3. Review subagent task complexity.
 

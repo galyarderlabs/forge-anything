@@ -14,7 +14,7 @@ Forge Anything is a system, not a collection. A goal goes in, in plain words, an
 
 **Hooks and the bootstrap: how the agent knows the system.** Hooks, one per harness, inject the bootstrap once per session: `.agents/skills/using-forge-anything/SKILL.md`, the map. The bootstrap names the flow, the protocols, and the skills that serve each stage. The agent reads the bootstrap, not the whole repo, and the hook never fires per command. Codex hooks are wired: `.codex/hooks.json` runs the SessionStart hook, fire-proven 29 Nov 2026 (the TUI canary answered FORGE-BOOTSTRAP-SEEN). `codex exec` never fires SessionStart hooks, so canary runs must use the interactive TUI.
 
-**CLI, MCP, scaffold, plugins: how the pieces reach the agent.** `forge-anything scaffold` creates the project structure (docs, departments, the empty `.agents/` layout), so a project starts clean. The skills, agents, and commands live in `.agents/` and reach the agent through the MCP server, which reads them in layers (the project first, then `~/.agents`, then the copy built into the binary). `forge-anything company import` brings in a company package. `forge-anything mcp` is the MCP server (stdio) carrying the essential tools for an agentic company or a personal assistant: files and shell, browser and desktop control, memory, planning, and the Forge tools that read the system that gives any agent, or even a regular chatbot, the tools to read the system. Install the MCP, not the skills. Native plugins cover Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes.
+**CLI, MCP, scaffold, plugins: how the pieces reach the agent.** `forge-anything scaffold <your-project-dir>` creates the project structure (docs, departments, the empty `.agents/` layout), so a project starts clean. The skills, agents, and commands live in `.agents/` and reach the agent through the MCP server, which reads them in layers (the project first, then `~/.agents`, then the copy built into the binary). `forge-anything company import --from <path-to-company-package> [<target-project-dir>]` brings in a company package. `forge-anything mcp` is the MCP server (stdio) carrying the essential tools for an agentic company or a personal assistant: files and shell, browser and desktop control, memory, planning, and the Forge tools that give any agent, or even a regular chatbot, the tools to read the system. Install the MCP, not the skills. Native plugins cover Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes.
 
 ## The flow
 
@@ -45,8 +45,8 @@ crates/forge                  the CLI and the MCP server
 - [End-to-end example](end-to-end-example.md): one mission run start to finish, in the Engineering department
 - [QUICK_START.md](QUICK_START.md): install and first run
 - [Departments](departments/): what each department owns
-- [Agents](agents/): the agents that do the work
-- [Skills](skills/): the full skill list
+- [Agents](../.agents/agents/): the agents that do the work
+- [Skills](../.agents/skills/): the full skill list
 - [Commands](commands.md): every command, when to use it, and what it returns
 - [INTEGRATION.md](INTEGRATION.md): the harnesses and how the MCP reaches them
 - [comparison.md](comparison.md): how Forge Anything differs from Superpowers, Agent Skills, and Matt Pocock's skills

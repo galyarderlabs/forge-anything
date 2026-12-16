@@ -1,6 +1,6 @@
 # Import a company package
 
-`forge-anything company import` copies an agent-company package into a project, under `company/<slug>/`. The package lands there self-contained, as one unit the operator can read, update, or remove. The imported package is read back with `forge-anything company list` and `forge-anything company read <slug>` (and the `list_companies` / `read_company` MCP tools). No tool activates its agents or skills.
+`forge-anything company import --from <path-to-company-package> [<target-project-dir>]` copies an agent-company package into a project, under `company/<company-slug>/`. The package lands there self-contained, as one unit the operator can read, update, or remove. The imported package is read back with `forge-anything company list` and `forge-anything company read <slug>` (and the `list_companies` / `read_company` MCP tools). No tool activates its agents or skills.
 
 ## What a company package is
 
@@ -35,9 +35,9 @@ company-package/
 `COMPANY.md` is the root entrypoint. Its frontmatter must have:
 
 ```yaml
-name: Company Name
-description: What this company does
-slug: company-slug
+name: <your-company-name>
+description: <what-this-company-does>
+slug: <company-slug>
 schema: agentcompanies/v1
 ```
 
@@ -48,14 +48,14 @@ Each agent (`.agents/agents/<slug>/AGENTS.md`) has a name, a title, who it repor
 ## The command
 
 ```
-forge-anything company import --from <path> [dir] [--force]
+forge-anything company import --from <path-to-company-package> [<target-project-dir>] [--force]
 ```
 
-- `--from <path>` (required): the company package directory to import. `--from=<path>` works too.
-- `[dir]` (optional): the target project directory. No dir means the current directory.
+- `--from <path-to-company-package>` (required): the company package directory to import. `--from=<path-to-company-package>` works too.
+- `[<target-project-dir>]` (optional): the target project directory. No dir means the current directory.
 - `--force` / `-f`: overwrite the company if it is already imported.
 
-The package lands in `<dir>/company/<slug>/`, self-contained. Its skills are not copied into the project's root `.agents/skills/` and its agents are not copied into the project's root `.agents/agents/`. That is deliberate: the package stays whole under `company/<slug>/`, so the company is one unit you can read, update, or remove.
+The package lands in `<target-project-dir>/company/<company-slug>/`, self-contained. Its skills are not copied into the project's root `.agents/skills/` and its agents are not copied into the project's root `.agents/agents/`. That is deliberate: the package stays whole under `company/<company-slug>/`, so the company is one unit you can read, update, or remove.
 
 `forge-anything company` with no action, `forge-anything company help`, and `forge-anything company import --help` print help. An unknown action prints an error and the help, and exits 1.
 
@@ -64,18 +64,18 @@ The package lands in `<dir>/company/<slug>/`, self-contained. Its skills are not
 An imported company is read back, not activated. List what a project holds:
 
 ```
-forge-anything company list [dir]
+forge-anything company list [<target-project-dir>]
 ```
 
-One line per company, with its name, slug, description, and manifest counts; a project with no imported company prints `No companies imported in <dir>.` No dir means the current directory.
+One line per company, with its name, slug, description, and manifest counts; a project with no imported company prints `No companies imported in <target-project-dir>.` No dir means the current directory.
 
 Read one company:
 
 ```
-forge-anything company read <slug> [dir]
+forge-anything company read <company-slug> [<target-project-dir>]
 ```
 
-It prints the company's full COMPANY.md body, then one line per manifest in the package (agents, teams, projects, tasks, skills, with their names and descriptions where the frontmatter has them). An unknown slug is an error: `company read: no company '<slug>' imported in <dir>`.
+It prints the company's full COMPANY.md body, then one line per manifest in the package (agents, teams, projects, tasks, skills, with their names and descriptions where the frontmatter has them). An unknown slug is an error: `company read: no company '<company-slug>' imported in <target-project-dir>`.
 
 ## Via MCP
 
@@ -92,13 +92,13 @@ typing the command. Same validation, same copy, same summary line.
 Call it over stdio like any other tool:
 
 ```json
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"company_import","arguments":{"from":"./lean-dev-shop","dir":"/projects/my-project"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"company_import","arguments":{"from":"./lean-dev-shop","dir":"<target-project-dir>"}}}
 ```
 
 The reply is the same one-line summary the CLI prints:
 
 ```
-Imported Lean Dev Shop (lean-dev-shop) into /projects/my-project/company/lean-dev-shop: 3 agents, 1 teams, 1 projects, 1 tasks, 1 skills.
+Imported Lean Dev Shop (lean-dev-shop) into <target-project-dir>/company/lean-dev-shop: 3 agents, 1 teams, 1 projects, 1 tasks, 1 skills.
 ```
 
 A failed check is a tool error (`isError: true`) with the same message
@@ -125,10 +125,10 @@ Any failed check stops the import with an error that names the problem, and exit
 
 ## Re-import
 
-If the company is already imported at `<dir>/company/<slug>/`, a second import without `--force` fails:
+If the company is already imported at `<target-project-dir>/company/<company-slug>/`, a second import without `--force` fails:
 
 ```
-forge-anything: company import: company 'lean-dev-shop' is already imported at /projects/my-project/company/lean-dev-shop (use --force to overwrite)
+forge-anything: company import: company 'lean-dev-shop' is already imported at <target-project-dir>/company/lean-dev-shop (use --force to overwrite)
 ```
 
 With `--force`, the previous import is removed first, then the package is copied again.
@@ -138,19 +138,19 @@ With `--force`, the previous import is removed first, then the package is copied
 Import the Lean Dev Shop example (slug `lean-dev-shop`: 3 agents, 1 team, 1 project, 1 task, 1 skill). The example package is in `.agents/skills/company-creator/references/example-company.md`.
 
 ```bash
-forge-anything company import --from ./lean-dev-shop /projects/my-project
+forge-anything company import --from ./lean-dev-shop <target-project-dir>
 ```
 
 Output:
 
 ```
-Imported Lean Dev Shop (lean-dev-shop) into /projects/my-project/company/lean-dev-shop: 3 agents, 1 teams, 1 projects, 1 tasks, 1 skills.
+Imported Lean Dev Shop (lean-dev-shop) into <target-project-dir>/company/lean-dev-shop: 3 agents, 1 teams, 1 projects, 1 tasks, 1 skills.
 ```
 
 Resulting layout:
 
 ```
-my-project/
+<target-project-dir>/
   company/
     lean-dev-shop/
       COMPANY.md
@@ -171,4 +171,4 @@ my-project/
 
 ## How it relates to the company-creator skill
 
-The company-creator skill creates the package. `forge-anything company import` brings it into a project. The skill does not import, and the CLI does not create: the skill writes the package, the CLI copies it into `company/<slug>/`. If you have a package already (made by the skill or by hand, following the spec), import it with this command. To make a new company, use the skill first.
+The company-creator skill creates the package. `forge-anything company import --from <path-to-company-package> [<target-project-dir>]` brings it into a project. The skill does not import, and the CLI does not create: the skill writes the package, the CLI copies it into `company/<company-slug>/`. If you have a package already (made by the skill or by hand, following the spec), import it with this command. To make a new company, use the skill first.
