@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.8] - 2026-12-16
+
+### Fixed
+
+- **`config set <key> -` prompts at a terminal.** Reading the value from stdin printed nothing, so at a terminal it looked stuck. It now prints `type the value for <key>, then press Enter: ` to stderr when stdin is a terminal; piped input is unchanged.
+
 ## [4.20.7] - 2026-12-16
 
 ### Added
