@@ -260,8 +260,7 @@ example:
 
 ```bash
 forge-anything config set sudo-password -
-# type your sudo password on the next line; it is read from stdin
-<your-sudo-password>
+your-sudo-password-here
 ```
 
 `update-scripts` is a comma-separated allowlist of the operator's
@@ -298,8 +297,7 @@ forge-anything config get image-api-key
 forge-anything config list
 forge-anything config unset image-api-key
 forge-anything config set sudo-password -
-# type your sudo password on the next line; it is read from stdin
-<your-sudo-password>
+your-sudo-password-here
 ```
 
 ## start
