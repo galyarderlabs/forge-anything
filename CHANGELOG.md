@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.9] - 2026-12-16
+
+### Fixed
+
+- **Stored sudo password survives a fingerprint-first PAM stack.** With pam_fprintd ahead of pam_unix, `sudo -S` fed one password line that the fingerprint module consumed; after its timeouts sudo reported "no password was provided" and authentication never happened. The `packages` tool and a literal `sudo` in the `shell` tool now serve the stored password through a temporary SUDO_ASKPASS helper (`sudo -A`, a 0700 script in a 0700 temp dir execing the binary's internal `askpass` command, removed when the command finishes): sudo invokes the helper for every password prompt, so the password is still served when pam_unix prompts after the fingerprint timeout. The password is never written to disk by the helper, put in argv, or fed on stdin; output scrubbing is unchanged. If the helper cannot be created, the fallback is `sudo -S` with the password line repeated. A fed sudo also gets a 120s default shell timeout, since the fingerprint prompt can sit for its full PAM timeout first.
+
 ## [4.20.8] - 2026-12-16
 
 ### Fixed
