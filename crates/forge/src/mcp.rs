@@ -9261,19 +9261,36 @@ fn run_capture_command(
 /// directory that execs this binary's internal `askpass` command,
 /// which prints the stored sudo password. The password itself is
 /// never written to disk here — the script only names the binary.
-/// Removed on drop, when the command that needed sudo finishes.
+/// Not removed on drop: a backgrounded sudo (`sudo pacman ... &`)
+/// outlives the shell call that spawned it, and sudo only invokes
+/// the helper when it authenticates — after the call returned.
+/// Deleting on drop left it pointing at a missing script
+/// ("unable to run .../askpass.sh: No such file or directory").
+/// Instead drop schedules deletion after a grace period long
+/// enough for the background job to authenticate; the script
+/// holds no password, so the grace window leaks nothing.
 struct SudoAskpass {
     dir: PathBuf,
     script: PathBuf,
+    lifetime: std::time::Duration,
 }
 
 impl Drop for SudoAskpass {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
+        let dir = self.dir.clone();
+        let lifetime = self.lifetime;
+        std::thread::spawn(move || {
+            std::thread::sleep(lifetime);
+            let _ = fs::remove_dir_all(&dir);
+        });
     }
 }
 
 fn sudo_askpass() -> Option<SudoAskpass> {
+    sudo_askpass_with_lifetime(std::time::Duration::from_secs(3600))
+}
+
+fn sudo_askpass_with_lifetime(lifetime: std::time::Duration) -> Option<SudoAskpass> {
     #[cfg(not(unix))]
     {
         None
@@ -9294,6 +9311,7 @@ fn sudo_askpass() -> Option<SudoAskpass> {
         let helper = SudoAskpass {
             script: dir.join("askpass.sh"),
             dir,
+            lifetime,
         };
         let quoted = exe.to_string_lossy().replace('\'', "'\\''");
         let mut file = fs::OpenOptions::new()
@@ -10601,7 +10619,24 @@ mod tests {
         );
         let dir = helper.dir.clone();
         drop(helper);
-        assert!(!dir.exists());
+        // Backgrounded sudo authenticates after the shell call
+        // returns, so the helper must outlive drop.
+        assert!(dir.exists(), "helper deleted on drop");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sudo_askpass_helper_survives_drop_for_background_sudo() {
+        // Simulate `sudo ... &`: shell call ends (helper dropped)
+        // before sudo invokes the askpass script.
+        let helper =
+            sudo_askpass_with_lifetime(std::time::Duration::from_millis(300)).expect("helper");
+        let script = helper.script.clone();
+        let dir = helper.dir.clone();
+        drop(helper);
+        assert!(script.exists(), "background sudo would find no helper");
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        assert!(!dir.exists(), "helper not cleaned up after grace period");
     }
 
     #[test]
