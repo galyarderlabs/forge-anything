@@ -310,7 +310,11 @@ fn run_set(rest: &[String]) -> Result<ExitCode, (u8, String)> {
     // (the sudo password above all) never lands in shell history or
     // the process list: `forge-anything config set sudo-password -`.
     let value = if value == "-" {
-        use std::io::BufRead;
+        use std::io::{BufRead, IsTerminal, Write};
+        if std::io::stdin().is_terminal() {
+            eprint!("type the value for {key}, then press Enter: ");
+            let _ = std::io::stderr().flush();
+        }
         let mut line = String::new();
         std::io::stdin()
             .lock()
