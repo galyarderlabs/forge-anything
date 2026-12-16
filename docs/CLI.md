@@ -104,7 +104,7 @@ forge-anything company import --from ./my-company ./my-project --force
 
 ### company list
 
-```bash
+```text
 forge-anything company list [dir]
 ```
 
@@ -253,15 +253,16 @@ a command position in the `shell` tool is rewritten the same way.
 The password is never printed, logged, put in argv, or returned
 by a tool; `get`/`list` mask it completely. Prefer a narrow
 passwordless-sudo rule when you can; store this only on a machine
-whose config file only you can read. Set it without shell history
-or the process list seeing it: `config set sudo-password -` reads
-one line from stdin — type the password on the next line, for
-example:
+whose config file only you can read. Replace the placeholder in
+this one line with the password itself:
 
 ```bash
-forge-anything config set sudo-password -
-your-sudo-password-here
+forge-anything config set sudo-password your-sudo-password-here
 ```
+
+(The `-` form, `config set sudo-password -`, reads the password
+from stdin instead; it prompts and waits for you to type it and
+press Enter, so do not paste a second line after it.)
 
 `update-scripts` is a comma-separated allowlist of the operator's
 own `update-*` scripts (in `~/.local/bin` and `~/bin`) that the MCP
@@ -296,8 +297,7 @@ forge-anything config set update-scripts "<your-update-script>,<your-other-updat
 forge-anything config get image-api-key
 forge-anything config list
 forge-anything config unset image-api-key
-forge-anything config set sudo-password -
-your-sudo-password-here
+forge-anything config set sudo-password your-sudo-password-here
 ```
 
 ## start
@@ -505,6 +505,7 @@ forge-anything memory patch --old-text "uses the browser" "uses the browser, alw
 forge-anything memory remove --old-text "uses the browser"
 forge-anything memory add --target user "prefers the CLI over the GUI"
 forge-anything memory snapshot
+# needs persisted sessions; on a fresh install it reports none yet
 forge-anything memory reflect --source session
 forge-anything session-search "deploy"
 ```
@@ -612,7 +613,10 @@ forge-anything smoke
 ```
 
 `smoke` runs the repo's `scripts/smoke.sh` with the arguments passed
-through, and the CLI exits with the script's exit code. In a project
+through, and the CLI exits with the script's exit code. It needs a
+source tree that carries that script (a checkout, or a project the
+source detection finds); from a binary-only install in an unrelated
+directory it exits with `source is missing scripts/smoke.sh`. In a project
 it checks the 17 departments are present; in the repo it also checks
 manifest version parity, the monolith-free boot policy, the lazy
 neural-link policy, broken symlinks, and the marketplace manifest.
@@ -624,7 +628,7 @@ For the live behavior check, see `verify` below.
 Run the verification end to end: the QUICK_START phase 3 checks over
 stdio, or the phase 5 checks over HTTP with `--http`.
 
-```bash
+```text
 forge-anything verify [--http] [--help]
 ```
 
