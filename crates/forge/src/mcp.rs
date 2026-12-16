@@ -2217,12 +2217,10 @@ impl Server {
         if fed_sudo {
             if let (Some(password), Some(mut stdin)) = (&sudo_password, child.stdin.take()) {
                 use std::io::Write;
-                // A few lines: sudo caches credentials after the
-                // first, but a second prompt in the same command
-                // still finds one.
-                for _ in 0..3 {
-                    let _ = writeln!(stdin, "{password}");
-                }
+                // One line only: sudo caches credentials after
+                // the first prompt, and extra lines would leak
+                // into whatever else reads the command's stdin.
+                let _ = writeln!(stdin, "{password}");
             }
         }
         let start = Instant::now();
@@ -2259,7 +2257,9 @@ impl Server {
     }
 
     /// Start an async shell task: spawn the child, record it, and hand
-    /// the wait to a background thread.
+    /// the wait to a background thread. No sudo rewrite here: the
+    /// stored password is only fed in the synchronous shell path,
+    /// where output scrubbing is guaranteed before shaping.
     fn tool_shell_async(&self, command: &str) -> Result<String, String> {
         let child = crate::platform::shell_command(command)
             .stdin(Stdio::null())
@@ -9148,6 +9148,9 @@ fn run_capture_stdin(argv: &[&str], secs: u64, stdin_text: &str) -> (bool, Strin
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
     });
+    // Plain replacement over-scrubs (a password that is also a
+    // common substring masks innocent output); that direction is
+    // safe, under-scrubbing would not be.
     let scrub = |text: String| -> String {
         if stdin_text.is_empty() {
             text
@@ -9215,7 +9218,7 @@ fn rewrite_sudo(command: &str) -> (String, bool) {
                 out.push(b);
                 i += 1;
             }
-            ';' | '|' | '(' | '\n' | '&' => {
+            ';' | '|' | '(' | '{' | '}' | '\n' | '&' => {
                 // `&&`, `||`, `;`, `|`, `(` and a newline all put
                 // the next word at a command position.
                 at_command = true;
@@ -9229,7 +9232,10 @@ fn rewrite_sudo(command: &str) -> (String, bool) {
             _ => {
                 let start = i;
                 while i < chars.len()
-                    && !matches!(chars[i], ' ' | '\t' | ';' | '|' | '&' | '(' | ')' | '\n')
+                    && !matches!(
+                        chars[i],
+                        ' ' | '\t' | ';' | '|' | '&' | '(' | ')' | '{' | '}' | '\n'
+                    )
                 {
                     i += 1;
                 }
@@ -10434,6 +10440,10 @@ mod tests {
             ("sudo -S pacman -Syu".to_string(), false)
         );
         assert_eq!(rewrite_sudo("ls -la"), ("ls -la".to_string(), false));
+        assert_eq!(
+            rewrite_sudo("{ sudo true; }"),
+            ("{ sudo -S -p '' true; }".to_string(), true)
+        );
         // Non-ASCII survives the rewrite untouched.
         assert_eq!(
             rewrite_sudo("echo café && sudo true"),
