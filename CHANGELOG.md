@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.7] - 2026-12-16
+
+### Added
+
+- **`sudo-password` setting, Hermes-style.** `forge-anything config set sudo-password -` stores the operator's sudo password in the 0600 config file (plaintext, the Hermes Agent trade; docs say to prefer a narrow passwordless-sudo rule). With it set, the `packages` tool runs system managers (pacman, apt, dnf, snap, fwupd) through `sudo -S`, feeding the password on stdin, and a literal `sudo` at a command position in the synchronous `shell` tool is rewritten the same way. The password never appears in argv, logs, or tool output (scrubbed before output shaping), and `config get`/`list` mask it completely. Without the setting, behavior is unchanged: passwordless `sudo -n`, else the exact command is reported.
+
 ## [4.20.6] - 2026-12-15
 
 ### Added
