@@ -9302,8 +9302,12 @@ fn sudo_askpass_with_lifetime(lifetime: std::time::Duration) -> Option<SudoAskpa
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir =
-            std::env::temp_dir().join(format!("forge-askpass-{}-{nanos}", std::process::id()));
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "forge-askpass-{}-{nanos}-{seq}",
+            std::process::id()
+        ));
         // 0700 from creation, not tightened afterwards: no window
         // where another local user can reach the helper.
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
