@@ -2191,36 +2191,59 @@ impl Server {
     fn tool_shell(&self, args: &Json) -> Result<String, String> {
         let command =
             arg_str(args, "command").ok_or("shell needs a 'command' argument (string)")?;
-        let timeout = arg_i64(args, "timeout").unwrap_or(30).clamp(1, 300) as u64;
+        let timeout_arg = arg_i64(args, "timeout");
         if arg_bool(args, "async").unwrap_or(false) {
             return self.tool_shell_async(&command);
         }
         // A literal sudo at a command position is fed the stored
-        // sudo password on stdin (Hermes-style), when one is set.
-        // The password is scrubbed from the output before shaping,
-        // so it reaches neither the result nor the saved log.
+        // sudo password through a SUDO_ASKPASS helper, when one is
+        // set. Askpass survives a fingerprint-first PAM stack
+        // (pam_fprintd consumes the line `sudo -S` buffers, then
+        // times out; the helper is invoked again when pam_unix
+        // prompts). The password is scrubbed from the output
+        // before shaping, so it reaches neither the result nor
+        // the saved log.
         let sudo_password = crate::config::sudo_password();
-        let (command, fed_sudo) = match &sudo_password {
-            Some(_) => rewrite_sudo(&command),
-            None => (command, false),
+        let askpass = match &sudo_password {
+            Some(_) => sudo_askpass(),
+            None => None,
         };
-        let mut child = crate::platform::shell_command(&command)
-            .stdin(if fed_sudo {
+        // No helper (non-Unix, or temp creation failed): fall back
+        // to `sudo -S` with the password line repeated on stdin,
+        // so a PAM module that consumes a line still leaves one.
+        let (command, fed_sudo) = match (&sudo_password, &askpass) {
+            (Some(_), Some(_)) => rewrite_sudo(&command),
+            (Some(_), None) => rewrite_sudo_as(&command, "sudo -S -p ''"),
+            _ => (command, false),
+        };
+        let stdin_fallback = fed_sudo && askpass.is_none();
+        // A fingerprint prompt can sit for its full PAM timeout
+        // (30s by default) before the password prompt arrives, so
+        // a fed sudo gets a longer default than other commands.
+        let timeout = timeout_arg
+            .unwrap_or(if fed_sudo { 120 } else { 30 })
+            .clamp(1, 300) as u64;
+        let mut shell = crate::platform::shell_command(&command);
+        shell
+            .stdin(if stdin_fallback {
                 Stdio::piped()
             } else {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        if fed_sudo {
+            if let Some(helper) = &askpass {
+                shell.env("SUDO_ASKPASS", &helper.script);
+            }
+        }
+        let mut child = shell
             .spawn()
             .map_err(|e| format!("cannot run shell: {e}"))?;
-        if fed_sudo {
+        if stdin_fallback {
             if let (Some(password), Some(mut stdin)) = (&sudo_password, child.stdin.take()) {
                 use std::io::Write;
-                // One line only: sudo caches credentials after
-                // the first prompt, and extra lines would leak
-                // into whatever else reads the command's stdin.
-                let _ = writeln!(stdin, "{password}");
+                let _ = stdin.write_all(format!("{password}\n").repeat(4).as_bytes());
             }
         }
         let start = Instant::now();
@@ -5027,14 +5050,28 @@ impl Server {
                 "update" => {
                     if *sudo {
                         // With a stored sudo password (config set
-                        // sudo-password), feed it on stdin via
-                        // `sudo -S`; without one, passwordless
+                        // sudo-password), serve it through a
+                        // SUDO_ASKPASS helper (`sudo -A`): a
+                        // fingerprint-first PAM stack consumes the
+                        // line `sudo -S` buffers, but the helper is
+                        // invoked again when pam_unix prompts.
+                        // Without a stored password, passwordless
                         // `sudo -n` or report the exact command.
                         match crate::config::sudo_password() {
                             Some(password) => {
-                                let mut cmd = vec!["sudo", "-S", "-p", ""];
-                                cmd.extend(update.iter());
-                                let (ok, out) = run_capture_stdin(&cmd, 900, &password);
+                                let askpass = sudo_askpass();
+                                let (ok, out) = match &askpass {
+                                    Some(helper) => {
+                                        let mut cmd = vec!["sudo", "-A"];
+                                        cmd.extend(update.iter());
+                                        run_capture_askpass(&cmd, 900, &password, &helper.script)
+                                    }
+                                    None => {
+                                        let mut cmd = vec!["sudo", "-S", "-p", ""];
+                                        cmd.extend(update.iter());
+                                        run_capture_stdin(&cmd, 900, &password)
+                                    }
+                                };
                                 if ok {
                                     sections.push(format!(
                                         "## {name}\nupdated:\n{}",
@@ -8694,7 +8731,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "packages",
-            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global). Op update applies them: user-level managers (yay, paru, flatpak, npm, brew, winget) run directly; system managers (pacman, apt, dnf, snap, fwupd) run through sudo: with a stored sudo password (forge-anything config set sudo-password) it is piped on stdin via sudo -S and never returned; otherwise passwordless sudo when available, else the exact command is reported for the operator. The operator's own update-* scripts in ~/.local/bin and ~/bin are listed by outdated and run by update. Optional manager argument limits the work to one manager, to scripts, or to one script by name.",
+            "System and language package updates for the machine the server runs on. Op outdated lists pending updates per detected manager (pacman/yay/paru, apt, dnf, brew, winget, flatpak, snap, fwupd, npm global). Op update applies them: user-level managers (yay, paru, flatpak, npm, brew, winget) run directly; system managers (pacman, apt, dnf, snap, fwupd) run through sudo: with a stored sudo password (forge-anything config set sudo-password) it is served through a SUDO_ASKPASS helper via sudo -A and never returned; otherwise passwordless sudo when available, else the exact command is reported for the operator. The operator's own update-* scripts in ~/.local/bin and ~/bin are listed by outdated and run by update. Optional manager argument limits the work to one manager, to scripts, or to one script by name.",
             vec![
                 ("op", str_prop("outdated or update.")),
                 (
@@ -9116,46 +9153,79 @@ fn run_capture(argv: &[&str], secs: u64) -> (bool, String) {
     run_capture_in(argv, None, secs)
 }
 
-/// Like `run_capture`, but writes `stdin_text` to the child's stdin
-/// and scrubs it back out of the captured output. This is how the
-/// stored sudo password reaches `sudo -S`: on stdin, never in argv,
-/// and never echoed into a tool result or log even if the command
-/// prints its own input.
-fn run_capture_stdin(argv: &[&str], secs: u64, stdin_text: &str) -> (bool, String) {
+/// Like `run_capture`, but serves the stored sudo password to
+/// `sudo -A` through the SUDO_ASKPASS helper at `script`, scrubbing
+/// the password out of the captured output. The helper is invoked
+/// for every password prompt, so a fingerprint-first PAM stack
+/// (pam_fprintd, which consumes the line `sudo -S` buffers) still
+/// leaves a password for pam_unix.
+fn run_capture_askpass(argv: &[&str], secs: u64, password: &str, script: &Path) -> (bool, String) {
     let mut command = std::process::Command::new(argv[0]);
     command.args(&argv[1..]);
+    command.env("SUDO_ASKPASS", script);
+    run_capture_command(command, argv[0], secs, None, password)
+}
+
+/// Like `run_capture`, but writes `stdin_text` to the child's stdin
+/// and scrubs it back out of the captured output. Fallback for
+/// when the askpass helper cannot be created: the password line
+/// is repeated, so a PAM module that consumes a line before
+/// pam_unix (pam_fprintd) still leaves one to authenticate with.
+/// Never in argv, and never echoed into a tool result or log even
+/// if the command prints its own input.
+fn run_capture_stdin(argv: &[&str], secs: u64, password: &str) -> (bool, String) {
+    let mut command = std::process::Command::new(argv[0]);
+    command.args(&argv[1..]);
+    // Repeated lines: pam_fprintd can consume one (or more)
+    // before pam_unix prompts, and sudo retries the PAM stack.
+    let fed = format!("{password}\n").repeat(4);
+    run_capture_command(command, argv[0], secs, Some(&fed), password)
+}
+
+/// Shared capture: optional stdin text, timeout kill of the whole
+/// process group, and the secret scrubbed out of the output.
+/// Plain replacement over-scrubs (a password that is also a
+/// common substring masks innocent output); that direction is
+/// safe, under-scrubbing would not be.
+fn run_capture_command(
+    mut command: std::process::Command,
+    program: &str,
+    secs: u64,
+    stdin_text: Option<&str>,
+    secret: &str,
+) -> (bool, String) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
     let mut child = match command
-        .stdin(std::process::Stdio::piped())
+        .stdin(if stdin_text.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
     {
         Ok(c) => c,
-        Err(e) => return (false, format!("{}: {e}", argv[0])),
+        Err(e) => return (false, format!("{program}: {e}")),
     };
-    if let Some(mut stdin) = child.stdin.take() {
+    if let (Some(text), Some(mut stdin)) = (stdin_text, child.stdin.take()) {
         use std::io::Write;
-        let _ = stdin.write_all(stdin_text.as_bytes());
-        let _ = stdin.write_all(b"\n");
+        let _ = stdin.write_all(text.as_bytes());
     }
     let pid = child.id();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
     });
-    // Plain replacement over-scrubs (a password that is also a
-    // common substring masks innocent output); that direction is
-    // safe, under-scrubbing would not be.
     let scrub = |text: String| -> String {
-        if stdin_text.is_empty() {
+        if secret.is_empty() {
             text
         } else {
-            text.replace(stdin_text, "****")
+            text.replace(secret, "****")
         }
     };
     match rx.recv_timeout(std::time::Duration::from_secs(secs)) {
@@ -9167,7 +9237,7 @@ fn run_capture_stdin(argv: &[&str], secs: u64, stdin_text: &str) -> (bool, Strin
             }
             (output.status.success(), scrub(text))
         }
-        Ok(Err(e)) => (false, format!("{}: {e}", argv[0])),
+        Ok(Err(e)) => (false, format!("{program}: {e}")),
         Err(_) => {
             #[cfg(unix)]
             {
@@ -9182,18 +9252,80 @@ fn run_capture_stdin(argv: &[&str], secs: u64, stdin_text: &str) -> (bool, Strin
                     .status();
             }
             let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
-            (false, format!("{}: timed out after {secs}s", argv[0]))
+            (false, format!("{program}: timed out after {secs}s"))
         }
+    }
+}
+
+/// A temporary SUDO_ASKPASS helper: a 0700 script in a 0700 temp
+/// directory that execs this binary's internal `askpass` command,
+/// which prints the stored sudo password. The password itself is
+/// never written to disk here — the script only names the binary.
+/// Removed on drop, when the command that needed sudo finishes.
+struct SudoAskpass {
+    dir: PathBuf,
+    script: PathBuf,
+}
+
+impl Drop for SudoAskpass {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn sudo_askpass() -> Option<SudoAskpass> {
+    #[cfg(not(unix))]
+    {
+        None
+    }
+    #[cfg(unix)]
+    {
+        let exe = std::env::current_exe().ok()?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("forge-askpass-{}-{nanos}", std::process::id()));
+        // 0700 from creation, not tightened afterwards: no window
+        // where another local user can reach the helper.
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+        let helper = SudoAskpass {
+            script: dir.join("askpass.sh"),
+            dir,
+        };
+        let quoted = exe.to_string_lossy().replace('\'', "'\\''");
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o700)
+            .open(&helper.script)
+            .ok()?;
+        use std::io::Write;
+        file.write_all(format!("#!/bin/sh\nexec '{quoted}' askpass\n").as_bytes())
+            .ok()?;
+        Some(helper)
     }
 }
 
 /// Rewrite a literal `sudo` at a command position (start of the
 /// command, or right after `&&`, `||`, `;`, `|`, `(`) to
-/// `sudo -S -p ''`, so the stored password can be piped on stdin.
-/// A `sudo` that already carries `-S` or `-n`, or one inside a
-/// quoted string or mid-argument (`echo sudo`), is left alone.
-/// Returns the rewritten command and whether any sudo was fed.
+/// `sudo -A`, so sudo asks the SUDO_ASKPASS helper for the stored
+/// password. Askpass, not `sudo -S` stdin: a PAM stack that runs
+/// pam_fprintd before pam_unix consumes the one line `-S` buffers
+/// and then times out on the fingerprint prompt, leaving
+/// "no password was provided"; sudo invokes the askpass helper
+/// for every password prompt, so the password is still there when
+/// pam_unix asks. A `sudo` that already carries `-A`, `-S`, or
+/// `-n`, or one inside a quoted string or mid-argument
+/// (`echo sudo`), is left alone. Returns the rewritten command
+/// and whether any sudo was fed.
 fn rewrite_sudo(command: &str) -> (String, bool) {
+    rewrite_sudo_as(command, "sudo -A")
+}
+
+fn rewrite_sudo_as(command: &str, replacement: &str) -> (String, bool) {
     let chars: Vec<char> = command.chars().collect();
     let mut out = String::with_capacity(command.len() + 16);
     let mut fed = false;
@@ -9244,10 +9376,10 @@ fn rewrite_sudo(command: &str) -> (String, bool) {
                     // Peek at the next word: leave -S/-n alone.
                     let rest: String = chars[i..].iter().collect();
                     let next = rest.split_whitespace().next().unwrap_or("");
-                    if next == "-S" || next == "-n" || next.starts_with("-S") {
+                    if next == "-A" || next == "-S" || next == "-n" || next.starts_with("-S") {
                         out.push_str(&word);
                     } else {
-                        out.push_str("sudo -S -p ''");
+                        out.push_str(replacement);
                         fed = true;
                     }
                 } else {
@@ -10417,14 +10549,11 @@ mod tests {
     fn rewrite_sudo_feeds_only_literal_command_position_sudo() {
         assert_eq!(
             rewrite_sudo("sudo pacman -Syu"),
-            ("sudo -S -p '' pacman -Syu".to_string(), true)
+            ("sudo -A pacman -Syu".to_string(), true)
         );
         assert_eq!(
             rewrite_sudo("echo hi && sudo apt-get upgrade -y"),
-            (
-                "echo hi && sudo -S -p '' apt-get upgrade -y".to_string(),
-                true
-            )
+            ("echo hi && sudo -A apt-get upgrade -y".to_string(), true)
         );
         assert_eq!(rewrite_sudo("echo sudo"), ("echo sudo".to_string(), false));
         assert_eq!(
@@ -10439,16 +10568,40 @@ mod tests {
             rewrite_sudo("sudo -S pacman -Syu"),
             ("sudo -S pacman -Syu".to_string(), false)
         );
+        assert_eq!(
+            rewrite_sudo("sudo -A pacman -Syu"),
+            ("sudo -A pacman -Syu".to_string(), false)
+        );
         assert_eq!(rewrite_sudo("ls -la"), ("ls -la".to_string(), false));
         assert_eq!(
             rewrite_sudo("{ sudo true; }"),
-            ("{ sudo -S -p '' true; }".to_string(), true)
+            ("{ sudo -A true; }".to_string(), true)
         );
         // Non-ASCII survives the rewrite untouched.
         assert_eq!(
             rewrite_sudo("echo café && sudo true"),
-            ("echo café && sudo -S -p '' true".to_string(), true)
+            ("echo café && sudo -A true".to_string(), true)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sudo_askpass_helper_is_private_and_password_free() {
+        use std::os::unix::fs::PermissionsExt;
+        let helper = sudo_askpass().expect("askpass helper");
+        let script = fs::read_to_string(&helper.script).unwrap();
+        assert!(script.contains("askpass"), "{script}");
+        assert_eq!(
+            fs::metadata(&helper.script).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&helper.dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let dir = helper.dir.clone();
+        drop(helper);
+        assert!(!dir.exists());
     }
 
     #[test]
