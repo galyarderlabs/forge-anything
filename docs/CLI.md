@@ -243,7 +243,13 @@ by a tool; `get`/`list` mask it completely. Prefer a narrow
 passwordless-sudo rule when you can; store this only on a machine
 whose config file only you can read. Set it without shell history
 or the process list seeing it: `config set sudo-password -` reads
-one line from stdin.
+one line from stdin — type the password on the next line, for
+example:
+
+```bash
+forge-anything config set sudo-password -
+<your-sudo-password>
+```
 
 `update-scripts` is a comma-separated allowlist of the operator's
 own `update-*` scripts (in `~/.local/bin` and `~/bin`) that the MCP
