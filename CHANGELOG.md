@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.10] - 2026-12-16
+
+### Fixed
+
+- **Backgrounded sudo keeps its askpass helper.** `sudo pacman -Syu &` in the `shell` tool failed with "unable to run .../askpass.sh: No such file or directory": the helper was deleted when the shell call returned, before the background sudo authenticated. The helper now survives drop with a 180s grace period (shared cleanup thread, retry on failed removal); the script holds no password. Helper dirs are also unique per call.
+
 ## [4.20.9] - 2026-12-16
 
 ### Fixed
