@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.11] - 2026-12-17
+
+### Fixed
+
+- **Forge slash commands work in Hermes gateway/mobile/web sessions.** Hermes refuses plugin message injection there unless `allow_gateway_injection` is granted (disabled by default), so `/agent <slug> <goal>` and every Forge command died with "could not be injected into this session" while bare `/agent` (a plain reply) worked. The command text now queues per session and is delivered via the `pre_llm_call` context on the next turn; the reply names the config grant that makes commands run immediately.
+
 ## [4.20.10] - 2026-12-16
 
 ### Fixed
