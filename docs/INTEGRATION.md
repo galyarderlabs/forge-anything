@@ -198,6 +198,15 @@ plugins:
   scan_on_install: false # set back to true after installing Forge Anything
 ``` That disables the scan for every plugin install, not just this one, so turn it back on afterwards if you install other plugins.
 
+**Gateway/mobile sessions.** Hermes refuses plugin message injection in gateway, mobile, and web sessions unless you grant it, so `/agent <slug> <goal>` and the other Forge commands queue instead of running immediately there (send any message to run the queued command). To make them run immediately, grant injection in `~/.hermes/config.yaml`:
+
+```yaml
+plugins:
+  entries:
+    forge-anything:
+      allow_gateway_injection: true
+```
+
 Restart any active Hermes sessions after installing. The plugin registers the skills with Hermes' native skill loader, registers every Forge command as a native Hermes slash command, and injects the `using-forge-anything` bootstrap on the first turn via the `pre_llm_call` hook. Agents run through the `/agent` command: bare `/agent` lists the Forge agents, and `/agent <slug> <goal>` spawns that Forge agent as a native subagent via `delegate_task`, reading its soul and memory from `.agents/agents/<slug>/`. A session that compacts over its first turn gets the bootstrap re-injected on the next turn (the `post_compaction` hook arms it, `pre_llm_call` delivers it); on a Hermes build that predates that hook, a compacted session still loses the bootstrap — start a fresh session if skills stop triggering.
 
 **Start with these.** A fresh install faces 182 skills and 30 commands with no map. This starter set is a proposal, not a verdict — twenty commands that cover the loop end to end:
