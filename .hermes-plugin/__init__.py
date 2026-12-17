@@ -24,6 +24,25 @@ HERMES_COMMAND_RENAMES = {"plan": "forge-plan", "review": "forge-review"}
 _PENDING_BOOTSTRAP_MAX = 512
 _PENDING_BOOTSTRAP: dict[str, None] = {}
 
+# Slash-command text whose inject_message was refused, keyed by session.
+# Gateway/mobile/web sessions refuse injection unless the operator granted
+# allow_gateway_injection (disabled by default in Hermes), so /agent and
+# every Forge command died with "could not be injected" there while bare
+# /agent (a plain reply) worked. The fallback queues the text here and
+# pre_llm_call delivers it as context on the session's next turn.
+_PENDING_INJECT_MAX = 512
+_PENDING_INJECT: dict[str, str] = {}
+
+
+def _queue_pending_inject(session_id, session_key, text) -> bool:
+    key = session_id or session_key
+    if not key:
+        return False
+    _PENDING_INJECT[key] = text
+    if len(_PENDING_INJECT) > _PENDING_INJECT_MAX:
+        _PENDING_INJECT.pop(next(iter(_PENDING_INJECT)))
+    return True
+
 
 def _on_compaction(
     session_id=None, kind=None, reason=None, old_session_id=None, **kwargs
@@ -283,7 +302,7 @@ def register(ctx):
             body = command["body"]
 
             def make_handler(body=body, name=name):
-                def handle(args, session_key=None, **kwargs):
+                def handle(args, session_key=None, session_id=None, **kwargs):
                     text = body
                     if args and args.strip():
                         text = f"{body}\n\nOperator input:\n\n{args.strip()}"
@@ -292,6 +311,15 @@ def register(ctx):
                     )
                     if ok:
                         return f"Forge /{name} sent to the agent."
+                    if _queue_pending_inject(session_id, session_key, text):
+                        return (
+                            f"Forge /{name} queued for this session. "
+                            "Send any message to run it. To make Forge "
+                            "commands run immediately in gateway/mobile "
+                            "sessions, grant allow_gateway_injection for "
+                            "forge-anything in Hermes config.yaml "
+                            "(plugins.entries.forge-anything)."
+                        )
                     return f"Forge /{name} could not be injected into this session."
 
                 return handle
@@ -306,7 +334,7 @@ def register(ctx):
     agents_dir = _agents_dir()
     if any(os.path.isdir(layer) for layer in _agent_layers(agents_dir)):
 
-        def handle_agent(args, session_key=None, **kwargs):
+        def handle_agent(args, session_key=None, session_id=None, **kwargs):
             parts = (args or "").strip().split(None, 1)
             if not parts:
                 # Bare /agent is the discovery surface: a fresh user has
@@ -342,6 +370,15 @@ def register(ctx):
             ok = ctx.inject_message(text, role="user", session_key=session_key)
             if ok:
                 return f"Forge /agent {slug} sent to the agent."
+            if _queue_pending_inject(session_id, session_key, text):
+                return (
+                    f"Forge /agent {slug} queued for this session. "
+                    "Send any message to run it. To make /agent run "
+                    "immediately in gateway/mobile sessions, grant "
+                    "allow_gateway_injection for forge-anything in "
+                    "Hermes config.yaml "
+                    "(plugins.entries.forge-anything)."
+                )
             return "Forge /agent could not be injected into this session."
 
         ctx.register_command(
@@ -369,11 +406,23 @@ def register(ctx):
         platform=None,
         **kwargs,
     ):
-        if is_first_turn and platform != "subagent":
-            return {"context": bootstrap}
-        if session_id in _PENDING_BOOTSTRAP and platform != "subagent":
+        if platform == "subagent":
+            return None
+        parts = []
+        if is_first_turn or session_id in _PENDING_BOOTSTRAP:
             _PENDING_BOOTSTRAP.pop(session_id, None)
-            return {"context": bootstrap}
+            parts.append(bootstrap)
+        pending = _PENDING_INJECT.pop(session_id, None)
+        if pending is None and kwargs.get("session_key"):
+            pending = _PENDING_INJECT.pop(kwargs["session_key"], None)
+        if pending:
+            parts.append(
+                "The operator ran a Forge slash command whose message "
+                "could not be injected into this session, so it is "
+                "delivered here instead. Carry it out now:\n\n" + pending
+            )
+        if parts:
+            return {"context": "\n\n".join(parts)}
         return None
 
     ctx.register_hook("pre_llm_call", pre_llm_call)

@@ -460,3 +460,40 @@ class TestRootShim:
         shim.register(mock_ctx)
         assert "pre_llm_call" in mock_ctx._hooks
         assert "forge-plan" in mock_ctx._commands
+
+
+class TestInjectionRefusedFallback:
+    """Gateway/mobile sessions refuse inject_message unless
+    allow_gateway_injection is granted (Hermes default off): the command
+    text must queue and arrive via pre_llm_call on the next turn instead
+    of dying with "could not be injected"."""
+
+    def test_agent_queues_when_injection_refused(self, mock_ctx):
+        plugin = _load_plugin()
+        plugin.register(mock_ctx)
+        mock_ctx.inject_message.side_effect = lambda *a, **k: False
+        handler, _ = mock_ctx._commands["agent"]
+        result = handler(
+            args="forge-ceo test all agents",
+            session_key="agent:main:web:1",
+            session_id="ses_1",
+        )
+        assert "queued" in result
+        assert "allow_gateway_injection" in result
+        hook = mock_ctx._hooks["pre_llm_call"]
+        out = hook(session_id="ses_1", is_first_turn=False, platform="web")
+        assert "delegate_task" in out["context"]
+        assert "test all agents" in out["context"]
+        # Delivered once only.
+        assert hook(session_id="ses_1", is_first_turn=False, platform="web") is None
+
+    def test_command_queues_when_injection_refused(self, mock_ctx):
+        plugin = _load_plugin()
+        plugin.register(mock_ctx)
+        mock_ctx.inject_message.side_effect = lambda *a, **k: False
+        handler, _ = mock_ctx._commands["research"]
+        result = handler(args="compare x", session_id="ses_2")
+        assert "queued" in result
+        hook = mock_ctx._hooks["pre_llm_call"]
+        out = hook(session_id="ses_2", is_first_turn=False, platform="web")
+        assert "compare x" in out["context"]
