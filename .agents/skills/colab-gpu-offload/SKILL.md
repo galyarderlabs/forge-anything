@@ -1,6 +1,6 @@
 ---
 name: colab-gpu-offload
-description: Use when a heavy render or GPU job (Blender Cycles, video, ML) exceeds the local GPU. Route it to Google Colab free GPU through the official colab-mcp bridge, with honest limits: T4 typical but never guaranteed, session and idle caps, checkpointing, and the prohibited-use rules.
+description: "Use when a heavy render or GPU job (Blender Cycles, video, ML) exceeds the local GPU. Route it to Google Colab free GPU through the official colab-mcp bridge, with honest limits: T4 typical but never guaranteed, session and idle caps, checkpointing, and the prohibited-use rules."
 ---
 ## Forge Anything operating protocols
 

@@ -1,6 +1,6 @@
 ---
 name: mobbin-design
-description: Use when a screen, flow, or section needs real shipped-product references before designing. Connect Mobbin's official hosted MCP (OAuth, paid plan), search screens/flows/sections, and cite only references actually opened.
+description: "Use when a screen, flow, or section needs real shipped-product references before designing. Connect Mobbin's official hosted MCP (OAuth, paid plan), search screens/flows/sections, and cite only references actually opened."
 ---
 ## Forge Anything operating protocols
 

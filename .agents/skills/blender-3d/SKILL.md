@@ -1,6 +1,6 @@
 ---
 name: blender-3d
-description: Use when a 3D scene, model, product shot, or Cycles/Eevee render is needed in Blender. Drive the installed Blender through the Forge blender tool (headless Python or the live MCP-for-Blender addon socket), verify with a rendered frame, and offload heavy Cycles renders to Colab free GPU when the local GPU is absent or weak.
+description: "Use when a 3D scene, model, product shot, or Cycles/Eevee render is needed in Blender. Drive the installed Blender through the Forge blender tool (headless Python or the live MCP-for-Blender addon socket), verify with a rendered frame, and offload heavy Cycles renders to Colab free GPU when the local GPU is absent or weak."
 ---
 ## Forge Anything operating protocols
 
