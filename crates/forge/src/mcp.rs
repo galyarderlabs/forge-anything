@@ -1264,6 +1264,9 @@ impl Server {
             "computer-call" => self.tool_computer_call(args),
             "computer-list" => self.tool_computer_list(args),
             "video-render" => self.tool_video_render(args),
+            "blender" => self.tool_blender(args),
+            "mobbin" => self.tool_mobbin(args),
+            "colab" => self.tool_colab(args),
             "skill" => self.tool_skill(args),
             "subagent" => self.tool_subagent(args),
             "todo" => self.tool_todo(args),
@@ -4436,6 +4439,175 @@ impl Server {
         ))
     }
 
+    // -- Blender bridge -----------------------------------------------------
+    //
+    // `blender` drives Blender installed on the operator's machine, the
+    // same bridge shape as video-render and cua-driver: Forge carries no
+    // 3D engine. Two paths: headless (`blender -b --python ...`) when the
+    // binary is present, and the live-session socket of the community
+    // MCP-for-Blender addon (ahujasid/mcp-for-blender, JSON over TCP,
+    // default 127.0.0.1:9876, no auth — localhost only by design) when
+    // Blender is open with that addon running. Neither present is a
+    // plain-words error with the install path, never a silent download.
+
+    /// `blender`: status, headless python run, or live addon socket call.
+    fn tool_blender(&self, args: &Json) -> Result<String, String> {
+        let op = arg_str(args, "op").unwrap_or_else(|| "status".to_string());
+        let host = arg_str(args, "host").unwrap_or_else(|| "127.0.0.1".to_string());
+        let port = arg_i64(args, "port").unwrap_or(9876).clamp(1, 65535) as u16;
+        let timeout = arg_i64(args, "timeout").unwrap_or(300).clamp(5, 3600) as u64;
+        match op.as_str() {
+            "status" => {
+                let binary = find_blender();
+                let version = binary.as_ref().and_then(|bin| {
+                    let (ok, out) =
+                        run_capture_in(&[&bin.to_string_lossy(), "--version"], None, 15);
+                    ok.then(|| out.lines().next().unwrap_or_default().to_string())
+                });
+                let socket = blender_socket_call(&host, port, "ping", None, 3);
+                Ok(format!(
+                    "blender binary: {}\naddon socket {host}:{port}: {}\n{}",
+                    match (&binary, &version) {
+                        (Some(bin), Some(v)) => format!("{} ({v})", bin.display()),
+                        (Some(bin), None) => bin.display().to_string(),
+                        _ => "not found".to_string(),
+                    },
+                    match &socket {
+                        Ok(_) => "answering (live session reachable)".to_string(),
+                        Err(e) => format!("not answering ({e})"),
+                    },
+                    if binary.is_none() && socket.is_err() {
+                        BLENDER_INSTALL_GUIDANCE
+                    } else if socket.is_ok() {
+                        "Use op socket for the live session, op run for headless."
+                    } else {
+                        "Use op run for headless; for the live session install the MCP-for-Blender addon and start its server in Blender."
+                    }
+                ))
+            }
+            "run" => {
+                let Some(bin) = find_blender() else {
+                    return Err(format!(
+                        "blender: no Blender binary found (looked in FORGE_BLENDER_DIR, on PATH, and in the usual install locations). {BLENDER_INSTALL_GUIDANCE}"
+                    ));
+                };
+                let argv = plan_blender_run(
+                    &bin,
+                    arg_str(args, "blend").as_deref(),
+                    arg_str(args, "script").as_deref(),
+                    arg_str(args, "code").as_deref(),
+                )?;
+                let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+                let (ok, out) = run_capture_in(&refs, None, timeout);
+                if !ok {
+                    return Err(format!(
+                        "blender: headless run failed: {}",
+                        tail_lines(&out, 30)
+                    ));
+                }
+                Ok(format!(
+                    "OK: blender headless run finished\n{}",
+                    tail_lines(&out, 30)
+                ))
+            }
+            "socket" => {
+                let command =
+                    arg_str(args, "command").unwrap_or_else(|| "get_scene_info".to_string());
+                let code = arg_str(args, "code");
+                if command == "execute_code" && code.is_none() {
+                    return Err(
+                        "blender: command execute_code needs the code argument (Python for the live session)"
+                            .to_string(),
+                    );
+                }
+                blender_socket_call(&host, port, &command, code.as_deref(), timeout).map_err(
+                    |e| {
+                        format!(
+                            "blender: addon socket {host}:{port} did not answer ({e}). Open Blender with the MCP-for-Blender addon enabled and its server started (N-panel), or use op run headless. {BLENDER_INSTALL_GUIDANCE}"
+                        )
+                    },
+                )
+            }
+            other => Err(format!(
+                "blender: unknown op '{other}' (status, run, socket)"
+            )),
+        }
+    }
+
+    // -- Mobbin bridge ------------------------------------------------------
+    //
+    // Mobbin's official MCP server is hosted (https://api.mobbin.com/mcp,
+    // Streamable HTTP, OAuth sign-in in the browser, included in paid
+    // Pro/Team/Enterprise plans, no API key). Forge does not proxy it or
+    // hold the operator's Mobbin token: the harness connects directly.
+    // This tool probes the endpoint and hands back the exact client
+    // config, so setup is one copy-paste and the state is checkable.
+
+    /// `mobbin`: endpoint status probe, or the client config to connect.
+    fn tool_mobbin(&self, args: &Json) -> Result<String, String> {
+        let op = arg_str(args, "op").unwrap_or_else(|| "status".to_string());
+        match op.as_str() {
+            "status" => {
+                let (ok, out) = run_capture_in(
+                    &[
+                        "curl",
+                        "-s",
+                        "-o",
+                        "/dev/null",
+                        "-w",
+                        "%{http_code}",
+                        "--max-time",
+                        "10",
+                        MOBBIN_MCP_URL,
+                    ],
+                    None,
+                    15,
+                );
+                let code = out.trim();
+                Ok(format!(
+                    "mobbin MCP endpoint {MOBBIN_MCP_URL}: {}\nOfficial hosted server (Streamable HTTP, OAuth in the browser on first use, no API key; included in Mobbin Pro/Team/Enterprise, not the free plan). Tools: search_screens, search_flows, search_sections, collections. Call op config for the client setup. Forge does not hold your Mobbin token; your harness connects directly.",
+                    if ok && (code == "401" || code == "405" || code == "200") {
+                        format!("reachable (HTTP {code}; sign-in required is expected)")
+                    } else {
+                        format!("not reachable from here (curl ok={ok}, HTTP {code})")
+                    }
+                ))
+            }
+            "config" => Ok(mobbin_client_config()),
+            other => Err(format!("mobbin: unknown op '{other}' (status, config)")),
+        }
+    }
+
+    // -- Colab bridge -------------------------------------------------------
+    //
+    // Google's official colab-mcp (googlecolab/colab-mcp, Apache-2.0)
+    // bridges a local agent to a Colab session in the browser: the harness
+    // runs it over stdio via uvx, it opens a notebook, and the operator's
+    // Google account provides the runtime. There is no official Colab
+    // CLI. Forge does not proxy it or hold Google credentials; this tool
+    // reports local readiness and hands back the exact client config plus
+    // the honest free-tier limits, so heavy renders can offload to a free
+    // GPU when the local one is absent or weak — never as a guarantee.
+
+    /// `colab`: local readiness, or the client config + free-tier limits.
+    fn tool_colab(&self, args: &Json) -> Result<String, String> {
+        let op = arg_str(args, "op").unwrap_or_else(|| "status".to_string());
+        match op.as_str() {
+            "status" => {
+                let uvx = crate::platform::find_on_path("uvx");
+                Ok(format!(
+                    "colab-mcp runner uvx: {}\nOfficial server: googlecolab/colab-mcp (bridges your local agent to a Colab session in your browser; needs a local client with notifications/tools/list_changed, e.g. Gemini CLI, Claude Code, Windsurf; your Google account signs in). Free tier: typically an NVIDIA T4 when available, never guaranteed; sessions run at most 12 hours, idle runtimes are reclaimed, no background execution. Call op config for setup. Forge holds no Google credentials.",
+                    match uvx {
+                        Some(path) => path.display().to_string(),
+                        None => "not found (install uv first: pip install uv)".to_string(),
+                    }
+                ))
+            }
+            "config" => Ok(colab_client_config()),
+            other => Err(format!("colab: unknown op '{other}' (status, config)")),
+        }
+    }
+
     // -- Workflow tools -----------------------------------------------------
 
     /// `skill`: read a skill by name (the OpenCode-named skill tool).
@@ -7012,6 +7184,155 @@ fn plan_video_render(
     })
 }
 
+const BLENDER_INSTALL_GUIDANCE: &str = "Install Blender 3.0+ from https://www.blender.org/download/ (Forge never downloads it for you). For the live session, also install the community MCP-for-Blender addon (uvx mcp-for-blender install-addon), enable Interface: MCP for Blender in Edit > Preferences > Add-ons, then start its server from the N-panel; it listens on 127.0.0.1:9876 with no authentication, so keep it localhost-only.";
+
+const MOBBIN_MCP_URL: &str = "https://api.mobbin.com/mcp";
+
+/// The exact Mobbin client config (official manual Streamable HTTP setup).
+fn mobbin_client_config() -> String {
+    format!(
+        "Add Mobbin to your MCP client (official hosted server, Streamable HTTP, OAuth sign-in on first use, no API key; needs a Mobbin Pro/Team/Enterprise plan):\n\n{{\n  \"mcpServers\": {{\n    \"mobbin\": {{\n      \"url\": \"{MOBBIN_MCP_URL}\"\n    }}\n  }}\n}}\n\nClaude Code: claude mcp add --transport http mobbin {MOBBIN_MCP_URL}\nClients that need the transport stated (e.g. Cline) add \"type\": \"streamableHttp\" beside url. Per-client guides: https://docs.mobbin.com/mcp/clients/overview"
+    )
+}
+
+/// Locate the Blender binary: FORGE_BLENDER_DIR first (tests and explicit
+/// installs; set-but-empty means not installed), then PATH, then the usual
+/// install locations per platform.
+fn find_blender() -> Option<PathBuf> {
+    let names = ["blender", "blender.exe"];
+    if let Ok(dir) = std::env::var("FORGE_BLENDER_DIR") {
+        for name in names {
+            let candidate = PathBuf::from(&dir).join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        return None;
+    }
+    if let Some(found) = crate::platform::find_on_path("blender") {
+        return Some(found);
+    }
+    let mut candidates = vec![
+        "/usr/bin/blender".to_string(),
+        "/usr/local/bin/blender".to_string(),
+        "/snap/bin/blender".to_string(),
+        "/Applications/Blender.app/Contents/MacOS/Blender".to_string(),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(format!("{home}/.local/bin/blender"));
+    }
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        candidates.push(format!("{pf}\\Blender Foundation\\Blender\\blender.exe"));
+    }
+    candidates
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+}
+
+/// Headless argv: blender -b [file.blend] (--python script | --python-expr code).
+fn plan_blender_run(
+    bin: &Path,
+    blend: Option<&str>,
+    script: Option<&str>,
+    code: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut argv = vec![bin.to_string_lossy().into_owned(), "-b".to_string()];
+    if let Some(blend) = blend {
+        if !Path::new(blend).is_file() {
+            return Err(format!("blender: blend file {blend} does not exist"));
+        }
+        argv.push(blend.to_string());
+    }
+    match (script, code) {
+        (Some(script), _) => {
+            if !Path::new(script).is_file() {
+                return Err(format!("blender: script {script} does not exist"));
+            }
+            argv.push("--python".to_string());
+            argv.push(script.to_string());
+        }
+        (None, Some(code)) => {
+            argv.push("--python-expr".to_string());
+            argv.push(code.to_string());
+        }
+        (None, None) => {
+            return Err(
+                "blender: op run needs script (a .py file) or code (Python expression)".to_string(),
+            );
+        }
+    }
+    Ok(argv)
+}
+
+/// One call to the MCP-for-Blender addon socket: raw JSON
+/// {"type": command, "params": {...}} over TCP, JSON reply
+/// {"status": ..., "result": ...}. Returns the reply text.
+fn blender_socket_call(
+    host: &str,
+    port: u16,
+    command: &str,
+    code: Option<&str>,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    use std::net::TcpStream;
+    let addr = format!("{host}:{port}");
+    let socket_addr: std::net::SocketAddr = addr
+        .parse()
+        .map_err(|e| format!("bad address {addr}: {e}"))?;
+    let mut stream = TcpStream::connect_timeout(
+        &socket_addr,
+        std::time::Duration::from_secs(timeout_secs.min(10)),
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(timeout_secs)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(10)));
+    let params = match code {
+        Some(code) => json::obj(vec![("code", Json::Str(code.to_string()))]),
+        None => json::obj(vec![]),
+    };
+    let payload = json::obj(vec![
+        ("type", Json::Str(command.to_string())),
+        ("params", params),
+    ])
+    .to_string_compact();
+    stream
+        .write_all(payload.as_bytes())
+        .map_err(|e| e.to_string())?;
+    // The addon replies with one JSON object and keeps the socket open;
+    // read until the buffer parses as JSON or the peer closes/times out.
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if let Ok(text) = std::str::from_utf8(&buf) {
+                    if json::parse(text).is_ok() {
+                        return Ok(text.to_string());
+                    }
+                }
+            }
+            Err(e) => {
+                if buf.is_empty() {
+                    return Err(e.to_string());
+                }
+                break;
+            }
+        }
+    }
+    if buf.is_empty() {
+        return Err("empty reply".to_string());
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// The exact colab-mcp client config (official README) + free-tier limits.
+fn colab_client_config() -> String {
+    "Add Google Colab to your MCP client (official googlecolab/colab-mcp; needs uv, a local client with notifications/tools/list_changed, and your Google sign-in in the browser session it opens):\n\n{\n  \"mcpServers\": {\n    \"colab-mcp\": {\n      \"command\": \"uvx\",\n      \"args\": [\"git+https://github.com/googlecolab/colab-mcp\"],\n      \"timeout\": 30000\n    }\n  }\n}\n\nFree-tier honesty: GPU is typically an NVIDIA T4 when available and is never guaranteed (quota and availability vary; Google publishes no fixed limits). Sessions run at most 12 hours, idle runtimes time out and are deleted, closing the browser stops free execution, and local files are wiped with the VM — checkpoint to Drive. Prohibited on managed runtimes: crypto mining, torrents, multiple accounts to dodge limits, deepfakes; on free runtimes also SSH/remote control and bypassing the notebook UI. Route heavy renders here only as an opportunistic offload, never a deadline promise.".to_string()
+}
+
 /// Locate the cua-driver binary: FORGE_CUA_DRIVER_DIR first (tests and
 /// explicit installs), then PATH, then the usual install locations per
 /// platform (~/.local/bin, /usr/local/bin, %LOCALAPPDATA%\\Programs\\Cua).
@@ -7708,6 +8029,9 @@ const TOOL_NAMES: &[&str] = &[
     "computer-call",
     "computer-list",
     "video-render",
+    "blender",
+    "mobbin",
+    "colab",
     "notify",
     "clipboard",
     "desktop-screenshot",
@@ -7763,9 +8087,8 @@ fn tool_annotations(name: &str) -> Json {
         | "artcraft-list"
         | "computer-list" => (true, false, true, false),
         // Reads that reach outside this machine.
-        "websearch" | "browser-read" | "browser-screenshot" | "desktop-screenshot" => {
-            (true, false, true, true)
-        }
+        "websearch" | "browser-read" | "browser-screenshot" | "desktop-screenshot" | "mobbin"
+        | "colab" => (true, false, true, true),
         // Mutations: change files or server state, undoable or bounded.
         "write" | "edit" | "patch" | "artifact" | "plan" | "memory" | "memory-reflect" | "todo"
         | "scaffold" | "company_import" | "issue" | "notify" | "clipboard" | "packages"
@@ -7785,7 +8108,7 @@ fn tool_annotations(name: &str) -> Json {
     ])
 }
 
-/// The `tools/list` payload: all 68 tools with their input schemas.
+/// The `tools/list` payload: all 71 tools with their input schemas.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -8733,6 +9056,49 @@ fn tools_list() -> Json {
                 ),
             ],
             vec!["project"],
+        ),
+        tool(
+            "blender",
+            "Drive Blender installed on this machine (bridge: Forge carries no 3D engine, never downloads Blender). Op status reports the binary (FORGE_BLENDER_DIR, PATH, usual locations) and whether the community MCP-for-Blender addon socket answers (default 127.0.0.1:9876, no auth, localhost only). Op run executes Python headless: blender -b [blend] --python script or --python-expr code. Op socket calls the live session through the addon: command get_scene_info (default), execute_code (needs code), or ping; host/port override the socket. Missing Blender or addon is a plain-words error with install guidance. Runs arbitrary Python in Blender, like shell; save work first.",
+            vec![
+                ("op", str_prop("status (default), run, or socket.")),
+                ("script", str_prop("Python script file for op run.")),
+                (
+                    "code",
+                    str_prop(
+                        "Python code: --python-expr for op run, execute_code body for op socket.",
+                    ),
+                ),
+                (
+                    "blend",
+                    str_prop("Optional .blend file to open for op run."),
+                ),
+                (
+                    "command",
+                    str_prop(
+                        "Addon command for op socket: get_scene_info (default), execute_code, ping.",
+                    ),
+                ),
+                ("host", str_prop("Addon socket host (default 127.0.0.1).")),
+                ("port", int_prop("Addon socket port (default 9876).")),
+                (
+                    "timeout",
+                    int_prop("Seconds to wait (default 300, max 3600)."),
+                ),
+            ],
+            vec!["op"],
+        ),
+        tool(
+            "mobbin",
+            "Mobbin design-reference access state and setup. Mobbin's official MCP server is hosted at https://api.mobbin.com/mcp (Streamable HTTP, OAuth sign-in in the browser on first use, no API key, included in Mobbin Pro/Team/Enterprise, not free): search_screens, search_flows, search_sections, and collections over shipped product screens. Forge does not proxy it or hold your token; your harness connects directly. Op status probes the endpoint; op config returns the exact client config to paste. Read-only.",
+            vec![("op", str_prop("status (default) or config."))],
+            vec!["op"],
+        ),
+        tool(
+            "colab",
+            "Google Colab GPU offload state and setup. The official googlecolab/colab-mcp server bridges a local agent to a Colab session in the browser (uvx over stdio, Google sign-in, client must support notifications/tools/list_changed); there is no official Colab CLI. Forge does not proxy it or hold Google credentials. Op status reports uvx readiness; op config returns the exact client config plus honest free-tier limits (typically T4 when available, never guaranteed, 12h max session, idle reclaim, no background execution, mining/torrents/multi-account prohibited). Use to offload heavy renders (Blender Cycles, video) when the local GPU is absent or weak. Read-only.",
+            vec![("op", str_prop("status (default) or config."))],
+            vec!["op"],
         ),
         tool(
             "notify",
@@ -11210,6 +11576,53 @@ mod tests {
     }
 
     #[test]
+    fn blender_plan_and_mobbin_config() {
+        let bin = Path::new("/usr/bin/blender");
+        let argv = plan_blender_run(bin, None, None, Some("import bpy")).unwrap();
+        assert_eq!(
+            argv,
+            vec!["/usr/bin/blender", "-b", "--python-expr", "import bpy"]
+        );
+        assert!(plan_blender_run(bin, None, None, None).is_err());
+        assert!(plan_blender_run(bin, Some("/nope.blend"), None, Some("x")).is_err());
+        assert!(plan_blender_run(bin, None, Some("/nope.py"), None).is_err());
+        let config = mobbin_client_config();
+        assert!(config.contains("https://api.mobbin.com/mcp"));
+        assert!(config.contains("claude mcp add --transport http mobbin"));
+        let colab = colab_client_config();
+        assert!(colab.contains("git+https://github.com/googlecolab/colab-mcp"));
+        assert!(colab.contains("never guaranteed"));
+        assert_eq!(
+            tool_annotations("mobbin").get("readOnlyHint"),
+            Some(&Json::Bool(true))
+        );
+        assert_eq!(
+            tool_annotations("blender").get("destructiveHint"),
+            Some(&Json::Bool(true))
+        );
+    }
+
+    #[test]
+    fn blender_socket_roundtrip_against_fake_addon() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+            assert!(request.contains("\"type\":\"ping\""), "{request}");
+            stream
+                .write_all(br#"{"status":"success","result":{"pong":true}}"#)
+                .unwrap();
+        });
+        let reply = blender_socket_call("127.0.0.1", port, "ping", None, 5).unwrap();
+        assert!(reply.contains("pong"), "{reply}");
+        server.join().unwrap();
+    }
+
+    #[test]
     fn search_parsers_read_each_engine() {
         let brave = r#"<div class="result-wrapper"><a href="/go/v1/token"><cite class="x"><!--[0-->https://<!--]-->github.com <span>› galyarderlabs  › forge-anything</span></cite><div class="title search-snippet-title line-clamp-1" title="GitHub - galyarderlabs/forge-anything">GitHub - galyarderlabs/forge-anything</div></a></div>"#;
         assert_eq!(
@@ -11446,7 +11859,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 68);
+        assert_eq!(TOOL_NAMES.len(), 71);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();
