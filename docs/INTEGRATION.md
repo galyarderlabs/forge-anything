@@ -209,7 +209,7 @@ plugins:
 
 Restart any active Hermes sessions after installing. The plugin registers the skills with Hermes' native skill loader, registers every Forge command as a native Hermes slash command, and injects the `using-forge-anything` bootstrap on the first turn via the `pre_llm_call` hook. Agents run through the `/agent` command: bare `/agent` lists the Forge agents, and `/agent <slug> <goal>` spawns that Forge agent as a native subagent via `delegate_task`, reading its soul and memory from `.agents/agents/<slug>/`. A session that compacts over its first turn gets the bootstrap re-injected on the next turn (the `post_compaction` hook arms it, `pre_llm_call` delivers it); on a Hermes build that predates that hook, a compacted session still loses the bootstrap — start a fresh session if skills stop triggering.
 
-**Start with these.** A fresh install faces 182 skills and 30 commands with no map. This starter set is a proposal, not a verdict — twenty commands that cover the loop end to end:
+**Start with these.** A fresh install faces 185 skills and 30 commands with no map. This starter set is a proposal, not a verdict — twenty commands that cover the loop end to end:
 
 - Run it like a company: `/ceo`, `/cfo`, `/cmo`, `/coo`, `/cto`
 - Build something: `/forge-plan`, `/research`, `/build-fix`, `/tdd`, `/e2e`, `/forge-review`, `/ship`, `/release`, `/deploy` (on Hermes, Forge's plan and review commands are namespaced because Hermes owns `/plan` and `/review` as built-ins)
@@ -231,7 +231,7 @@ mcp_servers:
     args: ["mcp"]
 ```
 
-Restart Hermes after both steps. The full MCP reference, with all 68 tools, is in [MCP.md](MCP.md).
+Restart Hermes after both steps. The full MCP reference, with all 71 tools, is in [MCP.md](MCP.md).
 
 ## Update
 
@@ -295,7 +295,7 @@ Agents start from one source, `.agents/agents/<slug>/SOUL.md`, and `scripts/sync
 
 One server, declared everywhere in the same shape: the `forge-anything` CLI over stdio, local only, command `forge-anything`, args `["mcp"]`. `scripts/sync-agents.py` owns the declarations and `--check` verifies the ones that live elsewhere name the same server.
 
-The server carries 68 tools: the Forge 7 (`list_skills`, `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`, `read_company`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory`, `memory-snapshot`, `memory-reflect`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`, `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`, `browser-close`, `security`, `artcraft-open`, `artcraft-call`, `artcraft-list`, `computer-call`, `computer-list`, `video-render`, `notify`, `clipboard`, `desktop-screenshot`, `packages`, `skill-create`, `skill-patch`, and `schedule`. The stdio server opens no socket; the web tools run through the local shell and curl on the operator's own network. HTTP transport exists too: `forge-anything mcp --http` serves the same tools over HTTP behind a bearer token (with a minimal OAuth 2.1 shim for browser-based clients), and `forge-anything deploy --domain mcp.<your-domain>` puts it on the internet through the user's own Cloudflare account; see docs/MCP.md and docs/DEPLOY.md.
+The server carries 71 tools: the Forge 7 (`list_skills`, `read_skill`, `read_command`, `scaffold`, `company_import`, `list_companies`, `read_company`), the OpenCode set of 24 (file, shell, web, workflow tools), plus `lsp`, `plan`, `execute`, `task-status`, `start-job`, `get-job-output`, `list-jobs`, `stop-job`, `memory-search`, `memory`, `memory-snapshot`, `memory-reflect`, `binary-overview`, `list-strings`, `analyze-javascript-application`, `issue`, `skills-search`, `browser-open`, `browser-click`, `browser-type`, `browser-read`, `browser-screenshot`, `browser-close`, `security`, `artcraft-open`, `artcraft-call`, `artcraft-list`, `computer-call`, `computer-list`, `video-render`, `blender`, `mobbin`, `colab`, `notify`, `clipboard`, `desktop-screenshot`, `packages`, `skill-create`, `skill-patch`, and `schedule`. The stdio server opens no socket; the web tools run through the local shell and curl on the operator's own network. HTTP transport exists too: `forge-anything mcp --http` serves the same tools over HTTP behind a bearer token (with a minimal OAuth 2.1 shim for browser-based clients), and `forge-anything deploy --domain mcp.<your-domain>` puts it on the internet through the user's own Cloudflare account; see docs/MCP.md and docs/DEPLOY.md.
 
 - **Claude Code:** `.mcp.json` at the plugin root (the manifest pointed at it before the file existed; that dangling reference is fixed now).
 - **OMP:** `mcp.json` at the repo root, Agent Plugins 1.0.0 schema. **Pi:** the `.pi` extension registers the server with `pi.registerMcpServer()` (Pi ≥ 0.99.0); upstream Pi never reads a plugin's `mcp.json`, so `pi install` alone used to bring no MCP server.
@@ -306,7 +306,7 @@ The server carries 68 tools: the Forge 7 (`list_skills`, `read_skill`, `read_com
 - **Copilot CLI:** root `mcp.json` under the Agent Plugins 1.0.0 schema.
 - **Hermes:** n/a, native plugin.
 
-The scaffold ships nothing harness-specific: no per-harness renders, no harness MCP configs, no hooks. It also ships no skills, agents, or commands: those live in `.agents/` and belong to the standard. A harness gets Forge Anything through its own plugin (installed once per harness from this repo), which wires the MCP server. The server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so a server run inside a project serves the project's own skills and commands first and the full library (182 skills, 54 agents, 30 commands) behind them. That is the whole separation: the scaffold holds the project, the plugin holds the harness. (Verified live and covered by the `mcp_server_prefers_the_project_it_runs_inside` test in `crates/forge/tests/mcp.rs`.)
+The scaffold ships nothing harness-specific: no per-harness renders, no harness MCP configs, no hooks. It also ships no skills, agents, or commands: those live in `.agents/` and belong to the standard. A harness gets Forge Anything through its own plugin (installed once per harness from this repo), which wires the MCP server. The server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so a server run inside a project serves the project's own skills and commands first and the full library (185 skills, 54 agents, 30 commands) behind them. That is the whole separation: the scaffold holds the project, the plugin holds the harness. (Verified live and covered by the `mcp_server_prefers_the_project_it_runs_inside` test in `crates/forge/tests/mcp.rs`.)
 
 ```text
 Silo/

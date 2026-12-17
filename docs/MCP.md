@@ -72,7 +72,7 @@ and commands from `.agents/` in three layers, in priority order:
    harness reads them from here.
    This is the global library on the machine.
 3. **The copy built into the binary** — extracted once to a cache dir
-   under your home directory. The last layer: the full library (182
+   under your home directory. The last layer: the full library (185
    skills, 54 agents, 30 commands) is always there, even with no
    project and no global install.
 
@@ -317,6 +317,9 @@ projects in one call share a 60-second budget.
 | `computer-call` | Drive the operator's real desktop through cua-driver, the cross-platform computer-use driver (macOS, Windows, Linux): list apps and windows, snapshot a window's accessibility tree plus screenshot, click, type, press keys, scroll, drag, launch apps. Forwards one call to `cua-driver mcp` over stdio and returns its result, image included. The driver is spawned on first use and reused. Needs `tool`; call `computer-list` first. Only works when the server runs on the machine with the screen; on Linux Wayland, native windows need the driver's Wayland path and input may need ydotool. |
 | `computer-list` | Whether cua-driver is installed, and its tool list when it is (from `cua-driver list-tools`). No arguments. Read-only. |
 | `video-render` | Render programmatic video to an mp4 through Remotion or HyperFrames installed on this machine (bridge, no bundled renderer): detection is the project's `node_modules/.bin`, then PATH, then `npx` when the project declares the dependency; neither engine available errors in plain words with install guidance. Needs `project`; `composition` is the Remotion composition id or HyperFrames composition file, `entry` the Remotion entry point, `output` defaults to `out/video.mp4`, `engine` forces one, `timeout` defaults to 900s. |
+| `blender` | Drive installed Blender (bridge, never downloads it): op `status` reports the binary (`FORGE_BLENDER_DIR`, PATH, usual locations) and whether the community MCP-for-Blender addon socket answers (127.0.0.1:9876, no auth, localhost only); op `run` executes Python headless (`blender -b [blend] --python script` / `--python-expr code`); op `socket` calls the live session (`get_scene_info`, `execute_code`, `ping`). Missing Blender/addon errors in plain words with install guidance. |
+| `mobbin` | Mobbin design-reference state/setup: official hosted MCP at `https://api.mobbin.com/mcp` (Streamable HTTP, OAuth, no API key, Pro/Team/Enterprise). Op `status` probes the endpoint; op `config` returns the exact client config. Forge holds no Mobbin token; the harness connects directly. Read-only. |
+| `colab` | Google Colab GPU-offload state/setup: official `googlecolab/colab-mcp` bridges a local agent to a browser Colab session (uvx, Google sign-in; no official Colab CLI). Op `status` reports uvx readiness; op `config` returns the client config plus honest free-tier limits (T4 typical, never guaranteed, 12h max, idle reclaim, mining/torrents/multi-account prohibited). Read-only. |
 | `notify` | Show a desktop notification on the operator's screen. Needs `title`; `body` optional. |
 | `clipboard` | Read or write the operator's clipboard text. Op `read` returns it; op `write` needs `text`. |
 | `desktop-screenshot` | Screenshot the whole desktop screen as PNG, saved under workdir `images/` and returned as image content. Optional `output`. |

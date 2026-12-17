@@ -932,7 +932,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 68"),
+        response_for(&lines, 33).contains("tools: 71"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -3290,7 +3290,7 @@ fn mcp_security_model_opt_in_policy() {
     );
     // The tool count is 64.
     assert!(
-        response_for(&lines, 19).contains("tools: 68"),
+        response_for(&lines, 19).contains("tools: 71"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );
