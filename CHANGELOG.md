@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.20.12] - 2026-12-17
+
+### Fixed
+
+- **Media generation failures name their cause.** `image-generate`/`video-generate` transport failures arrived as a bare "HTTP 0" with an empty body because the curl helpers discarded curl's stderr. The diagnosis (DNS, connection reset, timeout) now rides in the error. The Windows CI failure that exposed this was a test-server socket inheriting non-blocking mode on Windows and dropping the connection; the accepted stream is now forced blocking.
+
 ## [4.20.11] - 2026-12-17
 
 ### Fixed
