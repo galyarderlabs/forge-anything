@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.21.0] - 2026-12-17
+
+### Added
+
+- **Blender, Mobbin, and Colab bridges (71 tools, 185 skills).** `blender` drives installed Blender headless (`blender -b --python`) or through the community MCP-for-Blender addon socket (live session, localhost only), detecting what's present and giving plain-words install guidance instead of downloading anything. `mobbin` reports Mobbin's official hosted MCP state (Streamable HTTP, OAuth, paid plan) and hands back the exact client config; Forge holds no Mobbin token. `colab` does the same for Google's official colab-mcp bridge, with honest free-tier limits (T4 typical, never guaranteed, 12h max session, idle reclaim, mining/torrents/multi-account prohibited) so heavy Cycles/video renders can offload to free GPU when the local one is weak. New skills `blender-3d`, `mobbin-design`, `colab-gpu-offload` rostered to the designer, videomaker, and game-developer agents.
+
 ## [4.20.12] - 2026-12-17
 
 ### Fixed
