@@ -4548,6 +4548,11 @@ impl Server {
         let op = arg_str(args, "op").unwrap_or_else(|| "status".to_string());
         match op.as_str() {
             "status" => {
+                if crate::platform::find_on_path("curl").is_none() {
+                    return Ok(format!(
+                        "mobbin MCP endpoint {MOBBIN_MCP_URL}: cannot probe (curl not found on PATH). Official hosted server (Streamable HTTP, OAuth, no API key; Pro/Team/Enterprise). Call op config for setup."
+                    ));
+                }
                 let (ok, out) = run_capture_in(
                     &[
                         "curl",
@@ -7221,8 +7226,15 @@ fn find_blender() -> Option<PathBuf> {
     if let Ok(home) = std::env::var("HOME") {
         candidates.push(format!("{home}/.local/bin/blender"));
     }
-    if let Ok(pf) = std::env::var("ProgramFiles") {
-        candidates.push(format!("{pf}\\Blender Foundation\\Blender\\blender.exe"));
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(pf) = std::env::var(var) {
+            candidates.push(format!("{pf}\\Blender Foundation\\Blender\\blender.exe"));
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(format!(
+            "{local}\\Programs\\Blender Foundation\\Blender\\blender.exe"
+        ));
     }
     candidates
         .into_iter()
@@ -7285,7 +7297,7 @@ fn blender_socket_call(
         std::time::Duration::from_secs(timeout_secs.min(10)),
     )
     .map_err(|e| e.to_string())?;
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(timeout_secs)));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
     let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(10)));
     let params = match code {
         Some(code) => json::obj(vec![("code", Json::Str(code.to_string()))]),
@@ -7304,6 +7316,14 @@ fn blender_socket_call(
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            if buf.is_empty() {
+                return Err(format!("timed out after {timeout_secs}s"));
+            }
+            break;
+        }
+        let _ = stream.set_read_timeout(Some(remaining));
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
