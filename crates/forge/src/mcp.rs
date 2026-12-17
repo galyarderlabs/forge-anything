@@ -6105,7 +6105,12 @@ fn run_curl_get(url: &str, key: &str, max_time_secs: u64) -> Result<(String, i32
         .output()
         .map_err(|e| format!("curl is not available: {e}"))?;
     let (body, code) = split_http_code(out.stdout);
-    Ok((String::from_utf8_lossy(&body).into_owned(), code))
+    let body = curl_body_with_stderr(
+        String::from_utf8_lossy(&body).into_owned(),
+        &out.stderr,
+        out.status.code(),
+    );
+    Ok((body, code))
 }
 
 /// GET a URL with a bearer key (through `curl`), returning raw bytes + HTTP code.
