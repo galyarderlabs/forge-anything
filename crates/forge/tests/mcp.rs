@@ -1205,6 +1205,13 @@ fn fake_media_server(
         while handled < expected && start.elapsed().as_secs() < 30 {
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    // On Windows the accepted socket inherits the
+                    // listener's non-blocking mode, so the first read
+                    // can return WouldBlock before curl's request
+                    // arrives; the read loop below treats that as EOF
+                    // and drops the connection, and curl reports
+                    // HTTP 0 with an empty body. Force blocking.
+                    stream.set_nonblocking(false).ok();
                     stream
                         .set_read_timeout(Some(std::time::Duration::from_secs(5)))
                         .ok();

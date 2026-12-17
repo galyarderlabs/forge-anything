@@ -6001,6 +6001,22 @@ fn run_curl(args: &[&str], max_time_secs: u64) -> Result<(String, i32), String> 
     Ok((text, code))
 }
 
+/// Fold curl's stderr diagnosis into a response body when curl itself
+/// failed (non-zero exit): the HTTP code is 0 then and the body empty,
+/// so without stderr the failure is undiagnosable ("HTTP 0: ").
+fn curl_body_with_stderr(body: String, stderr: &[u8], exit_code: Option<i32>) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    let stderr = stderr.trim();
+    if exit_code == Some(0) || stderr.is_empty() {
+        return body;
+    }
+    if body.trim().is_empty() {
+        stderr.to_string()
+    } else {
+        format!("{body}\n{stderr}")
+    }
+}
+
 /// Split curl's `-w "\n%{http_code}"` suffix off a response: (body, code).
 fn split_http_code(out: Vec<u8>) -> (Vec<u8>, i32) {
     match out.iter().rposition(|b| *b == b'\n') {
@@ -6065,7 +6081,12 @@ fn run_curl_json(
         .map_err(|e| format!("curl is not available: {e}"))?;
     let _ = fs::remove_file(&tmp);
     let (body, code) = split_http_code(out.stdout);
-    Ok((String::from_utf8_lossy(&body).into_owned(), code, url))
+    let body = curl_body_with_stderr(
+        String::from_utf8_lossy(&body).into_owned(),
+        &out.stderr,
+        out.status.code(),
+    );
+    Ok((body, code, url))
 }
 
 /// GET a URL with a bearer key (through `curl`), returning (body, HTTP code).
@@ -6102,6 +6123,15 @@ fn run_curl_bytes(url: &str, key: &str, max_time_secs: u64) -> Result<(Vec<u8>, 
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("curl is not available: {e}"))?;
+    if out.status.code() != Some(0) {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stderr = stderr.trim();
+        return Err(if stderr.is_empty() {
+            format!("curl failed (exit {:?})", out.status.code())
+        } else {
+            format!("curl failed: {stderr}")
+        });
+    }
     Ok(split_http_code(out.stdout))
 }
 
@@ -11003,6 +11033,21 @@ mod tests {
         let args = json::parse("{\"pattern\":\"(unclosed\",\"regex\":true}").unwrap();
         let err = server.tool_grep(&args).unwrap_err();
         assert!(err.contains("not a valid regular expression"), "{err}");
+    }
+
+    #[test]
+    fn curl_failure_body_carries_the_stderr_diagnosis() {
+        // HTTP 0 + empty body is how a dropped connection arrived;
+        // curl's own words must survive into the error.
+        assert_eq!(
+            curl_body_with_stderr(String::new(), b"curl: (56) Recv failure\n", Some(56)),
+            "curl: (56) Recv failure"
+        );
+        assert_eq!(
+            curl_body_with_stderr("partial".into(), b"curl: (28) Timeout", Some(28)),
+            "partial\ncurl: (28) Timeout"
+        );
+        assert_eq!(curl_body_with_stderr("ok".into(), b"", Some(0)), "ok");
     }
 
     #[test]
