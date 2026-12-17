@@ -7298,7 +7298,7 @@ fn blender_socket_call(
     )
     .map_err(|e| e.to_string())?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
-    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(timeout_secs)));
     let params = match code {
         Some(code) => json::obj(vec![("code", Json::Str(code.to_string()))]),
         None => json::obj(vec![]),
