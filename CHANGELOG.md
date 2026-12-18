@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.21.1] - 2026-12-18
+
+### Fixed
+
+- **The server no longer pins multiple CPU cores.** A deployed server sat at 452% CPU (90C laptop). Root causes, each reproduced: JSON string parsing was quadratic (the remaining input was re-validated as UTF-8 per character, so a 5 MB string pinned a core for over a minute — any large tool argument or base64 API response did this, several at once pinned several cores); the HTTP accept loop retried accept errors (EMFILE under a connection flood) with no pause, spinning a core and flooding the log; and the session store kept full arguments and results of every tool call forever, growing state.db to gigabytes so every insert cost more. Parsing is now linear with a nesting-depth cap; accept errors back off exponentially; connections are capped at 64 with a 64 KB header budget; stored records truncate at 64 KB and prune to the newest 50k. Also hardened in the same pass: shell pipes drain from spawn (output past the pipe buffer deadlocked until timeout) with a 16 MB capture cap, glob/grep walks skip symlinked directories and stop after 200k entries, glob matching no longer backtracks exponentially, and the browser runtime is capped at two worker threads.
+
 ## [4.21.0] - 2026-12-17
 
 ### Added
