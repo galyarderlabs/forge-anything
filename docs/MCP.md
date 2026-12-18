@@ -412,6 +412,248 @@ verified in CI: no app is installed on the test machine, so the
 tests prove forwarding against a mock MCP server and skip the live
 drive with a plain message.
 
+## Blender, Mobbin, and Colab bridges, step by step
+
+Three tools bridge to software Forge does not bundle: `blender`
+(3D scenes and renders), `mobbin` (shipped-product design
+references), and `colab` (free-GPU offload for heavy renders).
+Forge never downloads Blender, never holds a Mobbin token, and
+never holds Google credentials. Each tool has a `status` op that
+says in plain words what is present and what is missing, so setup
+always starts there. In a harness you just ask the agent to call
+the tool; the copyable checks below drive the server directly
+over stdio, the same shape as [Verify it yourself](#verify-it-yourself),
+for when you want to test without a harness.
+
+### Blender
+
+Headless Python works with just Blender installed. The live
+session (watching the scene change while the agent works) also
+needs the community MCP-for-Blender addon.
+
+1. Install Blender 3.0 or newer from
+   https://www.blender.org/download/ — or your package manager,
+   for example:
+
+   ```bash
+   sudo pacman -S blender
+   ```
+
+   ```bash
+   brew install --cask blender
+   ```
+
+   ```powershell
+   winget install BlenderFoundation.Blender
+   ```
+
+2. Check the binary is reachable:
+
+   ```bash
+   blender --version
+   ```
+
+   It prints the version, for example `Blender 4.2.0`. If Blender
+   is installed somewhere unusual, point Forge at the folder
+   that holds the binary:
+
+   ```bash
+   FORGE_BLENDER_DIR="$HOME/blender" forge-anything mcp
+   ```
+
+3. Ask Forge what it sees (op `status`):
+
+   ```bash
+   printf '%s\n' \
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"blender","arguments":{"op":"status"}}}' \
+     | forge-anything mcp
+   ```
+
+   The reply names the binary and its version, and whether the
+   addon socket answers. `not found` plus install guidance means
+   step 1 or 2 is not done yet.
+
+4. Test a headless run (op `run`). This prints the scene name
+   from Blender's default scene and renders nothing:
+
+   ```bash
+   printf '%s\n' \
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"blender","arguments":{"op":"run","code":"import bpy; print(bpy.context.scene.name)"}}}' \
+     | forge-anything mcp
+   ```
+
+   Success reads `OK: blender headless run finished` with
+   Blender's output under it. For real work, `script` takes a
+   `.py` file instead of inline `code`, and `blend` opens a
+   `.blend` file first; `timeout` defaults to 300 seconds.
+
+5. Optional, for the live session: install the MCP-for-Blender
+   addon, enable it, and start its server.
+
+   ```bash
+   uvx mcp-for-blender install-addon
+   ```
+
+   Then in Blender: Edit > Preferences > Add-ons, enable
+   **Interface: MCP for Blender**, open the N-panel in the 3D
+   viewport, and start the server there. It listens on
+   127.0.0.1:9876 with no authentication, so keep it
+   localhost-only and stop it when you are done.
+
+6. Test the live session (op `socket`). With Blender open and
+   the addon server started:
+
+   ```bash
+   printf '%s\n' \
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"blender","arguments":{"op":"socket","command":"get_scene_info"}}}' \
+     | forge-anything mcp
+   ```
+
+   The reply describes the open scene. `command` is
+   `get_scene_info` (default), `ping`, or `execute_code` (needs
+   `code`, Python for the live session). Save the .blend before
+   `execute_code` mutations; arbitrary Python can destroy
+   unsaved work. If the socket does not answer, the error says
+   so and points back to step 5 or to headless op `run`.
+
+### Mobbin
+
+Mobbin's official MCP server is hosted; there is nothing to
+install locally. It needs a Mobbin Pro, Team, or Enterprise
+plan (not the free plan), signs in with OAuth in the browser on
+first use, and takes no API key. Forge does not proxy it: your
+harness connects directly, and the `mobbin` tool only probes
+the endpoint and hands back the config.
+
+1. Check the endpoint is reachable (op `status`):
+
+   ```bash
+   printf '%s\n' \
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mobbin","arguments":{"op":"status"}}}' \
+     | forge-anything mcp
+   ```
+
+   `reachable (HTTP 401; sign-in required is expected)` is the
+   healthy answer before sign-in.
+
+2. Get the exact client config (op `config`):
+
+   ```bash
+   printf '%s\n' \
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mobbin","arguments":{"op":"config"}}}' \
+     | forge-anything mcp
+   ```
+
+3. Add Mobbin to your MCP client. For a client that takes raw
+   server config:
+
+   ```json
+   {
+     "mcpServers": {
+       "mobbin": {
+         "url": "https://api.mobbin.com/mcp"
+       }
+     }
+   }
+   ```
+
+   Clients that need the transport stated (for example Cline)
+   add `"type": "streamableHttp"` beside `url`. For Claude Code:
+
+   ```bash
+   claude mcp add --transport http mobbin https://api.mobbin.com/mcp
+   ```
+
+   Per-client guides: https://docs.mobbin.com/mcp/clients/overview
+
+4. Use it once from the harness: the first call opens the OAuth
+   sign-in in your browser; sign in with the paid-plan account.
+   Then `search_screens`, `search_flows`, and `search_sections`
+   search shipped-product references, and `collections` lists
+   saved collections. A free-plan account cannot use the server;
+   the tool says so plainly instead of inventing references.
+
+### Colab
+
+Google's official `googlecolab/colab-mcp` bridges a local agent
+to a Colab session in your browser; there is no official Colab
+CLI. Your Google account provides the runtime, so Forge holds
+no Google credentials. The client must run locally and support
+`notifications/tools/list_changed` (for example Gemini CLI,
+Claude Code, Windsurf).
+
+1. Install `uv`, which provides the `uvx` runner:
+
+   ```bash
+   pip install uv
+   ```
+
+2. Check readiness (op `status`):
+
+   ```bash
+   printf '%s\n' \
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"colab","arguments":{"op":"status"}}}' \
+     | forge-anything mcp
+   ```
+
+   The reply names the `uvx` path, or says it is not found and
+   points back to step 1.
+
+3. Get the exact client config (op `config`):
+
+   ```bash
+   printf '%s\n' \
+     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
+     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"colab","arguments":{"op":"config"}}}' \
+     | forge-anything mcp
+   ```
+
+4. Add Colab to your MCP client:
+
+   ```json
+   {
+     "mcpServers": {
+       "colab-mcp": {
+         "command": "uvx",
+         "args": ["git+https://github.com/googlecolab/colab-mcp"],
+         "timeout": 30000
+       }
+     }
+   }
+   ```
+
+5. Use it once from the harness: it opens a Colab notebook in
+   your browser and you sign in with your Google account. Run
+   one small test job first (a single render frame, a few
+   training steps) before the full job, and checkpoint outputs
+   to Google Drive as they land; the VM and its disk are deleted
+   with the session.
+
+Free-tier limits, stated plainly: the GPU is typically an
+NVIDIA T4 when available and is never guaranteed (quota and
+availability vary; Google publishes no fixed limits). Sessions
+run at most 12 hours, idle runtimes time out and are reclaimed,
+and closing the browser stops free execution. Prohibited on
+managed runtimes: crypto mining, torrents, multiple accounts to
+dodge limits, deepfakes; on free runtimes also SSH/remote
+control and bypassing the notebook UI. Route heavy work here
+(Blender Cycles, long video renders) only as an opportunistic
+offload when the local GPU is absent or weak, never as a
+deadline promise.
+
 ## How the server behaves
 
 - **State lives in memory:** the todo list, the async shell tasks, the

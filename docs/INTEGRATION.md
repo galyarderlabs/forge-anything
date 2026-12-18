@@ -306,6 +306,12 @@ The server carries 71 tools: the Forge 7 (`list_skills`, `read_skill`, `read_com
 - **Copilot CLI:** root `mcp.json` under the Agent Plugins 1.0.0 schema.
 - **Hermes:** n/a, native plugin.
 
+The `blender`, `mobbin`, and `colab` bridge tools need their own
+setup on the operator's machine (Blender install plus optional
+addon, Mobbin paid-plan OAuth, Colab `uvx` config); the
+step-by-step for each, with copyable status/run/config checks,
+is in [docs/MCP.md](MCP.md#blender-mobbin-and-colab-bridges-step-by-step).
+
 The scaffold ships nothing harness-specific: no per-harness renders, no harness MCP configs, no hooks. It also ships no skills, agents, or commands: those live in `.agents/` and belong to the standard. A harness gets Forge Anything through its own plugin (installed once per harness from this repo), which wires the MCP server. The server reads `.agents/` in three layers: the project it runs inside first, then the user scope (`~/.agents`), then the copy built into the binary, so a server run inside a project serves the project's own skills and commands first and the full library (185 skills, 54 agents, 30 commands) behind them. That is the whole separation: the scaffold holds the project, the plugin holds the harness. (Verified live and covered by the `mcp_server_prefers_the_project_it_runs_inside` test in `crates/forge/tests/mcp.rs`.)
 
 ```text
