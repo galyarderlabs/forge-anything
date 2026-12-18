@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.21.2] - 2026-12-18
+
+### Changed
+
+- **Dependency updates.** rusqlite 0.34 to 0.40.2, async-tungstenite 0.32.1 to 0.35.0, tokio 1.54.1 to 1.54.2, and the HOL ai-plugin-scanner GitHub Action 1.2.823 to 1.2.826. No API changes were needed; the full test suite passes on Linux, Windows, and macOS.
+
 ## [4.21.1] - 2026-12-18
 
 ### Fixed
