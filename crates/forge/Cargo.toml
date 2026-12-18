@@ -27,7 +27,7 @@ futures = "0.3"# Binary inspect tools (binary-overview, list-strings): parse
 goblin = "=0.10.7"
 # Session records (session-search, memory-reflect): SQLite with FTS5,
 # vendored, no system library and no server. Pinned exactly.
-rusqlite = { version = "=0.34.0", features = ["bundled"] }
+rusqlite = { version = "=0.40.2", features = ["bundled"] }
 # Regex mode for the grep tool (opt-in per call; literal stays default).
 regex = "1"
 
