@@ -78,6 +78,8 @@ fn open_at(path: &std::path::Path) -> Result<Connection, String> {
         Connection::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
+         PRAGMA synchronous=NORMAL;
+         PRAGMA busy_timeout=5000;
          CREATE VIRTUAL TABLE IF NOT EXISTS session_records USING fts5(
            session_id, tool, arguments, result,
            timestamp UNINDEXED
@@ -85,6 +87,26 @@ fn open_at(path: &std::path::Path) -> Result<Connection, String> {
     )
     .map_err(|e| format!("cannot init {}: {e}", path.display()))?;
     Ok(conn)
+}
+
+/// Most bytes stored for one record's arguments or result. Full
+/// multi-megabyte tool outputs made state.db grow without bound
+/// (gigabytes in days of heavy use), and every FTS insert into a
+/// huge index costs more CPU than the last.
+const MAX_RECORD_BYTES: usize = 64 * 1024;
+
+/// Records kept. Older rows are pruned in batches on insert.
+const MAX_RECORDS: i64 = 50_000;
+
+fn truncate_record(text: &str) -> String {
+    if text.len() <= MAX_RECORD_BYTES {
+        return text.to_string();
+    }
+    let mut end = MAX_RECORD_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n[record truncated at 64 KB]", &text[..end])
 }
 
 /// Append one tool-call record. Best effort from the caller's side:
@@ -104,9 +126,27 @@ pub(crate) fn record(
     conn.execute(
         "INSERT INTO session_records (session_id, tool, arguments, result, timestamp)
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![session_id, tool, arguments, result, timestamp],
+        params![
+            session_id,
+            tool,
+            truncate_record(arguments),
+            truncate_record(result),
+            timestamp
+        ],
     )
     .map_err(|e| format!("cannot record session event: {e}"))?;
+    // Prune in batches every 1000 inserts, keeping the newest
+    // MAX_RECORDS rows by actual row order (rowids go sparse after
+    // deletes, so arithmetic on the last rowid would drift).
+    if conn.last_insert_rowid() % 1000 == 0 {
+        let _ = conn.execute(
+            "DELETE FROM session_records WHERE rowid <= (
+               SELECT rowid FROM session_records
+               ORDER BY rowid DESC LIMIT 1 OFFSET ?1
+             )",
+            params![MAX_RECORDS],
+        );
+    }
     Ok(())
 }
 
@@ -243,6 +283,18 @@ mod tests {
             assert!(search("hello", Some("s1"), 10).unwrap().is_empty());
             assert_eq!(session_records("s1").unwrap().len(), 2);
             assert_eq!(latest_session().unwrap().as_deref(), Some("s2"));
+        });
+    }
+
+    #[test]
+    fn oversized_records_are_truncated() {
+        with_temp_db(|| {
+            let big = "x".repeat(MAX_RECORD_BYTES * 4);
+            record("s1", "shell", &big, &big).unwrap();
+            let rows = session_records("s1").unwrap();
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].arguments.len() <= MAX_RECORD_BYTES + 64);
+            assert!(rows[0].result.contains("record truncated"));
         });
     }
 

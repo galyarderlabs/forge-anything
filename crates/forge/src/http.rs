@@ -31,6 +31,17 @@ pub const DEFAULT_PORT: u16 = 8931;
 /// Largest JSON-RPC request body the server will read (10 MB).
 const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 
+/// Most connections handled at once. One thread serves each
+/// connection, so without a cap a flood of idle or slow connections
+/// spawns unbounded threads and pins every core; past the cap new
+/// connections get a plain 503 and close.
+const MAX_CONNECTIONS: usize = 64;
+
+/// Largest request line plus headers the server will read (64 KB).
+/// Real MCP clients send a few hundred bytes; an unbounded header
+/// line is a memory/CPU sink.
+const MAX_HEADER_BYTES: u64 = 64 * 1024;
+
 /// CORS headers for the OAuth discovery responses and the 401s, so a
 /// browser-based client can read them.
 const CORS_EXPOSE: &str = "WWW-Authenticate, Mcp-Protocol-Version, Mcp-Session-Id";
@@ -113,23 +124,46 @@ pub fn serve_http(
     let token = token.to_string();
     let public_url = public_url.map(|u| u.to_string());
     let oauth = Arc::new(OAuthState::new());
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
+    let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    // Accept errors (EMFILE when the process runs out of file
+    // descriptors, ECONNABORTED under a connection flood) return
+    // instantly; retrying without a pause spins a core at 100% and
+    // floods the log. Back off, doubling to a one-second ceiling,
+    // and reset on the next successful accept.
+    let mut accept_backoff = std::time::Duration::from_millis(10);
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _addr)) => {
+                accept_backoff = std::time::Duration::from_millis(10);
+                // Claim the slot atomically first; a load-then-add
+                // check would let a burst overshoot the cap.
+                if active.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    let _ = write_response(
+                        &mut stream,
+                        &Response::json(503, json_error("too many connections")),
+                    );
+                    continue;
+                }
                 let server = Arc::clone(&server);
                 let oauth = Arc::clone(&oauth);
                 let token = token.clone();
                 let public_url = public_url.clone();
+                let active = Arc::clone(&active);
                 std::thread::spawn(move || {
                     handle_connection(server, oauth, stream, &token, public_url.as_deref());
+                    active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 });
             }
             Err(e) => {
-                eprintln!("forge-anything mcp: accept error: {e}");
+                eprintln!(
+                    "forge-anything mcp: accept error: {e} (retrying after {accept_backoff:?})"
+                );
+                std::thread::sleep(accept_backoff);
+                accept_backoff = (accept_backoff * 2).min(std::time::Duration::from_secs(1));
             }
         }
     }
-    ExitCode::from(0)
 }
 
 /// Read one HTTP request off the stream, answer it, close the stream.
@@ -362,9 +396,26 @@ fn tokens_equal(a: &str, b: &str) -> bool {
 /// Read the request line, headers, and body off the stream.
 fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
+    // The request line and headers share one byte budget; a peer
+    // streaming an endless header line is cut off at the cap
+    // instead of growing a String without bound.
+    let mut header_budget = MAX_HEADER_BYTES;
+    let mut read_header_line =
+        |reader: &mut BufReader<TcpStream>, line: &mut String| -> Result<usize, String> {
+            line.clear();
+            let n = reader
+                .by_ref()
+                .take(header_budget + 1)
+                .read_line(line)
+                .map_err(|e| format!("cannot read headers: {e}"))?;
+            if n as u64 > header_budget {
+                return Err(format!("request headers over {MAX_HEADER_BYTES} bytes"));
+            }
+            header_budget -= n as u64;
+            Ok(n)
+        };
     let mut line = String::new();
-    reader
-        .read_line(&mut line)
+    read_header_line(&mut reader, &mut line)
         .map_err(|e| format!("cannot read request line: {e}"))?;
     let mut parts = line.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
@@ -383,10 +434,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     let mut forwarded_proto: Option<String> = None;
     let mut content_type: Option<String> = None;
     loop {
-        line.clear();
-        reader
-            .read_line(&mut line)
-            .map_err(|e| format!("cannot read headers: {e}"))?;
+        read_header_line(&mut reader, &mut line)?;
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
@@ -440,6 +488,7 @@ fn write_response(stream: &mut TcpStream, res: &Response) -> std::io::Result<()>
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
+        503 => "Service Unavailable",
         _ => "OK",
     };
     let mut head = format!(

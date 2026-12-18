@@ -680,7 +680,16 @@ type FirefoxWs = async_tungstenite::WebSocketStream<async_tungstenite::tokio::Co
 static BROWSER_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 fn browser_runtime() -> &'static tokio::runtime::Runtime {
-    BROWSER_RT.get_or_init(|| tokio::runtime::Runtime::new().expect("browser tokio runtime starts"))
+    BROWSER_RT.get_or_init(|| {
+        // Two workers are plenty for one browser session; the
+        // default (one per core) lets a misbehaving CDP handler
+        // task spread across every core of the machine.
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("browser tokio runtime starts")
+    })
 }
 
 /// What a tool call returns: text, or (only `browser-screenshot` and
@@ -2249,6 +2258,10 @@ impl Server {
                 let _ = stdin.write_all(format!("{password}\n").repeat(4).as_bytes());
             }
         }
+        // Drain both pipes while waiting: reading only after exit
+        // deadlocks output past the pipe buffer until the timeout.
+        let out_reader = spawn_pipe_reader(child.stdout.take());
+        let err_reader = spawn_pipe_reader(child.stderr.take());
         let start = Instant::now();
         let status = loop {
             match child
@@ -2266,7 +2279,8 @@ impl Server {
                 }
             }
         };
-        let (stdout, stderr) = drain_child(&mut child);
+        let stdout = out_reader.join().unwrap_or_default();
+        let stderr = err_reader.join().unwrap_or_default();
         let (stdout, stderr) = match &sudo_password {
             Some(password) if !password.is_empty() => (
                 stdout.replace(password.as_str(), "****"),
@@ -2287,12 +2301,16 @@ impl Server {
     /// stored password is only fed in the synchronous shell path,
     /// where output scrubbing is guaranteed before shaping.
     fn tool_shell_async(&self, command: &str) -> Result<String, String> {
-        let child = crate::platform::shell_command(command)
+        let mut child = crate::platform::shell_command(command)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("cannot start shell: {e}"))?;
+        // Drain from the start, or output past the pipe buffer
+        // deadlocks the task in Running forever.
+        let out_reader = spawn_pipe_reader(child.stdout.take());
+        let err_reader = spawn_pipe_reader(child.stderr.take());
         let id = {
             let mut locked = self
                 .state
@@ -2327,21 +2345,13 @@ impl Server {
                     None => std::thread::sleep(std::time::Duration::from_millis(50)),
                 }
             };
-            // Drain the pipes and record the result.
+            // The pipes were drained from spawn; collect and record.
             let (code, stdout, stderr) = match status {
-                Ok(status) => {
-                    let (stdout, stderr) = {
-                        let mut locked = match state.lock() {
-                            Ok(l) => l,
-                            Err(_) => return,
-                        };
-                        match locked.tasks.get_mut(&id) {
-                            Some(TaskState::Running(child)) => drain_child(child),
-                            _ => return,
-                        }
-                    };
-                    (status.code(), stdout, stderr)
-                }
+                Ok(status) => (
+                    status.code(),
+                    out_reader.join().unwrap_or_default(),
+                    err_reader.join().unwrap_or_default(),
+                ),
                 Err(msg) => (None, String::new(), msg),
             };
             if let Ok(mut locked) = state.lock() {
@@ -7328,9 +7338,17 @@ fn blender_socket_call(
             Ok(0) => break,
             Ok(n) => {
                 buf.extend_from_slice(&chunk[..n]);
-                if let Ok(text) = std::str::from_utf8(&buf) {
-                    if json::parse(text).is_ok() {
-                        return Ok(text.to_string());
+                // Only attempt a parse once the reply can be a
+                // complete object; parsing the growing buffer after
+                // every chunk is quadratic on a large scene reply.
+                if matches!(
+                    buf.iter().rev().find(|b| !b.is_ascii_whitespace()),
+                    Some(b'}') | Some(b']')
+                ) {
+                    if let Ok(text) = std::str::from_utf8(&buf) {
+                        if json::parse(text).is_ok() {
+                            return Ok(text.to_string());
+                        }
                     }
                 }
             }
@@ -7815,17 +7833,45 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Drain a child's stdout/stderr pipes to strings (after it exits).
-fn drain_child(child: &mut Child) -> (String, String) {
-    use std::io::Read;
-    let mut stdout = String::new();
-    let mut stderr = String::new();
-    if let Some(mut out) = child.stdout.take() {
-        let _ = out.read_to_string(&mut stdout);
-    }
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut stderr);
-    }
-    (stdout, stderr)
+/// Most bytes kept from one child pipe. The reader keeps draining
+/// past the cap (discarding) so the child never blocks on a full
+/// pipe, but a command spewing unbounded output cannot grow the
+/// server's memory without bound either.
+const MAX_PIPE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Drain one child pipe on its own thread, starting now. Reading
+/// only after the child exits deadlocks any command whose output
+/// passes the pipe buffer (~64 KB): the child blocks writing, the
+/// parent blocks waiting, and the call burns its whole timeout.
+fn spawn_pipe_reader<R: std::io::Read + Send + 'static>(
+    pipe: Option<R>,
+) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut kept: Vec<u8> = Vec::new();
+        let mut truncated = false;
+        if let Some(mut pipe) = pipe {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if kept.len() < MAX_PIPE_BYTES {
+                            let take = (MAX_PIPE_BYTES - kept.len()).min(n);
+                            kept.extend_from_slice(&chunk[..take]);
+                            truncated = truncated || take < n;
+                        } else {
+                            truncated = true;
+                        }
+                    }
+                }
+            }
+        }
+        let mut text = String::from_utf8_lossy(&kept).into_owned();
+        if truncated {
+            text.push_str("\n[output truncated at 16 MB]");
+        }
+        text
+    })
 }
 
 /// One shell result as text: exit code, stdout, stderr. Large
@@ -7862,20 +7908,54 @@ fn format_shell_result(logs_dir: &Path, code: Option<i32>, stdout: &str, stderr:
     )
 }
 
+/// Most entries one glob/grep walk visits before it stops. A walk
+/// rooted at a home directory or `/` otherwise runs for minutes
+/// pinning a core; the cap keeps the tool responsive and the
+/// caller still gets the matches found so far.
+const MAX_GLOB_ENTRIES: usize = 200_000;
+
 /// Recursively collect paths under `dir` whose path relative to `base`
 /// matches the glob pattern. Version-control, build, and dependency
-/// directories are never walked.
+/// directories are never walked, and neither are symlinked
+/// directories: following them lets a symlink cycle (common in home
+/// directories) recurse effectively forever.
 fn collect_glob(dir: &Path, base: &Path, pattern: &str, out: &mut Vec<String>) {
+    collect_glob_capped(dir, base, pattern, out, &mut 0);
+}
+
+fn collect_glob_capped(
+    dir: &Path,
+    base: &Path,
+    pattern: &str,
+    out: &mut Vec<String>,
+    visited: &mut usize,
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        *visited += 1;
+        if *visited > MAX_GLOB_ENTRIES {
+            return;
+        }
         let name = entry.file_name();
-        if entry.path().is_dir() {
+        // `file_type` does not follow symlinks: a symlinked
+        // directory is never descended into, so a symlink cycle
+        // cannot recurse. Skip such entries outright rather than
+        // listing them as files grep would try to read as text.
+        let file_type = entry.file_type().ok();
+        if file_type.is_some_and(|t| t.is_symlink()) && entry.path().is_dir() {
+            continue;
+        }
+        let is_dir = file_type.map(|t| t.is_dir()).unwrap_or(false);
+        if is_dir {
             if name == ".git" || name == "target" || name == "node_modules" {
                 continue;
             }
-            collect_glob(&entry.path(), base, pattern, out);
+            collect_glob_capped(&entry.path(), base, pattern, out, visited);
+            if *visited > MAX_GLOB_ENTRIES {
+                return;
+            }
             continue;
         }
         let rel = entry
@@ -7899,22 +7979,33 @@ fn glob_match(pattern: &str, path: &str) -> bool {
 }
 
 fn glob_segments(p: &[&str], s: &[&str]) -> bool {
-    if p.is_empty() {
-        return s.is_empty();
-    }
-    if p[0] == "**" {
-        // `**` matches zero or more segments.
-        for skip in 0..=s.len() {
-            if glob_segments(&p[1..], &s[skip..]) {
-                return true;
-            }
+    // Memoized on (pattern index, path index): the naive recursion
+    // re-tries every `**` split exponentially on patterns with
+    // several `**` segments.
+    fn go(
+        p: &[&str],
+        s: &[&str],
+        pi: usize,
+        si: usize,
+        memo: &mut std::collections::HashMap<(usize, usize), bool>,
+    ) -> bool {
+        if let Some(hit) = memo.get(&(pi, si)) {
+            return *hit;
         }
-        return false;
+        let result = if pi == p.len() {
+            si == s.len()
+        } else if p[pi] == "**" {
+            // `**` matches zero or more segments.
+            (si..=s.len()).any(|skip| go(p, s, pi + 1, skip, memo))
+        } else if si == s.len() {
+            false
+        } else {
+            glob_segment(p[pi], s[si]) && go(p, s, pi + 1, si + 1, memo)
+        };
+        memo.insert((pi, si), result);
+        result
     }
-    if s.is_empty() {
-        return false;
-    }
-    glob_segment(p[0], s[0]) && glob_segments(&p[1..], &s[1..])
+    go(p, s, 0, 0, &mut std::collections::HashMap::new())
 }
 
 /// Match one path segment against a pattern with `*` and `?`.
@@ -7925,24 +8016,31 @@ fn glob_segment(pattern: &str, text: &str) -> bool {
 }
 
 fn glob_chars(p: &[char], t: &[char]) -> bool {
-    if p.is_empty() {
-        return t.is_empty();
-    }
-    if p[0] == '*' {
-        for skip in 0..=t.len() {
-            if glob_chars(&p[1..], &t[skip..]) {
-                return true;
-            }
+    // Classic two-pointer wildcard match with one remembered `*`
+    // backtrack point: linear-ish instead of the exponential
+    // recursion a pattern like `*a*a*a*a*b` triggers naively.
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut star_ti) = (usize::MAX, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = pi;
+            star_ti = ti;
+            pi += 1;
+        } else if star != usize::MAX {
+            pi = star + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
         }
-        return false;
     }
-    if t.is_empty() {
-        return false;
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
     }
-    if p[0] == '?' || p[0] == t[0] {
-        return glob_chars(&p[1..], &t[1..]);
-    }
-    false
+    pi == p.len()
 }
 
 /// A line diff between two slices, as unified-style `-`/`+`/` ` lines.
@@ -11193,6 +11291,36 @@ mod tests {
         assert!(parse_wait_spec(&bad_port).is_err());
         let none = json::parse("{}").unwrap();
         assert!(!parse_wait_spec(&none).unwrap().active());
+    }
+
+    #[test]
+    fn glob_match_handles_stars_and_double_stars() {
+        assert!(glob_match("**/*.rs", "src/main.rs"));
+        assert!(glob_match("**/*.rs", "main.rs"));
+        assert!(glob_match("src/**", "src/a/b/c.txt"));
+        assert!(!glob_match("src/*", "src/a/b.txt"));
+        assert!(glob_match("*.md", "README.md"));
+        assert!(!glob_match("*.md", "README.txt"));
+        assert!(glob_match("a?c", "abc"));
+        // Adversarial star pattern: exponential for a naive
+        // backtracker, instant for the two-pointer match.
+        let text = "a".repeat(200);
+        assert!(!glob_match("*a*a*a*a*a*a*a*a*b", &text));
+        assert!(glob_match("**/**/**/**/x", "a/b/c/d/x"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collect_glob_does_not_follow_symlink_cycles() {
+        let dir = std::env::temp_dir().join(format!("forge-glob-cycle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/file.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("sub/loop")).unwrap();
+        let mut out = Vec::new();
+        collect_glob(&dir, &dir, "**/*", &mut out);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(out, vec!["sub/file.txt".to_string()]);
     }
 
     #[test]

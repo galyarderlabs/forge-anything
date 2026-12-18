@@ -99,6 +99,7 @@ pub fn parse(input: &str) -> Result<Json, String> {
     let mut p = Parser {
         bytes: input.as_bytes(),
         pos: 0,
+        depth: 0,
     };
     p.skip_ws();
     let value = p.parse_value()?;
@@ -127,9 +128,16 @@ fn write_string(out: &mut String, s: &str) {
     out.push('"');
 }
 
+/// Deepest nesting the parser accepts. Real MCP requests nest a
+/// handful of levels; an unbounded recursive descent on hostile or
+/// corrupt input (`[[[[...`) overflows the thread stack and kills
+/// the server, so past this depth parsing errors instead.
+const MAX_DEPTH: usize = 256;
+
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -156,8 +164,19 @@ impl Parser<'_> {
 
     fn parse_value(&mut self) -> Result<Json, String> {
         match self.peek() {
-            Some(b'{') => self.parse_object(),
-            Some(b'[') => self.parse_array(),
+            Some(b'{') | Some(b'[') => {
+                if self.depth >= MAX_DEPTH {
+                    return Err(format!("nesting deeper than {MAX_DEPTH} levels"));
+                }
+                self.depth += 1;
+                let value = if self.peek() == Some(b'{') {
+                    self.parse_object()
+                } else {
+                    self.parse_array()
+                };
+                self.depth -= 1;
+                value
+            }
             Some(b'"') => Ok(Json::Str(self.parse_string()?)),
             Some(b't') => self.parse_literal("true", Json::Bool(true)),
             Some(b'f') => self.parse_literal("false", Json::Bool(false)),
@@ -247,13 +266,25 @@ impl Parser<'_> {
                     }
                 }
                 _ => {
-                    // Copy one UTF-8 character verbatim.
-                    let rest = &self.bytes[self.pos..];
-                    let s = std::str::from_utf8(rest)
-                        .map_err(|_| format!("invalid UTF-8 at byte {}", self.pos))?;
-                    let ch = s.chars().next().ok_or("unterminated string")?;
-                    out.push(ch);
-                    self.pos += ch.len_utf8();
+                    // Copy the whole run up to the next quote or escape
+                    // in one slice. The input is a `&str`, so it is
+                    // already valid UTF-8 and the run boundaries (ASCII
+                    // `"` and `\`) never split a character. Validating
+                    // the remaining input per character instead made
+                    // parsing quadratic: a 5 MB string pinned a core
+                    // for over a minute.
+                    let start = self.pos;
+                    while self.pos < self.bytes.len()
+                        && !matches!(self.bytes[self.pos], b'"' | b'\\')
+                    {
+                        self.pos += 1;
+                    }
+                    // SAFETY of the unwrap: `start..self.pos` lies
+                    // inside the original `&str` on char boundaries.
+                    out.push_str(
+                        std::str::from_utf8(&self.bytes[start..self.pos])
+                            .map_err(|_| format!("invalid UTF-8 at byte {start}"))?,
+                    );
                 }
             }
         }
@@ -356,6 +387,35 @@ mod tests {
             v.to_string_compact(),
             "{\"s\":\"a\\nbé😀\",\"n\":-1500,\"a\":[true,null],\"o\":{}}"
         );
+    }
+
+    #[test]
+    fn parses_a_multi_megabyte_string() {
+        // Regression: parse_string re-validated the remaining input
+        // per character, so a string this size pinned a CPU core for
+        // minutes (the 452%-CPU laptop report). It must stay linear;
+        // the generous bound only fails on a quadratic relapse.
+        let big = "a".repeat(5_000_000);
+        let text = format!("{{\"x\":\"{big}\"}}");
+        let start = std::time::Instant::now();
+        let v = parse(&text).expect("parses");
+        assert_eq!(
+            v.get("x").and_then(Json::as_str).map(str::len),
+            Some(5_000_000)
+        );
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "5 MB string took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn rejects_nesting_past_the_depth_cap() {
+        let deep = "[".repeat(MAX_DEPTH + 10);
+        assert!(parse(&deep).is_err());
+        let ok = format!("{}1{}", "[".repeat(64), "]".repeat(64));
+        assert!(parse(&ok).is_ok());
     }
 
     #[test]
