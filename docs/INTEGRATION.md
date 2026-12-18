@@ -212,7 +212,7 @@ After I confirm, do exactly this, in order:
 6. Tell me to restart active Hermes sessions, then verify with me: bare `/agent` lists the Forge agents, and one Forge command (for example `/forge-plan`) answers. Report what you changed, the backup path, and anything that failed, exactly as it happened. Do not claim success you have not verified.
 ```
 
-The manual equivalent, if you would rather run each step yourself: install Forge Anything as a Hermes plugin from this repository:
+If you would rather run each step yourself instead of pasting the prompt, the manual path is below. Note the install command alone will be blocked by the security scan; the scan workaround under it is part of the path, not optional. Install Forge Anything as a Hermes plugin from this repository:
 
 ```bash
 hermes plugins install galyarderlabs/forge-anything --enable
