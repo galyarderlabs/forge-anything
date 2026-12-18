@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.21.3] - 2026-12-18
+
+### Added
+
+- **Hermes copy-paste setup.** Hermes' install-time security scan blocks the plain plugin install for this repository (false positives on skill text), and Forge Anything is deliberately not in the official Hermes plugin catalog. The supported path is now one prompt block, prominent in the README and docs/INTEGRATION.md, that users paste into their own Hermes agent: it reads the raw docs, explains why the install is blocked and what Forge gives Hermes (skills, agents via `/agent`, slash commands, hooks), asks explicit confirmation before changing any config, then installs with the scan workaround and the gateway-injection grant and verifies. New `forge-anything hermes-setup-prompt` prints the same text.
+
 ## [4.21.2] - 2026-12-18
 
 ### Changed
