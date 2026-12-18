@@ -135,14 +135,16 @@ pub(crate) fn record(
         ],
     )
     .map_err(|e| format!("cannot record session event: {e}"))?;
-    // Prune in batches: checking the rowid of the row just written
-    // is free, and deleting ~100 rows every 100 inserts keeps the
-    // store bounded without a count scan per call.
-    let rowid = conn.last_insert_rowid();
-    if rowid % 100 == 0 && rowid > MAX_RECORDS {
+    // Prune in batches every 1000 inserts, keeping the newest
+    // MAX_RECORDS rows by actual row order (rowids go sparse after
+    // deletes, so arithmetic on the last rowid would drift).
+    if conn.last_insert_rowid() % 1000 == 0 {
         let _ = conn.execute(
-            "DELETE FROM session_records WHERE rowid <= ?1",
-            params![rowid - MAX_RECORDS],
+            "DELETE FROM session_records WHERE rowid <= (
+               SELECT rowid FROM session_records
+               ORDER BY rowid DESC LIMIT 1 OFFSET ?1
+             )",
+            params![MAX_RECORDS],
         );
     }
     Ok(())

@@ -135,14 +135,16 @@ pub fn serve_http(
         match listener.accept() {
             Ok((mut stream, _addr)) => {
                 accept_backoff = std::time::Duration::from_millis(10);
-                if active.load(std::sync::atomic::Ordering::SeqCst) >= MAX_CONNECTIONS {
+                // Claim the slot atomically first; a load-then-add
+                // check would let a burst overshoot the cap.
+                if active.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                     let _ = write_response(
                         &mut stream,
                         &Response::json(503, json_error("too many connections")),
                     );
                     continue;
                 }
-                active.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let server = Arc::clone(&server);
                 let oauth = Arc::clone(&oauth);
                 let token = token.clone();

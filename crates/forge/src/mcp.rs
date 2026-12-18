@@ -7341,7 +7341,10 @@ fn blender_socket_call(
                 // Only attempt a parse once the reply can be a
                 // complete object; parsing the growing buffer after
                 // every chunk is quadratic on a large scene reply.
-                if buf.iter().rev().find(|b| !b.is_ascii_whitespace()) == Some(&b'}') {
+                if matches!(
+                    buf.iter().rev().find(|b| !b.is_ascii_whitespace()),
+                    Some(b'}') | Some(b']')
+                ) {
                     if let Ok(text) = std::str::from_utf8(&buf) {
                         if json::parse(text).is_ok() {
                             return Ok(text.to_string());
@@ -7936,12 +7939,23 @@ fn collect_glob_capped(
             return;
         }
         let name = entry.file_name();
-        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        // `file_type` does not follow symlinks: a symlinked
+        // directory is never descended into, so a symlink cycle
+        // cannot recurse. Skip such entries outright rather than
+        // listing them as files grep would try to read as text.
+        let file_type = entry.file_type().ok();
+        if file_type.is_some_and(|t| t.is_symlink()) && entry.path().is_dir() {
+            continue;
+        }
+        let is_dir = file_type.map(|t| t.is_dir()).unwrap_or(false);
         if is_dir {
             if name == ".git" || name == "target" || name == "node_modules" {
                 continue;
             }
             collect_glob_capped(&entry.path(), base, pattern, out, visited);
+            if *visited > MAX_GLOB_ENTRIES {
+                return;
+            }
             continue;
         }
         let rel = entry
@@ -11306,10 +11320,7 @@ mod tests {
         let mut out = Vec::new();
         collect_glob(&dir, &dir, "**/*", &mut out);
         let _ = fs::remove_dir_all(&dir);
-        // The symlink itself may be listed, but the walk must not
-        // descend through it (no sub/loop/sub/... entries).
-        assert!(out.contains(&"sub/file.txt".to_string()), "{out:?}");
-        assert!(out.iter().all(|p| !p.starts_with("sub/loop/")), "{out:?}");
+        assert_eq!(out, vec!["sub/file.txt".to_string()]);
     }
 
     #[test]
