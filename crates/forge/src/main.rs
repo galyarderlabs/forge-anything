@@ -60,6 +60,7 @@ mod company;
 mod config;
 mod delegate;
 mod deploy;
+mod hermes_setup;
 mod http;
 mod js_inspect;
 mod json;
@@ -132,6 +133,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         // password for sudo's prompt; not in the help list.
         "askpass" => run_askpass(),
         "upgrade" => upgrade::run(&rest),
+        "hermes-setup-prompt" => hermes_setup::run(&rest),
         "smoke" => run_script_command(&command, &rest),
         "verify" => verify::run(&rest),
         _ => {
@@ -333,7 +335,7 @@ fn help_text() -> String {
          \x20 stop      Stop the deployed MCP server and tunnel\n\
          \x20 restart   Restart the deployed MCP server and tunnel\n\
          \x20 status    Show whether the deployed services run and answer\n\
-         \x20 upgrade   Upgrade the binary and the harness plugins\n\
+         \x20 upgrade   Upgrade the binary and the harness plugins\n         \x20 hermes-setup-prompt  Print the copy-paste Hermes install prompt\n\
          \x20 smoke     Run system integrity checks\n\
          \x20 verify    Run the phase 3 verification end to end\n\
          \x20 version   Show current Forge Anything version\n\
