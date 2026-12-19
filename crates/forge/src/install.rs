@@ -157,8 +157,10 @@ fn write_bundle(target: &Path, files: &[(&str, &[u8])]) -> Result<usize, String>
         fs::remove_dir_all(target)
             .map_err(|e| format!("cannot replace '{}': {e}", target.display()))?;
     }
-    fs::rename(&staging, target)
-        .map_err(|e| format!("cannot install to '{}': {e}", target.display()))?;
+    fs::rename(&staging, target).map_err(|e| {
+        let _ = fs::remove_dir_all(&staging);
+        format!("cannot install to '{}': {e}", target.display())
+    })?;
     Ok(count)
 }
 
