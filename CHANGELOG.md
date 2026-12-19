@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.21.5] - 2026-12-19
+
+### Fixed
+
+- **Shell commands containing `)` no longer pin a CPU core forever.** The sudo rewrite scanned each word until a delimiter, and `)` was a delimiter the outer loop never consumed, so any command with an unquoted closing paren — `echo $(date)`, a subshell, `for ...; do echo $(basename $t); done` — looped forever allocating an empty word, one thread at 100% CPU per such call, and the call never returned. The closing paren is now consumed as a word terminator. The next-word peek after a `sudo` also scans in place instead of collecting the rest of the command.
+
 ## [4.21.4] - 2026-12-19
 
 ### Removed
