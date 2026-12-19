@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+# Forge /desktop GNOME Wayland helper: xdg-desktop-portal
+# RemoteDesktop + ScreenCast session. Approving the portal dialog on
+# the machine grants capture (PipeWire) and input (Notify*). Frames
+# land as JPEG in the frame file (atomic rename); input events arrive
+# as JSON lines on stdin. Status lines go to the status file.
+import json, os, shutil, subprocess, sys, threading, time
+
+FRAME, STATUS, TOKEN_FILE = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def status(msg):
+    try:
+        with open(STATUS, "w") as f:
+            f.write(msg + "\n")
+    except OSError:
+        pass
+
+try:
+    import gi
+    gi.require_version("Gio", "2.0")
+    gi.require_version("GLib", "2.0")
+    from gi.repository import Gio, GLib
+except Exception as e:
+    status("error: python3-gi (PyGObject) is not installed: %s" % e)
+    sys.exit(2)
+
+if not shutil.which("gst-launch-1.0"):
+    status("error: gst-launch-1.0 is not installed (gstreamer, with pipewiresrc)")
+    sys.exit(2)
+
+BUS = "org.freedesktop.portal.Desktop"
+PATH = "/org/freedesktop/portal/desktop"
+conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+sender = conn.get_unique_name()[1:].replace(".", "_")
+counter = [0]
+
+def token():
+    counter[0] += 1
+    return "forge%d_%d" % (os.getpid(), counter[0])
+
+def request(iface, method, params, timeout=30):
+    """Call a portal method that answers via a Request Response signal."""
+    tok = token()
+    req_path = "/org/freedesktop/portal/desktop/request/%s/%s" % (sender, tok)
+    result = {}
+    loop = GLib.MainLoop()
+    def on_response(_c, _s, _p, _i, _sig, args):
+        result["code"], result["results"] = args.unpack()
+        loop.quit()
+    sub = conn.signal_subscribe(BUS, "org.freedesktop.portal.Request",
+                                "Response", req_path, None,
+                                Gio.DBusSignalFlags.NONE, on_response)
+    # handle_token must be the last options dict; callers pass it in.
+    try:
+        conn.call_sync(BUS, PATH, iface, method, params, None,
+                       Gio.DBusCallFlags.NONE, -1, None)
+    except GLib.Error as e:
+        conn.signal_unsubscribe(sub)
+        raise RuntimeError("%s.%s failed: %s" % (iface, method, e.message))
+    GLib.timeout_add_seconds(timeout, lambda: (loop.quit(), False)[1])
+    loop.run()
+    conn.signal_unsubscribe(sub)
+    if "code" not in result:
+        raise RuntimeError("%s timed out waiting for the portal dialog" % method)
+    if result["code"] != 0:
+        raise RuntimeError("portal request was denied or cancelled (code %d)" % result["code"])
+    return result["results"]
+
+def opts(extra=None):
+    o = {"handle_token": GLib.Variant("s", token())}
+    if extra:
+        o.update(extra)
+    return o
+
+def main():
+    restore = ""
+    try:
+        with open(TOKEN_FILE) as f:
+            restore = f.read().strip()
+    except OSError:
+        pass
+    status("starting: asking xdg-desktop-portal for a remote desktop session")
+    create_opts = opts({"session_handle_token": GLib.Variant("s", token())})
+    res = request("org.freedesktop.portal.RemoteDesktop", "CreateSession",
+                  GLib.Variant("(a{sv})", (create_opts,)))
+    session = res["session_handle"]
+    dev_opts = {"types": GLib.Variant("u", 3),  # keyboard | pointer
+                "persist_mode": GLib.Variant("u", 2)}
+    if restore:
+        dev_opts["restore_token"] = GLib.Variant("s", restore)
+    request("org.freedesktop.portal.RemoteDesktop", "SelectDevices",
+            GLib.Variant("(oa{sv})", (session, opts(dev_opts))))
+    src_opts = {"types": GLib.Variant("u", 1),  # monitor
+                "multiple": GLib.Variant("b", False),
+                "cursor_mode": GLib.Variant("u", 2),  # embedded
+                "persist_mode": GLib.Variant("u", 2)}
+    if restore:
+        src_opts["restore_token"] = GLib.Variant("s", restore)
+    request("org.freedesktop.portal.ScreenCast", "SelectSources",
+            GLib.Variant("(oa{sv})", (session, opts(src_opts))))
+    status("waiting: approve the screen sharing dialog on this machine")
+    res = request("org.freedesktop.portal.RemoteDesktop", "Start",
+                  GLib.Variant("(osa{sv})", (session, "", opts())), timeout=300)
+    streams = res.get("streams") or []
+    if not streams:
+        raise RuntimeError("portal granted no screen stream")
+    node_id = streams[0][0]
+    new_token = res.get("restore_token") or ""
+    if new_token:
+        fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.write(fd, new_token.encode())
+        os.close(fd)
+    reply, fd_list = conn.call_with_unix_fd_list_sync(
+        BUS, PATH, "org.freedesktop.portal.ScreenCast", "OpenPipeWireRemote",
+        GLib.Variant("(oa{sv})", (session, {})), GLib.VariantType("(h)"),
+        Gio.DBusCallFlags.NONE, -1, None, None)
+    pw_fd = fd_list.get(reply.unpack()[0])
+    gst = subprocess.Popen(
+        ["gst-launch-1.0", "-q",
+         "pipewiresrc", "fd=%d" % pw_fd, "path=%d" % node_id,
+         "!", "videorate", "!", "video/x-raw,framerate=10/1",
+         "!", "videoconvert", "!", "jpegenc", "quality=70",
+         "!", "fdsink", "fd=1"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(pw_fd,))
+    threading.Thread(target=frame_pump, args=(gst,), daemon=True).start()
+    status("ready: portal session live")
+    for line in sys.stdin:
+        try:
+            handle_input(session, node_id, json.loads(line))
+        except Exception as e:
+            status("ready: input error: %s" % e)
+
+def frame_pump(gst):
+    buf = b""
+    while True:
+        chunk = gst.stdout.read(65536)
+        if not chunk:
+            status("error: PipeWire frame stream ended")
+            os._exit(3)
+        buf += chunk
+        while True:
+            start = buf.find(b"\xff\xd8")
+            end = buf.find(b"\xff\xd9", start + 2) if start >= 0 else -1
+            if start < 0 or end < 0:
+                if len(buf) > 8 * 1024 * 1024:
+                    buf = b""
+                break
+            frame = buf[start:end + 2]
+            buf = buf[end + 2:]
+            tmp = FRAME + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(frame)
+            os.replace(tmp, FRAME)
+
+KEYSYMS = {"Return": 0xff0d, "Escape": 0xff1b, "BackSpace": 0xff08,
+           "Tab": 0xff09, "Delete": 0xffff, "space": 0x20, "Up": 0xff52,
+           "Down": 0xff54, "Left": 0xff51, "Right": 0xff53,
+           "Home": 0xff50, "End": 0xff57, "Prior": 0xff55, "Next": 0xff56}
+MODS = {"ctrl": 0xffe3, "alt": 0xffe9, "shift": 0xffe1, "super": 0xffeb}
+BUTTONS = {0: 0x110, 1: 0x112, 2: 0x111}  # left, middle, right (evdev)
+
+def notify(method, params):
+    conn.call_sync(BUS, PATH, "org.freedesktop.portal.RemoteDesktop",
+                   method, params, None, Gio.DBusCallFlags.NONE, 2000, None)
+
+def keysym(name):
+    if name in KEYSYMS:
+        return KEYSYMS[name]
+    if len(name) == 1:
+        return ord(name)
+    if name.startswith("F") and name[1:].isdigit():
+        return 0xffbd + int(name[1:])
+    return 0
+
+def send_key(session, sym, state):
+    if sym:
+        notify("NotifyKeyboardKeysym",
+               GLib.Variant("(oa{sv}iu)", (session, {}, sym, state)))
+
+def handle_input(session, node_id, ev):
+    kind = ev.get("type")
+    x, y = float(ev.get("x", 0)), float(ev.get("y", 0))
+    if kind in ("move", "click", "scroll"):
+        notify("NotifyPointerMotionAbsolute",
+               GLib.Variant("(oa{sv}udd)", (session, {}, node_id, x, y)))
+    if kind == "click":
+        btn = BUTTONS.get(int(ev.get("button", 0)), 0x110)
+        for state in (1, 0):
+            notify("NotifyPointerButton",
+                   GLib.Variant("(oa{sv}iu)", (session, {}, btn, state)))
+    elif kind == "scroll":
+        notify("NotifyPointerAxisDiscrete",
+               GLib.Variant("(oa{sv}ui)", (session, {}, 0, int(ev.get("dy", 1)))))
+    elif kind == "key":
+        parts = str(ev.get("key", "")).split("+")
+        mods = [MODS[p] for p in parts[:-1] if p in MODS]
+        for m in mods:
+            send_key(session, m, 1)
+        send_key(session, keysym(parts[-1]), 1)
+        send_key(session, keysym(parts[-1]), 0)
+        for m in reversed(mods):
+            send_key(session, m, 0)
+    elif kind == "type":
+        for ch in str(ev.get("text", "")):
+            sym = ord(ch) if ord(ch) <= 0xff else 0x01000000 + ord(ch)
+            send_key(session, sym, 1)
+            send_key(session, sym, 0)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        status("error: %s" % e)
+        sys.exit(1)

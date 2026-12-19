@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **`/desktop` on GNOME Wayland, through the xdg-desktop-portal.** GNOME blocks screen capture and synthetic input for other apps, so `/desktop` there now opens a portal RemoteDesktop + ScreenCast session: approve the screen-sharing dialog on the machine once and the desktop goes live in the browser, frames over PipeWire, mouse/keyboard through the portal Notify methods. A restore token is persisted (0600) so later sessions can skip the dialog where supported. Needs `python3-gi` and `gst-launch-1.0` with `pipewiresrc` on the machine; missing pieces and a denied dialog answer with a clear message in the viewer instead of a black screen.
+
 ## [4.22.0] - 2026-12-19
 
 ### Added

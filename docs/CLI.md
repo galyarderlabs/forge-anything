@@ -512,9 +512,17 @@ Platform notes:
   ImageMagick `import`, or `ffmpeg`; input via `xdotool`. Install
   what is missing, for example `sudo apt install scrot xdotool`.
 - Linux Wayland: `grim` (wlroots) or `spectacle` (KDE) capture,
-  `ydotool` input. GNOME Wayland blocks capture and synthetic
-  input for other apps, so `/desktop` answers with that message
-  instead of a black screen; use an X11 session there.
+  `ydotool` input. GNOME Wayland goes through the
+  xdg-desktop-portal ScreenCast + RemoteDesktop interfaces: open
+  `/desktop`, log in, then approve the screen-sharing dialog that
+  appears on the machine; the desktop goes live and mouse/keyboard
+  work through the portal. A restore token is saved
+  (`~/forge-anything/desktop-portal.token`, mode 0600) so later
+  sessions can skip the dialog where the portal supports it.
+  Needs `python3-gi` (PyGObject) and `gst-launch-1.0` with
+  `pipewiresrc` on the machine, for example
+  `sudo apt install python3-gi gstreamer1.0-tools gstreamer1.0-pipewire`
+  or `sudo pacman -S python-gobject gst-plugin-pipewire`.
 - Windows: nothing extra; capture and input run through
   PowerShell.
 - macOS: capture is built in; mouse control needs `cliclick`
