@@ -30,7 +30,11 @@ if not shutil.which("gst-launch-1.0"):
 
 BUS = "org.freedesktop.portal.Desktop"
 PATH = "/org/freedesktop/portal/desktop"
-conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+try:
+    conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+except Exception as e:
+    status("error: no D-Bus session bus (is Forge running inside the desktop session?): %s" % e)
+    sys.exit(2)
 sender = conn.get_unique_name()[1:].replace(".", "_")
 counter = [0]
 

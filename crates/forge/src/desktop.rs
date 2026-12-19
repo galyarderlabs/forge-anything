@@ -1144,15 +1144,18 @@ fn ensure_portal(state: &DesktopState) -> Result<String, String> {
 
 fn portal_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String> {
     let status = ensure_portal(state)?;
+    if let Some(err) = status.strip_prefix("error:") {
+        // Error first: a leftover frame must not mask a dead helper
+        // as a frozen-but-live desktop.
+        return Err(format!("GNOME portal: {}", err.trim()));
+    }
     let (frame_path, _, _) = portal_paths();
     if let Ok(bytes) = std::fs::read(&frame_path) {
         if bytes.len() > 2 && bytes[0] == 0xff && bytes[1] == 0xd8 {
             return Ok((bytes, "image/jpeg"));
         }
     }
-    if let Some(err) = status.strip_prefix("error:") {
-        Err(format!("GNOME portal: {}", err.trim()))
-    } else if status.starts_with("waiting") {
+    if status.starts_with("waiting") {
         Err("waiting for approval: approve the screen sharing dialog on this machine, then this page goes live".to_string())
     } else {
         Err(
