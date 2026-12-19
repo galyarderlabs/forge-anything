@@ -462,6 +462,16 @@ pub fn ensure_workdir(forge_home: &Path, bundle: Option<&Path>) {
     }
 }
 
+/// Embedded bundle files under `prefix`, as (path relative to the
+/// prefix, bytes). Lets a CLI command install a bundled plugin
+/// folder (the Mistral Vibe bundle) with no checkout on disk.
+pub fn embedded_files(prefix: &str) -> Vec<(&'static str, &'static [u8])> {
+    embedded::EMBEDDED
+        .iter()
+        .filter_map(|(rel, bytes)| rel.strip_prefix(prefix).map(|rest| (rest, *bytes)))
+        .collect()
+}
+
 pub fn user_agents_root() -> PathBuf {
     if let Some(home) = home_dir() {
         return home.join(".agents");

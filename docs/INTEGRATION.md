@@ -268,11 +268,17 @@ Vibe reads plugins from `~/.vibe/plugins/<name>/` (Agent Plugins 1.0 format; plu
 Install, step by step:
 
 1. Install the CLI if you have not: `curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh`, then check `forge-anything --version`.
-2. Get the bundle: `git clone https://github.com/galyarderlabs/forge-anything.git`, then copy the bundle into Vibe's plugin folder: `mkdir -p ~/.vibe/plugins && cp -r forge-anything/.vibe-plugin/forge-anything ~/.vibe/plugins/`.
+2. Install the plugin with the CLI — the bundle is built into the binary, no clone needed:
+
+   ```bash
+   forge-anything install vibe
+   ```
+
+   That writes the bundle to `~/.vibe/plugins/forge-anything` (or `$VIBE_HOME/plugins/forge-anything`) and prints the next steps. Re-running it replaces the installed copy with the binary's version.
 3. Start a new Vibe session, or run `/reload-plugins` in a running one.
 4. Verify: run `/plugins` and check `forge-anything` is listed, run a skill with `/forge-anything:using-forge-anything`, and check `/mcp` shows the `forge-anything` server. Subagents appear as `forge-anything:<agent>`, for example `forge-anything:software-engineer`.
 
-To update, pull the repo and copy the bundle again, then `/reload-plugins`. If a `forge-anything` MCP server already exists in your Vibe `config.toml`, Vibe disables the plugin's server and warns — remove one of the two. Maintainers regenerate the bundle with `python3 scripts/sync-vibe-plugin.py` after changing skills or agents; `--check` fails on drift.
+To update, upgrade the CLI and run `forge-anything install vibe` again, then `/reload-plugins`. If a `forge-anything` MCP server already exists in your Vibe `config.toml`, Vibe disables the plugin's server and warns — remove one of the two. Maintainers regenerate the bundle with `python3 scripts/sync-vibe-plugin.py` after changing skills or agents; `--check` fails on drift.
 
 ## Update
 

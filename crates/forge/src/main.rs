@@ -16,6 +16,7 @@
 //! stop      Stop the deployed MCP server and tunnel
 //! restart   Restart the deployed MCP server and tunnel
 //! status    Show whether the deployed services run and answer
+//! install   Install the plugin for a harness (vibe)
 //! upgrade   Upgrade the installed binary and the harness plugins
 //! smoke     Run system integrity checks
 //! verify    Run the QUICK_START phase 3 verification end to end
@@ -49,8 +50,9 @@
 //! With `--http` it runs the phase 4 checks over HTTP instead: the
 //! server starts on 127.0.0.1 with an ephemeral port and a generated
 //! token, and is stopped when done.
-//! Installation is via each harness's native plugin manifest, not through
-//! this CLI.
+//! Installation is via each harness's native plugin manifest; the one
+//! exception is `install vibe`, because Mistral Vibe has no install
+//! command of its own, so the CLI writes its bundled plugin folder.
 //!
 //! The version comes from the source checkout's `package.json`, falling
 //! back to the crate version.
@@ -62,6 +64,7 @@ mod delegate;
 mod deploy;
 mod desktop;
 mod http;
+mod install;
 mod js_inspect;
 mod json;
 mod lifecycle;
@@ -121,6 +124,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "deploy" => Ok(deploy::run(&rest)),
         "mcp-key" => deploy::run_key(&rest),
         "desktop-key" => desktop::run_key_cli(&rest),
+        "install" => install::run(&rest),
         "config" => config::run(&rest),
         "memory" => memory::run(&rest),
         "session-search" => run_session_search(&rest),
@@ -335,6 +339,7 @@ fn help_text() -> String {
          \x20 stop      Stop the deployed MCP server and tunnel\n\
          \x20 restart   Restart the deployed MCP server and tunnel\n\
          \x20 status    Show whether the deployed services run and answer\n\
+         \x20 install   Install the plugin for a harness (vibe)\n\
          \x20 upgrade   Upgrade the binary and the harness plugins\n\
          \x20 smoke     Run system integrity checks\n\
          \x20 verify    Run the phase 3 verification end to end\n\
@@ -347,6 +352,7 @@ fn help_text() -> String {
          \x20 forge-anything mcp\n\
          \x20 forge-anything deploy --domain mcp.example.com\n\
          \x20 forge-anything config set image-api-key <key>\n\
+         \x20 forge-anything install vibe\n\
          \x20 forge-anything start\n\
          \x20 forge-anything status\n\
          \x20 forge-anything smoke\n\

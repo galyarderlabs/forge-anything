@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **`forge-anything install vibe`.** Mistral Vibe has no plugin install command of its own, so the CLI now installs the bundled Vibe plugin itself: the bundle is built into the binary and `install vibe` writes it to `~/.vibe/plugins/forge-anything` (or `$VIBE_HOME/plugins/forge-anything`), replacing any previous install and printing the `/reload-plugins` next steps. No repo clone, no manual copy.
+
 ## [4.24.0] - 2026-12-19
 
 ### Added
