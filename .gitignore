@@ -62,3 +62,4 @@ local_cache/
 
 # Rust build output
 target/
+__pycache__/
