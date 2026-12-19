@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.22.0] - 2026-12-19
+
+### Added
+
+- **`/desktop`: this machine's desktop, live in a browser, on the same domain as `/mcp`.** Forge on a VPS (Xfce/X11), Windows, or macOS serves its desktop at `/desktop` through the tunnel that already exists: open it, enter the desktop key, and the real desktop appears full-screen with mouse, scroll, and keyboard control. The desktop key is separate from the MCP bearer token (agents vs human; revoke either without breaking the other) and is managed with the new `forge-anything desktop-key generate|set|status|revoke`. No key configured means the endpoint is disabled entirely. Linux X11 captures via scrot/ImageMagick/ffmpeg and inputs via xdotool; Wayland via grim/spectacle + ydotool; GNOME Wayland, which blocks both, answers with a clear message instead of a black screen. Windows runs through PowerShell, macOS through screencapture (+ cliclick for the mouse). Logins are rate-limited, the session cookie is HttpOnly + SameSite=Strict, and logins/logouts/input are audit-logged.
+
 ## [4.21.5] - 2026-12-19
 
 ### Fixed

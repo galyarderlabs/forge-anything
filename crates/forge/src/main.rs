@@ -60,6 +60,7 @@ mod company;
 mod config;
 mod delegate;
 mod deploy;
+mod desktop;
 mod http;
 mod js_inspect;
 mod json;
@@ -119,6 +120,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "mcp" => Ok(mcp::run(&rest)),
         "deploy" => Ok(deploy::run(&rest)),
         "mcp-key" => deploy::run_key(&rest),
+        "desktop-key" => desktop::run_key_cli(&rest),
         "config" => config::run(&rest),
         "memory" => memory::run(&rest),
         "session-search" => run_session_search(&rest),

@@ -15,6 +15,7 @@ forge-anything <command> [options]
 | `mcp` | Run the Forge Anything MCP server |
 | `deploy` | Put the MCP server on the internet |
 | `mcp-key` | Show, create, rotate, or delete the MCP bearer token |
+| `desktop-key` | Generate, set, or revoke the key for `/desktop` |
 | `config` | Store settings once (image/video/web keys, update-scripts, sudo-password) |
 | `memory` | Add, patch, or remove one curated memory entry; render the snapshot; reflect a source |
 | `session-search` | Search persisted session records (SQLite FTS5) |
@@ -468,6 +469,66 @@ forge-anything mcp-key create
 forge-anything mcp-key rotate
 forge-anything mcp-key delete
 ```
+
+## desktop-key
+
+The key for `/desktop`: this machine's own desktop, live in a
+browser, on the same domain as `/mcp`. Forge on a VPS (Xfce/X11 is
+the common case), a Windows box, or a Mac serves the desktop at
+`https://<your-forge-domain>/desktop` through the tunnel that
+already exists. No second domain, no extra service.
+
+The desktop key is separate from the MCP bearer token on purpose:
+the token is for agents, the desktop key is for you, and either can
+be revoked without breaking the other. With no desktop key
+configured, `/desktop` is disabled entirely (404) — never open.
+
+```text
+forge-anything desktop-key <generate|set|status|revoke>
+```
+
+| Action | What it does |
+| --- | --- |
+| `generate` | Create a new key, print it once, save it (run again to rotate) |
+| `set <key>` | Save your own key, at least 16 characters (`-` reads stdin) |
+| `status` | Show whether `/desktop` is enabled; never prints the key |
+| `revoke` | Remove the key; `/desktop` turns off immediately |
+
+Step by step, on the machine whose desktop you want to see:
+
+```bash
+forge-anything desktop-key generate
+forge-anything desktop-key status
+```
+
+Then open `https://<your-forge-domain>/desktop`, enter the key,
+and the desktop appears full-screen in the browser: mouse move,
+click (left/middle/right), scroll, and typing all go to the real
+desktop. Log out from the top bar when done.
+
+Platform notes:
+
+- Linux X11 (Xfce, KDE/X11, Cinnamon, MATE): capture via `scrot`,
+  ImageMagick `import`, or `ffmpeg`; input via `xdotool`. Install
+  what is missing, for example `sudo apt install scrot xdotool`.
+- Linux Wayland: `grim` (wlroots) or `spectacle` (KDE) capture,
+  `ydotool` input. GNOME Wayland blocks capture and synthetic
+  input for other apps, so `/desktop` answers with that message
+  instead of a black screen; use an X11 session there.
+- Windows: nothing extra; capture and input run through
+  PowerShell.
+- macOS: capture is built in; mouse control needs `cliclick`
+  (`brew install cliclick`), typing and keys work without it.
+  Grant Screen Recording (and Accessibility for input) to the
+  terminal/service running Forge.
+
+Security: the tunnel domain is internet-reachable, so the key is
+compared in constant time, failed logins are rate-limited, the
+session cookie is HttpOnly + SameSite=Strict and expires, and
+logins, logouts, and input are audit-logged to
+`~/forge-anything/logs/desktop.log`. For a harder front door, put
+Cloudflare Access in front of the `/desktop` path as well.
+
 
 ## memory
 
