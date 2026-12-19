@@ -91,7 +91,20 @@ def parse_agent(path: Path) -> tuple[str, str, str]:
                 description = m.group(1).strip().strip('"')
     if not description:
         description = f"Forge Anything agent: {name}."
-    return name, description[:300], body
+    # Vibe caps subagent descriptions at 300 characters. Keep the
+    # "Use when ..." trigger sentence (agent selection reads it) and
+    # truncate the lead at a word boundary instead of mid-word.
+    if len(description) > 300:
+        trigger = ""
+        m = re.search(r"\bUse (?:when|for|to)\b.*$", description)
+        if m and len(m.group(0)) < 280:
+            trigger = " " + m.group(0).strip()
+        lead = description[: 300 - len(trigger)]
+        lead = lead[: lead.rfind(" ")].rstrip(" ,;:")
+        if not lead.endswith("."):
+            lead += "."
+        description = lead + trigger
+    return name, description, body
 
 
 def toml_string(value: str) -> str:
