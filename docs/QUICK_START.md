@@ -212,9 +212,12 @@ copilot plugin install forge-anything@forge-anything-marketplace
 
 ### Hermes
 
-```bash
-hermes plugins install galyarderlabs/forge-anything --enable
-```
+Hermes' install-time security scan blocks the plain plugin install
+for this repository, and Forge Anything is deliberately not in the
+official Hermes plugin catalog. Use the copy-paste prompt in
+[INTEGRATION.md](INTEGRATION.md#hermes-agent): paste it into your own
+Hermes agent and it explains the block and the config changes, asks
+your confirmation, and only then installs.
 
 Restart any active Hermes sessions after installing.
 
