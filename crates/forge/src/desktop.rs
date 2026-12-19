@@ -302,6 +302,7 @@ pub fn handle(
                         audit(peer, &format!("input_{kind}"));
                         DesktopResponse::json(200, "{\"ok\":true}".to_string())
                     }
+                    Err(e) if e.starts_with("input event needs") => DesktopResponse::error(400, &e),
                     Err(e) => DesktopResponse::error(503, &e),
                 },
                 Err(e) => DesktopResponse::error(400, &format!("bad input event: {e}")),
@@ -451,19 +452,16 @@ fn capture_tool_name() -> Option<&'static str> {
     if cfg!(target_os = "windows") {
         return Some("powershell");
     }
-    for tool in [
+    [
         "grim",
         "scrot",
         "import",
         "ffmpeg",
         "spectacle",
         "gnome-screenshot",
-    ] {
-        if which(tool) {
-            return Some(tool);
-        }
-    }
-    None
+    ]
+    .into_iter()
+    .find(|&tool| which(tool))
 }
 
 fn input_tool_name() -> Option<&'static str> {
@@ -601,8 +599,9 @@ fn capture_frame() -> Result<(Vec<u8>, &'static str), String> {
             .output()
         {
             Ok(out) if out.status.success() => {
-                if let Ok(bytes) = std::fs::read(&out_path) {
-                    let _ = std::fs::remove_file(&out_path);
+                let read = std::fs::read(&out_path);
+                let _ = std::fs::remove_file(&out_path);
+                if let Ok(bytes) = read {
                     if !bytes.is_empty() {
                         return Ok((bytes, content_type));
                     }
@@ -637,23 +636,23 @@ fn apply_input(event: &Json) -> Result<&'static str, String> {
         .get("type")
         .and_then(|v| v.as_str())
         .ok_or("input event needs a 'type'")?;
-    let num = |name: &str| -> i64 {
+    let num = |name: &str| -> Result<i64, String> {
         match event.get(name) {
-            Some(Json::Num(n)) => *n as i64,
-            _ => 0,
+            Some(Json::Num(n)) => Ok(*n as i64),
+            _ => Err(format!("input event needs numeric '{name}'")),
         }
     };
     match kind {
         "move" => {
-            run_input(&Input::Move(num("x"), num("y")))?;
+            run_input(&Input::Move(num("x")?, num("y")?))?;
             Ok("move")
         }
         "click" => {
-            run_input(&Input::Click(num("x"), num("y"), num("button")))?;
+            run_input(&Input::Click(num("x")?, num("y")?, num("button")?))?;
             Ok("click")
         }
         "scroll" => {
-            run_input(&Input::Scroll(num("x"), num("y"), num("dy")))?;
+            run_input(&Input::Scroll(num("x")?, num("y")?, num("dy")?))?;
             Ok("scroll")
         }
         "key" => {

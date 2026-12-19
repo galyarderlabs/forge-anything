@@ -550,6 +550,7 @@ fn write_desktop_response(
         200 => "OK",
         401 => "Unauthorized",
         404 => "Not Found",
+        400 => "Bad Request",
         429 => "Too Many Requests",
         503 => "Service Unavailable",
         _ => "OK",
