@@ -17,6 +17,7 @@
 //! token endpoint. Every code exchange returns the bearer token
 //! itself.
 
+use crate::desktop::{self, DesktopState};
 use crate::json::{self, Json};
 use crate::mcp::Server;
 use crate::oauth::{self, OAuthState};
@@ -56,6 +57,8 @@ pub struct Request {
     pub host: Option<String>,
     pub forwarded_proto: Option<String>,
     pub content_type: Option<String>,
+    pub cookie: Option<String>,
+    pub peer: String,
     pub body: Vec<u8>,
 }
 
@@ -124,6 +127,7 @@ pub fn serve_http(
     let token = token.to_string();
     let public_url = public_url.map(|u| u.to_string());
     let oauth = Arc::new(OAuthState::new());
+    let desktop = Arc::new(DesktopState::new());
     let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // Accept errors (EMFILE when the process runs out of file
     // descriptors, ECONNABORTED under a connection flood) return
@@ -133,7 +137,7 @@ pub fn serve_http(
     let mut accept_backoff = std::time::Duration::from_millis(10);
     loop {
         match listener.accept() {
-            Ok((mut stream, _addr)) => {
+            Ok((mut stream, addr)) => {
                 accept_backoff = std::time::Duration::from_millis(10);
                 // Claim the slot atomically first; a load-then-add
                 // check would let a burst overshoot the cap.
@@ -147,11 +151,20 @@ pub fn serve_http(
                 }
                 let server = Arc::clone(&server);
                 let oauth = Arc::clone(&oauth);
+                let desktop = Arc::clone(&desktop);
                 let token = token.clone();
                 let public_url = public_url.clone();
                 let active = Arc::clone(&active);
                 std::thread::spawn(move || {
-                    handle_connection(server, oauth, stream, &token, public_url.as_deref());
+                    handle_connection(
+                        server,
+                        oauth,
+                        desktop,
+                        stream,
+                        addr,
+                        &token,
+                        public_url.as_deref(),
+                    );
                     active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 });
             }
@@ -171,18 +184,33 @@ pub fn serve_http(
 fn handle_connection(
     server: Arc<Server>,
     oauth: Arc<OAuthState>,
+    desktop: Arc<DesktopState>,
     mut stream: TcpStream,
+    addr: std::net::SocketAddr,
     token: &str,
     public_url: Option<&str>,
 ) {
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(120)));
-    let req = match read_request(&mut stream) {
+    let mut req = match read_request(&mut stream) {
         Ok(v) => v,
         Err(e) => {
             let _ = write_response(&mut stream, &Response::json(400, json_error(&e)));
             return;
         }
     };
+    req.peer = addr.ip().to_string();
+    if req.path == "/desktop" || req.path.starts_with("/desktop/") {
+        let res = desktop::handle(
+            &desktop,
+            &req.method,
+            &req.path,
+            req.cookie.as_deref(),
+            &req.peer,
+            &req.body,
+        );
+        let _ = write_desktop_response(&mut stream, &res);
+        return;
+    }
     let res = handle_request(&server, &oauth, &req, token, public_url);
     let _ = write_response(&mut stream, &res);
 }
@@ -433,6 +461,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
     let mut host: Option<String> = None;
     let mut forwarded_proto: Option<String> = None;
     let mut content_type: Option<String> = None;
+    let mut cookie: Option<String> = None;
     loop {
         read_header_line(&mut reader, &mut line)?;
         let trimmed = line.trim_end_matches(['\r', '\n']);
@@ -451,6 +480,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
                     forwarded_proto = Some(value.trim().to_string());
                 }
                 "content-type" => content_type = Some(value.trim().to_string()),
+                "cookie" => cookie = Some(value.trim().to_string()),
                 "transfer-encoding" if value.trim().eq_ignore_ascii_case("chunked") => {
                     return Err("chunked transfer encoding is not supported".to_string());
                 }
@@ -475,6 +505,8 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
         host,
         forwarded_proto,
         content_type,
+        cookie,
+        peer: String::new(),
         body,
     })
 }
@@ -507,6 +539,35 @@ fn write_response(stream: &mut TcpStream, res: &Response) -> std::io::Result<()>
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
     stream.write_all(res.body.as_bytes())?;
+    stream.flush()
+}
+
+fn write_desktop_response(
+    stream: &mut TcpStream,
+    res: &desktop::DesktopResponse,
+) -> std::io::Result<()> {
+    let reason = match res.status {
+        200 => "OK",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        400 => "Bad Request",
+        429 => "Too Many Requests",
+        503 => "Service Unavailable",
+        _ => "OK",
+    };
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        res.status,
+        reason,
+        res.content_type,
+        res.body.len()
+    );
+    for (name, value) in &res.headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(&res.body)?;
     stream.flush()
 }
 
@@ -548,6 +609,8 @@ mod tests {
             host: Some("127.0.0.1:8931".to_string()),
             forwarded_proto: None,
             content_type: None,
+            cookie: None,
+            peer: "127.0.0.1".to_string(),
             body: Vec::new(),
         }
     }

@@ -1,0 +1,1076 @@
+//! `/desktop`: the machine's own desktop, live in a browser.
+//!
+//! Forge installed on a VPS (Xfce/X11 is the common case), a Windows
+//! box, or a Mac serves its desktop at `/desktop` on the same HTTP
+//! server and domain as `/mcp` — through the Cloudflare Tunnel that
+//! already exists, no second domain. Opening it asks for the desktop
+//! key, a secret separate from the MCP bearer token: the MCP token is
+//! for agents, the desktop key is for the human, and either can be
+//! revoked without breaking the other. No desktop key configured
+//! means the endpoint is disabled entirely (404), never open.
+//!
+//! After login the browser polls `/desktop/frame` for JPEG/PNG frames
+//! and posts mouse/keyboard events to `/desktop/input`. Capture and
+//! input shell out to the platform's own tools, the same approach as
+//! the `desktop-screenshot` MCP tool:
+//!
+//! - Linux X11 (Xfce, KDE/X11, Cinnamon, MATE, ...): capture via
+//!   `import`/`scrot`/`ffmpeg -f x11grab`, input via `xdotool`.
+//! - Linux Wayland: capture via `grim` (wlroots) or `spectacle`
+//!   (KDE); input via `ydotool` when present. GNOME Wayland blocks
+//!   both capture and synthetic input for other apps, so there the
+//!   endpoint answers with a clear message instead of a black frame.
+//! - macOS: capture via `screencapture`, input via `cliclick` when
+//!   present, else AppleScript keystrokes for typing/keys.
+//! - Windows: capture and input via PowerShell (System.Drawing /
+//!   user32), no extra install.
+//!
+//! Security, because the tunnel domain is internet-reachable: the key
+//! is compared in constant time, login attempts are rate-limited,
+//! the session cookie is HttpOnly + SameSite=Strict, sessions expire,
+//! and every login (ok or failed), logout, and input batch is written
+//! to the audit log (`~/forge-anything/logs/desktop.log` and stderr).
+//! The key itself is never logged.
+
+use crate::config;
+use crate::json::{self, Json};
+use std::collections::HashMap;
+use std::io::Write;
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Session lifetime after a successful login.
+const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
+/// Failed logins allowed per peer inside the window before 429s.
+const MAX_LOGIN_FAILURES: usize = 10;
+const LOGIN_WINDOW: Duration = Duration::from_secs(5 * 60);
+
+/// Live desktop sessions and login-failure bookkeeping. One instance
+/// per HTTP server, shared across connection threads.
+pub struct DesktopState {
+    sessions: Mutex<HashMap<String, Instant>>,
+    failures: Mutex<HashMap<String, Vec<Instant>>>,
+}
+
+impl DesktopState {
+    pub fn new() -> Self {
+        DesktopState {
+            sessions: Mutex::new(HashMap::new()),
+            failures: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn create_session(&self) -> String {
+        let id = crate::token::random_hex(32);
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.retain(|_, expiry| *expiry > Instant::now());
+        sessions.insert(id.clone(), Instant::now() + SESSION_TTL);
+        id
+    }
+
+    fn session_valid(&self, id: &str) -> bool {
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        match sessions.get(id) {
+            Some(expiry) if *expiry > Instant::now() => true,
+            Some(_) => {
+                sessions.remove(id);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn drop_session(&self, id: &str) {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+    }
+
+    /// True when this peer has burned its login budget.
+    fn rate_limited(&self, peer: &str) -> bool {
+        let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        let list = failures.entry(peer.to_string()).or_default();
+        list.retain(|t| t.elapsed() < LOGIN_WINDOW);
+        list.len() >= MAX_LOGIN_FAILURES
+    }
+
+    fn record_failure(&self, peer: &str) {
+        let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        failures
+            .entry(peer.to_string())
+            .or_default()
+            .push(Instant::now());
+    }
+
+    fn clear_failures(&self, peer: &str) {
+        self.failures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(peer);
+    }
+}
+
+/// The configured desktop key (env beats saved config, like every
+/// setting), read fresh per request so `desktop-key rotate` and
+/// `revoke` apply without a server restart. Revoking also kills the
+/// endpoint for existing sessions on their next request, because
+/// every route re-checks that a key is configured.
+pub fn configured_key() -> Option<String> {
+    config::resolve(&None, config::DESKTOP_KEY_ENV, &config::load())
+        .filter(|k| !k.trim().is_empty())
+}
+
+/// Constant-time equality (length still leaks, contents do not).
+fn keys_equal(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// One audit line: stderr (service log) plus the workdir log file
+/// when a home directory exists. Never carries the key or typed text.
+pub fn audit(peer: &str, event: &str) {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let line = format!("desktop audit ts={secs} peer={peer} event={event}");
+    eprintln!("forge-anything {line}");
+    if let Some(home) = std::env::var_os("HOME") {
+        let dir = std::path::PathBuf::from(home).join("forge-anything/logs");
+        if std::fs::create_dir_all(&dir).is_ok() {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("desktop.log"))
+            {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    }
+}
+
+/// What one desktop route answered. `body` is bytes so frames ride
+/// the same path as HTML/JSON.
+pub struct DesktopResponse {
+    pub status: u16,
+    pub content_type: String,
+    pub body: Vec<u8>,
+    pub headers: Vec<(String, String)>,
+}
+
+impl DesktopResponse {
+    fn html(status: u16, body: String) -> Self {
+        DesktopResponse {
+            status,
+            content_type: "text/html; charset=utf-8".to_string(),
+            body: body.into_bytes(),
+            headers: vec![("Cache-Control".to_string(), "no-store".to_string())],
+        }
+    }
+
+    fn json(status: u16, body: String) -> Self {
+        DesktopResponse {
+            status,
+            content_type: "application/json".to_string(),
+            body: body.into_bytes(),
+            headers: vec![("Cache-Control".to_string(), "no-store".to_string())],
+        }
+    }
+
+    fn error(status: u16, message: &str) -> Self {
+        Self::json(
+            status,
+            json::obj(vec![("error", Json::Str(message.to_string()))]).to_string_compact(),
+        )
+    }
+}
+
+/// Route one `/desktop*` request. `cookie` is the raw Cookie header,
+/// `peer` the client address for rate limiting and audit.
+pub fn handle(
+    state: &DesktopState,
+    method: &str,
+    path: &str,
+    cookie: Option<&str>,
+    peer: &str,
+    body: &[u8],
+) -> DesktopResponse {
+    let Some(key) = configured_key() else {
+        // No key: the endpoint does not exist. Never an open desktop.
+        return DesktopResponse::error(
+            404,
+            "desktop is disabled: no desktop key is configured (run: forge-anything desktop-key generate)",
+        );
+    };
+    let session = cookie_session(cookie);
+    let authed = session
+        .as_deref()
+        .map(|s| state.session_valid(s))
+        .unwrap_or(false);
+
+    match (method, path) {
+        ("GET", "/desktop") | ("GET", "/desktop/") => {
+            if authed {
+                DesktopResponse::html(200, viewer_page())
+            } else {
+                DesktopResponse::html(200, login_page(None))
+            }
+        }
+        ("POST", "/desktop/login") => {
+            if state.rate_limited(peer) {
+                audit(peer, "login_rate_limited");
+                return DesktopResponse::html(
+                    429,
+                    login_page(Some("Too many failed attempts. Wait a few minutes.")),
+                );
+            }
+            let params = crate::oauth::parse_form(&String::from_utf8_lossy(body));
+            let given = params
+                .iter()
+                .find(|(k, _)| k == "key")
+                .map(|(_, v)| v.as_str())
+                .unwrap_or("");
+            if keys_equal(given, &key) {
+                state.clear_failures(peer);
+                let id = state.create_session();
+                audit(peer, "login_ok");
+                let mut res = DesktopResponse::html(200, viewer_page());
+                res.headers.push((
+                    "Set-Cookie".to_string(),
+                    format!(
+                        "forge_desktop={id}; HttpOnly; SameSite=Strict; Path=/desktop; Max-Age={}",
+                        SESSION_TTL.as_secs()
+                    ),
+                ));
+                res
+            } else {
+                state.record_failure(peer);
+                audit(peer, "login_failed");
+                DesktopResponse::html(401, login_page(Some("Wrong desktop key.")))
+            }
+        }
+        ("POST", "/desktop/logout") => {
+            if let Some(id) = &session {
+                state.drop_session(id);
+            }
+            audit(peer, "logout");
+            let mut res = DesktopResponse::html(200, login_page(None));
+            res.headers.push((
+                "Set-Cookie".to_string(),
+                "forge_desktop=; HttpOnly; SameSite=Strict; Path=/desktop; Max-Age=0".to_string(),
+            ));
+            res
+        }
+        ("GET", "/desktop/frame") => {
+            if !authed {
+                return DesktopResponse::error(401, "login required");
+            }
+            match capture_frame() {
+                Ok((bytes, content_type)) => DesktopResponse {
+                    status: 200,
+                    content_type: content_type.to_string(),
+                    body: bytes,
+                    headers: vec![("Cache-Control".to_string(), "no-store".to_string())],
+                },
+                Err(e) => DesktopResponse::error(503, &e),
+            }
+        }
+        ("GET", "/desktop/status") => {
+            if !authed {
+                return DesktopResponse::error(401, "login required");
+            }
+            let s = platform_status();
+            DesktopResponse::json(200, s.to_string_compact())
+        }
+        ("POST", "/desktop/input") => {
+            if !authed {
+                return DesktopResponse::error(401, "login required");
+            }
+            let text = String::from_utf8_lossy(body);
+            match json::parse(&text) {
+                Ok(event) => match apply_input(&event) {
+                    Ok(kind) => {
+                        audit(peer, &format!("input_{kind}"));
+                        DesktopResponse::json(200, "{\"ok\":true}".to_string())
+                    }
+                    Err(e) if e.starts_with("input event needs") => DesktopResponse::error(400, &e),
+                    Err(e) => DesktopResponse::error(503, &e),
+                },
+                Err(e) => DesktopResponse::error(400, &format!("bad input event: {e}")),
+            }
+        }
+        _ => DesktopResponse::error(404, "not found"),
+    }
+}
+
+fn cookie_session(cookie: Option<&str>) -> Option<String> {
+    let cookie = cookie?;
+    for part in cookie.split(';') {
+        let part = part.trim();
+        if let Some(value) = part.strip_prefix("forge_desktop=") {
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn login_page(error: Option<&str>) -> String {
+    let error_html = match error {
+        Some(e) => format!("<p class=\"err\">{e}</p>"),
+        None => String::new(),
+    };
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+<title>Forge Desktop</title><style>\
+body{{font-family:system-ui,sans-serif;background:#111;color:#eee;display:flex;\
+align-items:center;justify-content:center;min-height:100vh;margin:0}}\
+.card{{background:#1c1c1c;padding:2rem;border-radius:12px;width:min(92vw,360px)}}\
+input{{width:100%;box-sizing:border-box;padding:.7rem;border-radius:8px;border:1px solid #444;\
+background:#000;color:#eee;margin:.8rem 0}}\
+button{{width:100%;padding:.7rem;border:0;border-radius:8px;background:#2e7d32;color:#fff;\
+font-size:1rem;cursor:pointer}}.err{{color:#ff8a80}}</style></head><body>\
+<form class=\"card\" method=\"post\" action=\"/desktop/login\">\
+<h1>Forge Desktop</h1><p>Enter the desktop key for this machine.</p>{error_html}\
+<input type=\"password\" name=\"key\" autocomplete=\"current-password\" autofocus required>\
+<button type=\"submit\">Open desktop</button></form></body></html>"
+    )
+}
+
+fn viewer_page() -> String {
+    // Poll frames, forward mouse/keyboard. Coordinates are scaled
+    // from the displayed image to the frame's natural size, so the
+    // server always receives real desktop pixels.
+    r#"<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Forge Desktop</title><style>
+body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif}
+#bar{display:flex;gap:.6rem;align-items:center;padding:.4rem .7rem;background:#1c1c1c}
+#bar button{background:#333;color:#eee;border:0;border-radius:6px;padding:.35rem .8rem;cursor:pointer}
+#screen{display:block;width:100vw;height:calc(100vh - 42px);object-fit:contain;cursor:crosshair}
+#msg{color:#ffb74d}
+</style></head><body>
+<div id="bar"><strong>Forge Desktop</strong><span id="msg"></span>
+<span style="flex:1"></span>
+<button id="keys">Send Ctrl+Alt+Del</button>
+<form method="post" action="/desktop/logout" style="margin:0">
+<button type="submit">Log out</button></form></div>
+<img id="screen" alt="desktop" draggable="false">
+<script>
+const img=document.getElementById('screen'),msg=document.getElementById('msg');
+let url=null,busy=false;
+async function frame(){
+  if(busy)return;busy=true;
+  try{
+    const r=await fetch('/desktop/frame',{cache:'no-store'});
+    if(r.status===401){location.href='/desktop';return;}
+    if(!r.ok){const j=await r.json().catch(()=>({}));msg.textContent=j.error||('frame '+r.status);}
+    else{msg.textContent='';const b=await r.blob();const u=URL.createObjectURL(b);
+      img.src=u;if(url)URL.revokeObjectURL(url);url=u;}
+  }catch(e){msg.textContent='connection lost';}
+  busy=false;
+}
+setInterval(frame,200);frame();
+function pos(e){const r=img.getBoundingClientRect();
+  const sx=img.naturalWidth/r.width,sy=img.naturalHeight/r.height;
+  const s=Math.max(sx,sy);
+  const ox=(r.width-img.naturalWidth/s)/2,oy=(r.height-img.naturalHeight/s)/2;
+  return{x:Math.round((e.clientX-r.left-ox)*s),y:Math.round((e.clientY-r.top-oy)*s)};}
+async function send(ev){try{await fetch('/desktop/input',{method:'POST',
+  headers:{'Content-Type':'application/json'},body:JSON.stringify(ev)});}catch(e){}}
+let lastMove=0;
+img.addEventListener('mousemove',e=>{const n=Date.now();if(n-lastMove<80)return;
+  lastMove=n;const p=pos(e);send({type:'move',x:p.x,y:p.y});});
+img.addEventListener('mousedown',e=>{e.preventDefault();const p=pos(e);
+  send({type:'click',x:p.x,y:p.y,button:e.button});});
+img.addEventListener('contextmenu',e=>e.preventDefault());
+img.addEventListener('wheel',e=>{e.preventDefault();const p=pos(e);
+  send({type:'scroll',x:p.x,y:p.y,dy:e.deltaY>0?1:-1});},{passive:false});
+document.getElementById('keys').onclick=()=>send({type:'key',key:'ctrl+alt+Delete'});
+document.addEventListener('keydown',e=>{
+  if(e.key==='F5'||(e.ctrlKey&&e.key==='r'))return;
+  e.preventDefault();
+  const mods=[];if(e.ctrlKey)mods.push('ctrl');if(e.altKey)mods.push('alt');
+  if(e.metaKey)mods.push('super');
+  if(e.key.length===1&&mods.length===0){send({type:'type',text:e.key});return;}
+  const name={Enter:'Return',Backspace:'BackSpace',Escape:'Escape',Tab:'Tab',
+    Delete:'Delete',' ':'space',ArrowUp:'Up',ArrowDown:'Down',ArrowLeft:'Left',
+    ArrowRight:'Right',Home:'Home',End:'End',PageUp:'Prior',PageDown:'Next'}[e.key]||e.key;
+  if(['Control','Alt','Shift','Meta'].includes(e.key))return;
+  send({type:'key',key:[...mods,name].join('+')});
+});
+</script></body></html>"#
+        .to_string()
+}
+
+/// Which capture/input tools this machine has, for `/desktop/status`
+/// and for error messages that name the fix.
+fn platform_status() -> Json {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE")
+            .map(|v| v == "wayland")
+            .unwrap_or(false);
+    let display = std::env::var("DISPLAY").unwrap_or_default();
+    json::obj(vec![
+        ("os", Json::Str(std::env::consts::OS.to_string())),
+        ("display", Json::Str(display)),
+        ("wayland", Json::Bool(wayland)),
+        (
+            "capture",
+            Json::Str(capture_tool_name().unwrap_or("none").to_string()),
+        ),
+        (
+            "input",
+            Json::Str(input_tool_name().unwrap_or("none").to_string()),
+        ),
+    ])
+}
+
+fn which(name: &str) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|dir| {
+        let candidate = dir.join(name);
+        candidate.is_file() || (cfg!(windows) && dir.join(format!("{name}.exe")).is_file())
+    })
+}
+
+fn capture_tool_name() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        return Some("screencapture");
+    }
+    if cfg!(target_os = "windows") {
+        return Some("powershell");
+    }
+    [
+        "grim",
+        "scrot",
+        "import",
+        "ffmpeg",
+        "spectacle",
+        "gnome-screenshot",
+    ]
+    .into_iter()
+    .find(|&tool| which(tool))
+}
+
+fn input_tool_name() -> Option<&'static str> {
+    if cfg!(target_os = "windows") {
+        return Some("powershell");
+    }
+    if cfg!(target_os = "macos") {
+        if which("cliclick") {
+            return Some("cliclick");
+        }
+        return Some("osascript");
+    }
+    if which("xdotool") {
+        return Some("xdotool");
+    }
+    if which("ydotool") {
+        return Some("ydotool");
+    }
+    None
+}
+
+fn wayland_session() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE")
+            .map(|v| v == "wayland")
+            .unwrap_or(false)
+}
+
+fn gnome_session() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .map(|v| v.to_ascii_lowercase().contains("gnome"))
+        .unwrap_or(false)
+}
+
+fn capture_unavailable() -> String {
+    if wayland_session() && gnome_session() {
+        "GNOME Wayland blocks screen capture and synthetic input for other apps, so /desktop cannot show this machine. Use an X11 session (Xfce, KDE/X11, Cinnamon, MATE), Windows, or macOS for the desktop endpoint.".to_string()
+    } else if std::env::var_os("DISPLAY").is_none()
+        && !wayland_session()
+        && cfg!(target_os = "linux")
+    {
+        "no graphical session found (DISPLAY is unset). Start a desktop session (for a VPS: Xfce on X11, or Xvfb) and run Forge inside it.".to_string()
+    } else {
+        "no screen capture tool found. Install one: scrot or ImageMagick (import) or ffmpeg on X11, grim on wlroots Wayland, spectacle on KDE.".to_string()
+    }
+}
+
+/// Capture one frame. Returns image bytes + content type.
+fn capture_frame() -> Result<(Vec<u8>, &'static str), String> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let base = std::env::temp_dir().join(format!("forge-desktop-{}-{stamp}", std::process::id()));
+    let attempts: Vec<(&str, Vec<String>, &'static str)> = if cfg!(target_os = "macos") {
+        let p = base.with_extension("jpg");
+        vec![(
+            "screencapture",
+            vec![
+                "-x".into(),
+                "-t".into(),
+                "jpg".into(),
+                p.to_string_lossy().into_owned(),
+            ],
+            "image/jpeg",
+        )]
+    } else if cfg!(target_os = "windows") {
+        let p = base.with_extension("png");
+        vec![(
+            "powershell",
+            vec![
+                "-NoProfile".into(),
+                "-Command".into(),
+                format!(
+                    "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('{}',[System.Drawing.Imaging.ImageFormat]::Png)",
+                    p.to_string_lossy().replace('\'', "''")
+                ),
+            ],
+            "image/png",
+        )]
+    } else {
+        let jpg = base.with_extension("jpg").to_string_lossy().into_owned();
+        let png = base.with_extension("png").to_string_lossy().into_owned();
+        let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".to_string());
+        vec![
+            ("grim", vec![jpg.clone()], "image/jpeg"),
+            (
+                "scrot",
+                vec!["--overwrite".into(), jpg.clone()],
+                "image/jpeg",
+            ),
+            (
+                "import",
+                vec!["-window".into(), "root".into(), jpg.clone()],
+                "image/jpeg",
+            ),
+            (
+                "ffmpeg",
+                vec![
+                    "-y".into(),
+                    "-loglevel".into(),
+                    "error".into(),
+                    "-f".into(),
+                    "x11grab".into(),
+                    "-framerate".into(),
+                    "1".into(),
+                    "-i".into(),
+                    display,
+                    "-frames:v".into(),
+                    "1".into(),
+                    jpg.clone(),
+                ],
+                "image/jpeg",
+            ),
+            (
+                "spectacle",
+                vec!["-b".into(), "-n".into(), "-o".into(), png.clone()],
+                "image/png",
+            ),
+            ("gnome-screenshot", vec!["-f".into(), png], "image/png"),
+        ]
+    };
+
+    let mut last_error = capture_unavailable();
+    for (program, args, content_type) in attempts {
+        if !cfg!(any(target_os = "macos", target_os = "windows")) && !which(program) {
+            continue;
+        }
+        let out_path = args.last().cloned().unwrap_or_default();
+        match Command::new(program)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+        {
+            Ok(out) if out.status.success() => {
+                let read = std::fs::read(&out_path);
+                let _ = std::fs::remove_file(&out_path);
+                if let Ok(bytes) = read {
+                    if !bytes.is_empty() {
+                        return Ok((bytes, content_type));
+                    }
+                }
+                last_error = format!("{program} ran but produced no frame");
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let first = stderr.lines().next().unwrap_or("").trim();
+                last_error = if first.is_empty() {
+                    format!("{program} failed ({})", out.status)
+                } else {
+                    format!("{program} failed: {first}")
+                };
+                let _ = std::fs::remove_file(&out_path);
+            }
+            Err(e) => {
+                last_error = format!("{program}: {e}");
+            }
+        }
+    }
+    if wayland_session() && gnome_session() {
+        Err(capture_unavailable())
+    } else {
+        Err(format!("screen capture failed: {last_error}"))
+    }
+}
+
+/// Apply one input event; returns the event kind for the audit log.
+fn apply_input(event: &Json) -> Result<&'static str, String> {
+    let kind = event
+        .get("type")
+        .and_then(|v| v.as_str())
+        .ok_or("input event needs a 'type'")?;
+    let num = |name: &str| -> Result<i64, String> {
+        match event.get(name) {
+            Some(Json::Num(n)) => Ok(*n as i64),
+            _ => Err(format!("input event needs numeric '{name}'")),
+        }
+    };
+    match kind {
+        "move" => {
+            run_input(&Input::Move(num("x")?, num("y")?))?;
+            Ok("move")
+        }
+        "click" => {
+            run_input(&Input::Click(num("x")?, num("y")?, num("button")?))?;
+            Ok("click")
+        }
+        "scroll" => {
+            run_input(&Input::Scroll(num("x")?, num("y")?, num("dy")?))?;
+            Ok("scroll")
+        }
+        "key" => {
+            let key = event
+                .get("key")
+                .and_then(|v| v.as_str())
+                .ok_or("key event needs 'key'")?;
+            if key.is_empty()
+                || key.len() > 64
+                || !key
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+_-".contains(c))
+            {
+                return Err("invalid key name".to_string());
+            }
+            run_input(&Input::Key(key.to_string()))?;
+            Ok("key")
+        }
+        "type" => {
+            let text = event
+                .get("text")
+                .and_then(|v| v.as_str())
+                .ok_or("type event needs 'text'")?;
+            if text.len() > 1024 {
+                return Err("text too long".to_string());
+            }
+            run_input(&Input::Type(text.to_string()))?;
+            Ok("type")
+        }
+        other => Err(format!("unknown input type '{other}'")),
+    }
+}
+
+enum Input {
+    Move(i64, i64),
+    Click(i64, i64, i64),
+    Scroll(i64, i64, i64),
+    Key(String),
+    Type(String),
+}
+
+/// The argv for one input event on this platform, or the error that
+/// names the missing tool. Pure, so tests can pin the mapping.
+fn input_argv(input: &Input) -> Result<(&'static str, Vec<String>), String> {
+    if cfg!(target_os = "windows") {
+        return Ok((
+            "powershell",
+            vec![
+                "-NoProfile".into(),
+                "-Command".into(),
+                windows_input_script(input),
+            ],
+        ));
+    }
+    if cfg!(target_os = "macos") {
+        if which("cliclick") {
+            let args = match input {
+                Input::Move(x, y) => vec![format!("m:{x},{y}")],
+                Input::Click(x, y, 2) => vec![format!("rc:{x},{y}")],
+                Input::Click(x, y, _) => vec![format!("c:{x},{y}")],
+                Input::Scroll(_, _, dy) => vec![format!("w:{}", if *dy > 0 { -5 } else { 5 })],
+                Input::Key(key) => vec![format!("kp:{}", mac_key(key))],
+                Input::Type(text) => vec![format!("t:{text}")],
+            };
+            return Ok(("cliclick", args));
+        }
+        // AppleScript fallback: typing and keys only, no mouse.
+        return match input {
+            Input::Type(text) => Ok((
+                "osascript",
+                vec![
+                    "-e".into(),
+                    format!(
+                        "tell application \"System Events\" to keystroke \"{}\"",
+                        text.replace('\\', "\\\\").replace('"', "\\\"")
+                    ),
+                ],
+            )),
+            Input::Key(key) => Ok((
+                "osascript",
+                vec![
+                    "-e".into(),
+                    format!(
+                        "tell application \"System Events\" to key code {}",
+                        mac_key_code(key)
+                    ),
+                ],
+            )),
+            _ => Err(
+                "mouse control on macOS needs cliclick (brew install cliclick); typing and keys work without it"
+                    .to_string(),
+            ),
+        };
+    }
+    // Linux.
+    if which("xdotool") {
+        let args = match input {
+            Input::Move(x, y) => vec!["mousemove".into(), x.to_string(), y.to_string()],
+            Input::Click(x, y, button) => vec![
+                "mousemove".into(),
+                x.to_string(),
+                y.to_string(),
+                "click".into(),
+                match button {
+                    1 => "2".to_string(),
+                    2 => "3".to_string(),
+                    _ => "1".to_string(),
+                },
+            ],
+            Input::Scroll(x, y, dy) => vec![
+                "mousemove".into(),
+                x.to_string(),
+                y.to_string(),
+                "click".into(),
+                if *dy > 0 { "5".into() } else { "4".into() },
+            ],
+            Input::Key(key) => vec!["key".into(), key.clone()],
+            Input::Type(text) => vec!["type".into(), "--".into(), text.clone()],
+        };
+        return Ok(("xdotool", args));
+    }
+    if which("ydotool") {
+        let args = match input {
+            Input::Move(x, y) => vec![
+                "mousemove".into(),
+                "--absolute".into(),
+                "-x".into(),
+                x.to_string(),
+                "-y".into(),
+                y.to_string(),
+            ],
+            Input::Click(_, _, _) => vec!["click".into(), "0xC0".into()],
+            Input::Type(text) => vec!["type".into(), "--".into(), text.clone()],
+            _ => {
+                return Err(
+                    "this input needs xdotool on X11; ydotool covers move/click/type only"
+                        .to_string(),
+                );
+            }
+        };
+        return Ok(("ydotool", args));
+    }
+    if wayland_session() && gnome_session() {
+        Err(capture_unavailable())
+    } else {
+        Err("no input tool found. Install xdotool on X11 (Xfce/KDE/Cinnamon/MATE) or ydotool on Wayland.".to_string())
+    }
+}
+
+fn mac_key(key: &str) -> String {
+    match key {
+        "Return" => "return".to_string(),
+        "Escape" => "esc".to_string(),
+        "BackSpace" => "delete".to_string(),
+        other => other.to_ascii_lowercase(),
+    }
+}
+
+fn mac_key_code(key: &str) -> u16 {
+    match key {
+        "Return" => 36,
+        "Escape" => 53,
+        "BackSpace" => 51,
+        "Tab" => 48,
+        "space" => 49,
+        "Left" => 123,
+        "Right" => 124,
+        "Down" => 125,
+        "Up" => 126,
+        _ => 36,
+    }
+}
+
+fn windows_input_script(input: &Input) -> String {
+    let prelude = "Add-Type -AssemblyName System.Windows.Forms; \
+Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void mouse_event(uint f,int x,int y,uint d,System.IntPtr e);' -Name U -Namespace W; ";
+    match input {
+        Input::Move(x, y) => format!(
+            "{prelude}[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point({x},{y})"
+        ),
+        Input::Click(x, y, button) => {
+            let (down, up) = match button {
+                2 => ("0x0008", "0x0010"),
+                1 => ("0x0020", "0x0040"),
+                _ => ("0x0002", "0x0004"),
+            };
+            format!(
+                "{prelude}[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point({x},{y}); [W.U]::mouse_event({down},0,0,0,[System.IntPtr]::Zero); [W.U]::mouse_event({up},0,0,0,[System.IntPtr]::Zero)"
+            )
+        }
+        Input::Scroll(x, y, dy) => format!(
+            "{prelude}[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point({x},{y}); [W.U]::mouse_event(0x0800,0,0,{},[System.IntPtr]::Zero)",
+            if *dy > 0 { -120 } else { 120 }
+        ),
+        Input::Key(key) => format!(
+            "{prelude}[System.Windows.Forms.SendKeys]::SendWait('{}')",
+            windows_sendkeys(key)
+        ),
+        Input::Type(text) => format!(
+            "{prelude}[System.Windows.Forms.SendKeys]::SendWait('{}')",
+            text.replace('\'', "''")
+                .replace('{', "{{")
+                .replace('}', "}}")
+                .replace('+', "{+}")
+                .replace('^', "{^}")
+                .replace('%', "{%}")
+                .replace('~', "{~}")
+        ),
+    }
+}
+
+fn windows_sendkeys(key: &str) -> String {
+    let mut out = String::new();
+    for part in key.split('+') {
+        match part {
+            "ctrl" => out.push('^'),
+            "alt" => out.push('%'),
+            "shift" => out.push('+'),
+            "super" => {}
+            "Return" => out.push_str("{ENTER}"),
+            "Escape" => out.push_str("{ESC}"),
+            "BackSpace" => out.push_str("{BACKSPACE}"),
+            "Delete" => out.push_str("{DELETE}"),
+            "Tab" => out.push_str("{TAB}"),
+            "space" => out.push(' '),
+            "Up" => out.push_str("{UP}"),
+            "Down" => out.push_str("{DOWN}"),
+            "Left" => out.push_str("{LEFT}"),
+            "Right" => out.push_str("{RIGHT}"),
+            "Home" => out.push_str("{HOME}"),
+            "End" => out.push_str("{END}"),
+            "Prior" => out.push_str("{PGUP}"),
+            "Next" => out.push_str("{PGDN}"),
+            other => out.push_str(other),
+        }
+    }
+    out.replace('\'', "''")
+}
+
+fn run_input(input: &Input) -> Result<(), String> {
+    let (program, args) = input_argv(input)?;
+    let out = Command::new(program)
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("{program}: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let first = stderr.lines().next().unwrap_or("").trim().to_string();
+        Err(if first.is_empty() {
+            format!("{program} failed ({})", out.status)
+        } else {
+            format!("{program} failed: {first}")
+        })
+    }
+}
+
+/// `forge-anything desktop-key <generate|set|status|revoke>`.
+/// Generate prints the new key once; status never prints it.
+pub fn run_key_cli(args: &[String]) -> Result<ExitCode, (u8, String)> {
+    match args.first().map(|s| s.as_str()) {
+        None | Some("--help") | Some("-h") | Some("help") => {
+            print!("{DESKTOP_KEY_HELP}");
+            Ok(ExitCode::from(0))
+        }
+        Some("generate") | Some("rotate") => {
+            let key = crate::token::generate_token();
+            config::set("desktop-key", &key).map_err(|e| (1, format!("desktop-key: {e}")))?;
+            println!("desktop key: {key}");
+            println!("saved. Open /desktop on this machine's Forge domain and enter it.");
+            println!("It is shown once here; status never prints it. Generate again to rotate.");
+            Ok(ExitCode::from(0))
+        }
+        Some("set") => {
+            let value = args.get(1).ok_or((
+                1,
+                "desktop-key set: expected '<key>' (or '-' to read from stdin)".to_string(),
+            ))?;
+            let value = if value == "-" {
+                use std::io::BufRead;
+                let mut line = String::new();
+                std::io::stdin()
+                    .lock()
+                    .read_line(&mut line)
+                    .map_err(|e| (1, format!("desktop-key set: cannot read stdin: {e}")))?;
+                line.trim().to_string()
+            } else {
+                value.clone()
+            };
+            if value.len() < 16 {
+                return Err((
+                    1,
+                    "desktop-key set: key must be at least 16 characters (or use generate)"
+                        .to_string(),
+                ));
+            }
+            config::set("desktop-key", &value).map_err(|e| (1, format!("desktop-key: {e}")))?;
+            println!("desktop-key: set");
+            Ok(ExitCode::from(0))
+        }
+        Some("status") => {
+            match configured_key() {
+                Some(_) => println!("desktop-key: set (/desktop enabled)"),
+                None => println!("desktop-key: not set (/desktop disabled)"),
+            }
+            let s = platform_status();
+            println!(
+                "platform: {} display={} wayland={} capture={} input={}",
+                s.get("os").and_then(|v| v.as_str()).unwrap_or("?"),
+                s.get("display").and_then(|v| v.as_str()).unwrap_or(""),
+                s.get("wayland").and_then(|v| v.as_bool()).unwrap_or(false),
+                s.get("capture").and_then(|v| v.as_str()).unwrap_or("none"),
+                s.get("input").and_then(|v| v.as_str()).unwrap_or("none"),
+            );
+            Ok(ExitCode::from(0))
+        }
+        Some("revoke") | Some("delete") => {
+            let was = config::unset("desktop-key").map_err(|e| (1, format!("desktop-key: {e}")))?;
+            println!(
+                "{}",
+                if was {
+                    "desktop-key: revoked (/desktop disabled)"
+                } else {
+                    "desktop-key: not set"
+                }
+            );
+            Ok(ExitCode::from(0))
+        }
+        Some(other) => Err((
+            1,
+            format!(
+                "desktop-key: unknown action '{other}'. Actions: generate, set, status, revoke"
+            ),
+        )),
+    }
+}
+
+const DESKTOP_KEY_HELP: &str = "forge-anything desktop-key: the key for /desktop.\n\
+     \n\
+     Usage: forge-anything desktop-key <action>\n\
+     \n\
+     Actions:\n\
+     \x20 generate   Create a new desktop key (printed once) and save it\n\
+     \x20 set <key>  Save your own key (at least 16 characters; '-' reads stdin)\n\
+     \x20 status     Show whether /desktop is enabled (never prints the key)\n\
+     \x20 revoke     Remove the key; /desktop turns off immediately\n\
+     \n\
+     /desktop serves this machine's desktop, live in a browser, on the\n\
+     same domain as /mcp. The desktop key is separate from the MCP\n\
+     bearer token on purpose: one is for agents, one is for you, and\n\
+     either can be revoked without breaking the other. With no key\n\
+     configured, /desktop is disabled entirely.\n\
+     \n\
+     Examples:\n\
+     \x20 forge-anything desktop-key generate\n\
+     \x20 forge-anything desktop-key status\n\
+     \x20 forge-anything desktop-key revoke\n\
+     \n";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookie_session_parses() {
+        assert_eq!(
+            cookie_session(Some("a=1; forge_desktop=abc123; b=2")).as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(cookie_session(Some("a=1")), None);
+        assert_eq!(cookie_session(None), None);
+        assert_eq!(cookie_session(Some("forge_desktop=")), None);
+    }
+
+    #[test]
+    fn keys_compare_exactly() {
+        assert!(keys_equal("abc", "abc"));
+        assert!(!keys_equal("abc", "abd"));
+        assert!(!keys_equal("abc", "abcd"));
+    }
+
+    #[test]
+    fn sessions_expire_and_logout_drops() {
+        let state = DesktopState::new();
+        let id = state.create_session();
+        assert!(state.session_valid(&id));
+        state.drop_session(&id);
+        assert!(!state.session_valid(&id));
+    }
+
+    #[test]
+    fn login_rate_limit_trips() {
+        let state = DesktopState::new();
+        for _ in 0..MAX_LOGIN_FAILURES {
+            assert!(!state.rate_limited("1.2.3.4"));
+            state.record_failure("1.2.3.4");
+        }
+        assert!(state.rate_limited("1.2.3.4"));
+        assert!(!state.rate_limited("5.6.7.8"));
+        state.clear_failures("1.2.3.4");
+        assert!(!state.rate_limited("1.2.3.4"));
+    }
+
+    #[test]
+    fn windows_sendkeys_maps_modifiers() {
+        assert_eq!(windows_sendkeys("ctrl+alt+Delete"), "^%{DELETE}");
+        assert_eq!(windows_sendkeys("Return"), "{ENTER}");
+    }
+
+    #[test]
+    fn input_rejects_bad_events() {
+        let bad = json::parse("{\"type\":\"key\",\"key\":\"a; rm -rf /\"}").unwrap();
+        assert!(apply_input(&bad).is_err());
+        let bad = json::parse("{\"type\":\"nope\"}").unwrap();
+        assert!(apply_input(&bad).is_err());
+    }
+}
