@@ -18,8 +18,12 @@
 //!   `import`/`scrot`/`ffmpeg -f x11grab`, input via `xdotool`.
 //! - Linux Wayland: capture via `grim` (wlroots) or `spectacle`
 //!   (KDE); input via `ydotool` when present. GNOME Wayland blocks
-//!   both capture and synthetic input for other apps, so there the
-//!   endpoint answers with a clear message instead of a black frame.
+//!   both for other apps, so there Forge goes through the
+//!   xdg-desktop-portal ScreenCast + RemoteDesktop interfaces: the
+//!   user approves the portal dialog on the machine once, frames
+//!   stream over PipeWire, and input goes through the portal's
+//!   Notify* methods. A restore token is persisted (0600) so later
+//!   sessions can skip the dialog where the portal supports it.
 //! - macOS: capture via `screencapture`, input via `cliclick` when
 //!   present, else AppleScript keystrokes for typing/keys.
 //! - Windows: capture and input via PowerShell (System.Drawing /
@@ -51,6 +55,8 @@ const LOGIN_WINDOW: Duration = Duration::from_secs(5 * 60);
 pub struct DesktopState {
     sessions: Mutex<HashMap<String, Instant>>,
     failures: Mutex<HashMap<String, Vec<Instant>>>,
+    portal: Mutex<Option<PortalHelper>>,
+    portal_error: Mutex<Option<(Instant, String)>>,
 }
 
 impl DesktopState {
@@ -58,6 +64,8 @@ impl DesktopState {
         DesktopState {
             sessions: Mutex::new(HashMap::new()),
             failures: Mutex::new(HashMap::new()),
+            portal: Mutex::new(None),
+            portal_error: Mutex::new(None),
         }
     }
 
@@ -274,7 +282,7 @@ pub fn handle(
             if !authed {
                 return DesktopResponse::error(401, "login required");
             }
-            match capture_frame() {
+            match capture_frame(state) {
                 Ok((bytes, content_type)) => DesktopResponse {
                     status: 200,
                     content_type: content_type.to_string(),
@@ -297,7 +305,7 @@ pub fn handle(
             }
             let text = String::from_utf8_lossy(body);
             match json::parse(&text) {
-                Ok(event) => match apply_input(&event) {
+                Ok(event) => match apply_input(state, &event) {
                     Ok(kind) => {
                         audit(peer, &format!("input_{kind}"));
                         DesktopResponse::json(200, "{\"ok\":true}".to_string())
@@ -428,11 +436,25 @@ fn platform_status() -> Json {
         ("wayland", Json::Bool(wayland)),
         (
             "capture",
-            Json::Str(capture_tool_name().unwrap_or("none").to_string()),
+            Json::Str(
+                if portal_applies() {
+                    "xdg-desktop-portal"
+                } else {
+                    capture_tool_name().unwrap_or("none")
+                }
+                .to_string(),
+            ),
         ),
         (
             "input",
-            Json::Str(input_tool_name().unwrap_or("none").to_string()),
+            Json::Str(
+                if portal_applies() {
+                    "xdg-desktop-portal"
+                } else {
+                    input_tool_name().unwrap_or("none")
+                }
+                .to_string(),
+            ),
         ),
     ])
 }
@@ -496,9 +518,14 @@ fn gnome_session() -> bool {
         .unwrap_or(false)
 }
 
+/// GNOME on Wayland: capture/input only through the portal.
+fn portal_applies() -> bool {
+    cfg!(target_os = "linux") && wayland_session() && gnome_session()
+}
+
 fn capture_unavailable() -> String {
-    if wayland_session() && gnome_session() {
-        "GNOME Wayland blocks screen capture and synthetic input for other apps, so /desktop cannot show this machine. Use an X11 session (Xfce, KDE/X11, Cinnamon, MATE), Windows, or macOS for the desktop endpoint.".to_string()
+    if portal_applies() {
+        "GNOME Wayland screen sharing needs the xdg-desktop-portal dialog approved on this machine. If no dialog appeared, install python3-gi (PyGObject) and gstreamer (gst-launch-1.0 with pipewiresrc), then reload /desktop.".to_string()
     } else if std::env::var_os("DISPLAY").is_none()
         && !wayland_session()
         && cfg!(target_os = "linux")
@@ -510,7 +537,10 @@ fn capture_unavailable() -> String {
 }
 
 /// Capture one frame. Returns image bytes + content type.
-fn capture_frame() -> Result<(Vec<u8>, &'static str), String> {
+fn capture_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String> {
+    if portal_applies() {
+        return portal_frame(state);
+    }
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -623,15 +653,11 @@ fn capture_frame() -> Result<(Vec<u8>, &'static str), String> {
             }
         }
     }
-    if wayland_session() && gnome_session() {
-        Err(capture_unavailable())
-    } else {
-        Err(format!("screen capture failed: {last_error}"))
-    }
+    Err(format!("screen capture failed: {last_error}"))
 }
 
 /// Apply one input event; returns the event kind for the audit log.
-fn apply_input(event: &Json) -> Result<&'static str, String> {
+fn apply_input(state: &DesktopState, event: &Json) -> Result<&'static str, String> {
     let kind = event
         .get("type")
         .and_then(|v| v.as_str())
@@ -644,15 +670,15 @@ fn apply_input(event: &Json) -> Result<&'static str, String> {
     };
     match kind {
         "move" => {
-            run_input(&Input::Move(num("x")?, num("y")?))?;
+            run_input(state, &Input::Move(num("x")?, num("y")?))?;
             Ok("move")
         }
         "click" => {
-            run_input(&Input::Click(num("x")?, num("y")?, num("button")?))?;
+            run_input(state, &Input::Click(num("x")?, num("y")?, num("button")?))?;
             Ok("click")
         }
         "scroll" => {
-            run_input(&Input::Scroll(num("x")?, num("y")?, num("dy")?))?;
+            run_input(state, &Input::Scroll(num("x")?, num("y")?, num("dy")?))?;
             Ok("scroll")
         }
         "key" => {
@@ -668,7 +694,7 @@ fn apply_input(event: &Json) -> Result<&'static str, String> {
             {
                 return Err("invalid key name".to_string());
             }
-            run_input(&Input::Key(key.to_string()))?;
+            run_input(state, &Input::Key(key.to_string()))?;
             Ok("key")
         }
         "type" => {
@@ -679,7 +705,7 @@ fn apply_input(event: &Json) -> Result<&'static str, String> {
             if text.len() > 1024 {
                 return Err("text too long".to_string());
             }
-            run_input(&Input::Type(text.to_string()))?;
+            run_input(state, &Input::Type(text.to_string()))?;
             Ok("type")
         }
         other => Err(format!("unknown input type '{other}'")),
@@ -795,11 +821,7 @@ fn input_argv(input: &Input) -> Result<(&'static str, Vec<String>), String> {
         };
         return Ok(("ydotool", args));
     }
-    if wayland_session() && gnome_session() {
-        Err(capture_unavailable())
-    } else {
-        Err("no input tool found. Install xdotool on X11 (Xfce/KDE/Cinnamon/MATE) or ydotool on Wayland.".to_string())
-    }
+    Err("no input tool found. Install xdotool on X11 (Xfce/KDE/Cinnamon/MATE) or ydotool on Wayland.".to_string())
 }
 
 fn mac_key(key: &str) -> String {
@@ -892,7 +914,10 @@ fn windows_sendkeys(key: &str) -> String {
     out.replace('\'', "''")
 }
 
-fn run_input(input: &Input) -> Result<(), String> {
+fn run_input(state: &DesktopState, input: &Input) -> Result<(), String> {
+    if portal_applies() {
+        return portal_input(state, input);
+    }
     let (program, args) = input_argv(input)?;
     let out = Command::new(program)
         .args(&args)
@@ -1016,6 +1041,164 @@ const DESKTOP_KEY_HELP: &str = "forge-anything desktop-key: the key for /desktop
      \x20 forge-anything desktop-key revoke\n\
      \n";
 
+/// GNOME Wayland path: a helper process (embedded Python, Gio DBus)
+/// holds the xdg-desktop-portal RemoteDesktop + ScreenCast session.
+/// The user approves the portal dialog on the machine; frames arrive
+/// over PipeWire into a JPEG file, input events go to the helper's
+/// stdin as JSON lines and out through the portal Notify* methods.
+struct PortalHelper {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    status_path: std::path::PathBuf,
+}
+
+const PORTAL_HELPER: &str = include_str!("portal_helper.py");
+
+fn portal_paths() -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join("forge-anything"))
+        .unwrap_or_else(std::env::temp_dir);
+    (
+        dir.join("desktop-frame.jpg"),
+        dir.join("desktop-portal.status"),
+        dir.join("desktop-portal.token"),
+    )
+}
+
+/// Start the helper if it is not running; returns its status line.
+/// The first call after login is what pops the portal dialog on the
+/// machine, so callers answer "waiting" instead of blocking.
+fn ensure_portal(state: &DesktopState) -> Result<String, String> {
+    // A dead helper's error is cached briefly so the viewer's
+    // polling shows one steady message instead of flickering
+    // between "starting" and the error, and a missing dependency
+    // does not respawn Python five times a second.
+    if let Some((at, err)) = state
+        .portal_error
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        if at.elapsed() < Duration::from_secs(30) {
+            return Ok(err.clone());
+        }
+    }
+    let mut slot = state.portal.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(helper) = slot.as_mut() {
+        match helper.child.try_wait() {
+            Ok(None) => {
+                return Ok(std::fs::read_to_string(&helper.status_path)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string());
+            }
+            _ => {
+                // Surface the helper's own error once; the next
+                // request retries (the user may have installed the
+                // missing piece or approved the dialog meanwhile).
+                let status = std::fs::read_to_string(&helper.status_path)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                *slot = None;
+                if status.starts_with("error:") {
+                    *state.portal_error.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some((Instant::now(), status.clone()));
+                    return Ok(status);
+                }
+            }
+        }
+    }
+    if !which("python3") {
+        return Err(capture_unavailable());
+    }
+    let (frame_path, status_path, token_path) = portal_paths();
+    if let Some(parent) = frame_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+        let script = parent.join("portal-helper.py");
+        std::fs::write(&script, PORTAL_HELPER)
+            .map_err(|e| format!("cannot write portal helper: {e}"))?;
+        let _ = std::fs::remove_file(&frame_path);
+        let _ = std::fs::remove_file(&status_path);
+        let mut child = Command::new("python3")
+            .arg(&script)
+            .arg(&frame_path)
+            .arg(&status_path)
+            .arg(&token_path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("cannot start portal helper: {e}"))?;
+        let stdin = child.stdin.take().ok_or("portal helper has no stdin")?;
+        *slot = Some(PortalHelper {
+            child,
+            stdin,
+            status_path,
+        });
+        audit("local", "portal_helper_started");
+        return Ok("starting".to_string());
+    }
+    Err(capture_unavailable())
+}
+
+fn portal_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String> {
+    let status = ensure_portal(state)?;
+    if let Some(err) = status.strip_prefix("error:") {
+        // Error first: a leftover frame must not mask a dead helper
+        // as a frozen-but-live desktop.
+        return Err(format!("GNOME portal: {}", err.trim()));
+    }
+    let (frame_path, _, _) = portal_paths();
+    if let Ok(bytes) = std::fs::read(&frame_path) {
+        if bytes.len() > 2 && bytes[0] == 0xff && bytes[1] == 0xd8 {
+            return Ok((bytes, "image/jpeg"));
+        }
+    }
+    if status.starts_with("waiting") {
+        Err("waiting for approval: approve the screen sharing dialog on this machine, then this page goes live".to_string())
+    } else {
+        Err(
+            "starting the GNOME portal session; approve the dialog on this machine if it appears"
+                .to_string(),
+        )
+    }
+}
+
+fn portal_input(state: &DesktopState, input: &Input) -> Result<(), String> {
+    let status = ensure_portal(state)?;
+    if status.starts_with("error:") {
+        return Err(format!(
+            "GNOME portal: {}",
+            status.trim_start_matches("error:").trim()
+        ));
+    }
+    let event = match input {
+        Input::Move(x, y) => format!("{{\"type\":\"move\",\"x\":{x},\"y\":{y}}}"),
+        Input::Click(x, y, b) => {
+            format!("{{\"type\":\"click\",\"x\":{x},\"y\":{y},\"button\":{b}}}")
+        }
+        Input::Scroll(x, y, dy) => {
+            format!("{{\"type\":\"scroll\",\"x\":{x},\"y\":{y},\"dy\":{dy}}}")
+        }
+        Input::Key(key) => json::obj(vec![
+            ("type", Json::Str("key".to_string())),
+            ("key", Json::Str(key.clone())),
+        ])
+        .to_string_compact(),
+        Input::Type(text) => json::obj(vec![
+            ("type", Json::Str("type".to_string())),
+            ("text", Json::Str(text.clone())),
+        ])
+        .to_string_compact(),
+    };
+    let mut slot = state.portal.lock().unwrap_or_else(|e| e.into_inner());
+    let helper = slot.as_mut().ok_or("portal helper is not running")?;
+    writeln!(helper.stdin, "{event}")
+        .and_then(|_| helper.stdin.flush())
+        .map_err(|e| format!("portal helper input failed: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1067,10 +1250,25 @@ mod tests {
     }
 
     #[test]
+    fn portal_helper_speaks_portal() {
+        for needle in [
+            "org.freedesktop.portal.RemoteDesktop",
+            "org.freedesktop.portal.ScreenCast",
+            "OpenPipeWireRemote",
+            "NotifyPointerMotionAbsolute",
+            "NotifyKeyboardKeysym",
+            "persist_mode",
+            "restore_token",
+        ] {
+            assert!(PORTAL_HELPER.contains(needle), "helper missing {needle}");
+        }
+    }
+
+    #[test]
     fn input_rejects_bad_events() {
         let bad = json::parse("{\"type\":\"key\",\"key\":\"a; rm -rf /\"}").unwrap();
-        assert!(apply_input(&bad).is_err());
+        assert!(apply_input(&DesktopState::new(), &bad).is_err());
         let bad = json::parse("{\"type\":\"nope\"}").unwrap();
-        assert!(apply_input(&bad).is_err());
+        assert!(apply_input(&DesktopState::new(), &bad).is_err());
     }
 }
