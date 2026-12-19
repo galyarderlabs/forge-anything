@@ -32,5 +32,8 @@ jobs:
       - name: Check agent renders are in sync
         run: python3 scripts/sync-agents.py --check
 
+      - name: Check Mistral Vibe plugin bundle is in sync
+        run: python3 scripts/sync-vibe-plugin.py --check
+
       - name: Check every Markdown frontmatter parses as strict YAML
         run: python3 scripts/check-frontmatter.py

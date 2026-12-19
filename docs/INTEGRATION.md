@@ -14,6 +14,7 @@ The framework ships native plugins for these harnesses:
 6.  **OpenCode**: Specialized plugin ecosystem.
 7.  **GitHub Copilot CLI**: Native plugin (`.github/extensions/`).
 8.  **Hermes Agent**: Local-first autonomous assistant runtime. Hermes is our own agent, always a target.
+9.  **Mistral Vibe**: Native plugin (`.vibe-plugin/forge-anything/`, Agent Plugins 1.0).
 
 ## Feature matrix
 
@@ -259,6 +260,19 @@ mcp_servers:
 ```
 
 Restart Hermes after both steps. The full MCP reference, with all 71 tools, is in [MCP.md](MCP.md).
+
+### Mistral Vibe
+
+Vibe reads plugins from `~/.vibe/plugins/<name>/` (Agent Plugins 1.0 format; plugin support in Vibe is experimental). The Forge Anything bundle lives in this repo at `.vibe-plugin/forge-anything/` — its own folder, not the repo root, because a root `plugin.json` breaks Codex hook loading. It carries the skills, every Forge agent as a Vibe subagent (`ai.mistral.vibe/agents/*.toml`), and an `mcp.json` that starts the `forge-anything` stdio MCP server, so the CLI must be installed and on PATH first.
+
+Install, step by step:
+
+1. Install the CLI if you have not: `curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh`, then check `forge-anything --version`.
+2. Get the bundle: `git clone https://github.com/galyarderlabs/forge-anything.git`, then copy the bundle into Vibe's plugin folder: `mkdir -p ~/.vibe/plugins && cp -r forge-anything/.vibe-plugin/forge-anything ~/.vibe/plugins/`.
+3. Start a new Vibe session, or run `/reload-plugins` in a running one.
+4. Verify: run `/plugins` and check `forge-anything` is listed, run a skill with `/forge-anything:using-forge-anything`, and check `/mcp` shows the `forge-anything` server. Subagents appear as `forge-anything:<agent>`, for example `forge-anything:software-engineer`.
+
+To update, pull the repo and copy the bundle again, then `/reload-plugins`. If a `forge-anything` MCP server already exists in your Vibe `config.toml`, Vibe disables the plugin's server and warns — remove one of the two. Maintainers regenerate the bundle with `python3 scripts/sync-vibe-plugin.py` after changing skills or agents; `--check` fails on drift.
 
 ## Update
 
