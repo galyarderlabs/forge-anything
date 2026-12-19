@@ -2,6 +2,12 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.21.4] - 2026-12-19
+
+### Removed
+
+- **Hermes setup prompt is docs-only.** The `forge-anything hermes-setup-prompt` CLI subcommand and the README paste section are gone; the copy-paste prompt lives only in docs/INTEGRATION.md, and docs/QUICK_START.md links to it.
+
 ## [4.21.3] - 2026-12-18
 
 ### Added
