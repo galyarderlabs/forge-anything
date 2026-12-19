@@ -9930,6 +9930,16 @@ fn rewrite_sudo_as(command: &str, replacement: &str) -> (String, bool) {
                 out.push(b);
                 i += 1;
             }
+            ')' => {
+                // A closing paren ends a word but starts no command.
+                // It must be consumed here: the word scan below stops
+                // at `)`, so falling through to it with `i` unmoved
+                // loops forever allocating an empty word, pinning a
+                // core on any command containing `$(...)` or `(...)`.
+                at_command = false;
+                out.push(b);
+                i += 1;
+            }
             ' ' | '\t' => {
                 out.push(b);
                 i += 1;
@@ -9947,8 +9957,13 @@ fn rewrite_sudo_as(command: &str, replacement: &str) -> (String, bool) {
                 let word: String = chars[start..i].iter().collect();
                 if at_command && word == "sudo" {
                     // Peek at the next word: leave -S/-n alone.
-                    let rest: String = chars[i..].iter().collect();
-                    let next = rest.split_whitespace().next().unwrap_or("");
+                    // Scan it in place; collecting the whole rest of
+                    // the command here is quadratic on long commands.
+                    let next: String = chars[i..]
+                        .iter()
+                        .skip_while(|c| c.is_whitespace())
+                        .take_while(|c| !c.is_whitespace())
+                        .collect();
                     if next == "-A" || next == "-S" || next == "-n" || next.starts_with("-S") {
                         out.push_str(&word);
                     } else {
@@ -11154,6 +11169,29 @@ mod tests {
         assert_eq!(
             rewrite_sudo("echo café && sudo true"),
             ("echo café && sudo -A true".to_string(), true)
+        );
+        // Closing parens terminate: `$(...)`, subshells, and a bare
+        // `)` used to spin forever (word scan stops at `)` without
+        // advancing), pinning a core at 100% in tool_shell.
+        assert_eq!(
+            rewrite_sudo("echo $(date) && sudo true"),
+            ("echo $(date) && sudo -A true".to_string(), true)
+        );
+        assert_eq!(
+            rewrite_sudo("(sudo true)"),
+            ("(sudo -A true)".to_string(), true)
+        );
+        assert_eq!(
+            rewrite_sudo("echo (hi) there"),
+            ("echo (hi) there".to_string(), false)
+        );
+        assert_eq!(rewrite_sudo(")"), (")".to_string(), false));
+        assert_eq!(
+            rewrite_sudo("for t in a b; do echo $(basename $t); done; sudo true"),
+            (
+                "for t in a b; do echo $(basename $t); done; sudo -A true".to_string(),
+                true
+            )
         );
     }
 
