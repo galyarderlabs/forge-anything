@@ -24,6 +24,7 @@ forge-anything <command> [options]
 | `stop` | Stop the deployed MCP server and tunnel |
 | `restart` | Restart the deployed MCP server and tunnel |
 | `status` | Show whether the deployed services run and answer |
+| `install` | Install the plugin for a harness (`install vibe` for Mistral Vibe) |
 | `upgrade` | Upgrade the installed binary (and the harness plugins with `--plugins`) |
 | `smoke` | Run system integrity checks |
 | `verify` | Run the verification end to end (stdio, or HTTP with `--http`) |
@@ -625,6 +626,28 @@ forge-anything policy remove shell
 forge-anything policy default ask
 forge-anything policy default clear
 ```
+
+## install
+
+Install the Forge Anything plugin for a harness whose plugin system
+is a folder on disk. Today that is Mistral Vibe, which reads plugins
+from `~/.vibe/plugins/<name>/` and has no install command of its own.
+
+```bash
+forge-anything install vibe
+```
+
+The Vibe bundle (skills, every Forge agent as a Vibe subagent, and
+the `mcp.json` that starts the `forge-anything` stdio MCP server) is
+built into the binary, so no repo clone is needed. The command
+writes it to `~/.vibe/plugins/forge-anything` (or
+`$VIBE_HOME/plugins/forge-anything` when `VIBE_HOME` is set),
+replacing any previous install, and prints the next steps. Use
+`--dir <path>` to install somewhere else. Afterwards, in Vibe: run
+`/reload-plugins` (or start a new session), check `/plugins` lists
+`forge-anything`, and try `/forge-anything:using-forge-anything`.
+Re-running after `forge-anything upgrade` updates the plugin copy to
+the new binary's version.
 
 ## upgrade
 

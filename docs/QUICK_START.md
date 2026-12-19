@@ -221,6 +221,18 @@ your confirmation, and only then installs.
 
 Restart any active Hermes sessions after installing.
 
+### Mistral Vibe
+
+Vibe has no plugin install command of its own, so the Forge CLI
+installs the bundled plugin for you:
+
+```bash
+forge-anything install vibe
+```
+
+Then run `/reload-plugins` in Vibe (or start a new session) and
+check `/plugins` lists `forge-anything`.
+
 ## Phase 5: Serve the MCP over HTTP and check it
 
 The MCP is served over HTTP, always behind a bearer token. One command

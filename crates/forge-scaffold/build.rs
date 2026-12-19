@@ -36,6 +36,7 @@ const BUNDLE_DIRS: &[&str] = &[
     ".cursor/commands",
     ".github/extensions",
     "hooks",
+    ".vibe-plugin/forge-anything",
 ];
 
 /// Single files (relative to the repo root) bundled alongside.
@@ -56,6 +57,7 @@ const BUNDLE_FILES: &[&str] = &[
 const MARKERS: &[&str] = &[
     ".agents/skills/using-forge-anything/SKILL.md",
     ".agents/agents/forge-ceo/SOUL.md",
+    ".vibe-plugin/forge-anything/plugin.json",
 ];
 
 /// FNV-1a 64-bit, std-only. The hash keys the extraction cache dir, so a
