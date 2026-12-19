@@ -185,7 +185,7 @@ Delivers the skills, the agents (`.github/agents/` project files), the commands 
 
 ### Hermes Agent
 
-**Recommended: paste this into your Hermes agent.** Hermes' install-time security scan blocks the plain plugin install for this repository, and Forge Anything is deliberately not registered in the official Hermes plugin catalog, so the supported path is your own agent doing the setup with your confirmation. Copy this whole block into your Hermes agent; it reads the docs, explains why the install is blocked and what Forge Anything adds, asks before changing any config, then installs. With the CLI installed, `forge-anything hermes-setup-prompt` prints the same text.
+**Recommended: paste this into your Hermes agent.** Hermes' install-time security scan blocks the plain plugin install for this repository, and Forge Anything is deliberately not registered in the official Hermes plugin catalog, so the supported path is your own agent doing the setup with your confirmation. Copy this whole block into your Hermes agent; it reads the docs, explains why the install is blocked and what Forge Anything adds, asks before changing any config, then installs.
 
 ```text
 Install Forge Anything into this Hermes agent. Read these first, in full, before changing anything:

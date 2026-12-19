@@ -24,7 +24,6 @@ forge-anything <command> [options]
 | `restart` | Restart the deployed MCP server and tunnel |
 | `status` | Show whether the deployed services run and answer |
 | `upgrade` | Upgrade the installed binary (and the harness plugins with `--plugins`) |
-| `hermes-setup-prompt` | Print the copy-paste prompt that installs Forge Anything into a Hermes agent |
 | `smoke` | Run system integrity checks |
 | `verify` | Run the verification end to end (stdio, or HTTP with `--http`) |
 | `version` | Show the installed version |
@@ -660,21 +659,6 @@ and a generated token, and is stopped when done. See
 ```bash
 forge-anything verify
 forge-anything verify --http
-```
-
-## hermes-setup-prompt
-
-Print the copy-paste prompt to paste into your own Hermes agent to
-install Forge Anything there. Hermes' install-time security scan
-blocks the plain plugin install for this repository (false positives
-on skill text), and Forge Anything is deliberately not in the
-official Hermes plugin catalog, so the prompt has your agent read
-the docs, explain the block and the config changes, ask your
-confirmation, and only then install. The same text is in the README
-and in [INTEGRATION.md](INTEGRATION.md#hermes-agent).
-
-```bash
-forge-anything hermes-setup-prompt
 ```
 
 ## version
