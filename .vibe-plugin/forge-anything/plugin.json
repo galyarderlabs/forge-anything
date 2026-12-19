@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "forge-anything",
+  "version": "4.23.0",
+  "description": "Forge anything with AI agents: skills, subagents, and the Forge Anything MCP server for Mistral Vibe.",
+  "author": {
+    "name": "Galyarder Labs",
+    "url": "https://galyarderlabs.com"
+  },
+  "homepage": "https://github.com/galyarderlabs/forge-anything",
+  "repository": "https://github.com/galyarderlabs/forge-anything",
+  "license": "GPL-3.0-or-later",
+  "keywords": [
+    "agents",
+    "skills",
+    "mcp"
+  ],
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "Forge Anything",
+      "toolNamespace": "forge"
+    }
+  }
+}
