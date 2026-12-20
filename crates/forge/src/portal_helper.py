@@ -124,8 +124,10 @@ def main():
         stream_w = int(streams[0][1].get("size", (0, 0))[0])
     except Exception:
         pass
-    frame_w = min(stream_w, 1280) if stream_w else 1280
-    scale = (stream_w / frame_w) if stream_w else 1.0
+    # Unknown stream size: do not downscale at all, or input
+    # coordinates would silently land in the wrong place.
+    frame_w = min(stream_w, 1280) if stream_w else 0
+    scale = (stream_w / frame_w) if frame_w else 1.0
     new_token = res.get("restore_token") or ""
     if new_token:
         fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -140,7 +142,8 @@ def main():
         ["gst-launch-1.0", "-q",
          "pipewiresrc", "fd=%d" % pw_fd, "path=%d" % node_id,
          "!", "videorate", "!", "video/x-raw,framerate=12/1",
-         "!", "videoscale", "!", "video/x-raw,width=%d" % frame_w,
+         ] + (["!", "videoscale", "!", "video/x-raw,width=%d" % frame_w]
+              if frame_w else []) + [
          "!", "videoconvert", "!", "jpegenc", "quality=45",
          "!", "fdsink", "fd=1"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(pw_fd,))
