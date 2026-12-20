@@ -421,14 +421,29 @@ async function frame(){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)frame();});
 (async()=>{for(;;){const t=Date.now();await frame();
-  await new Promise(r=>setTimeout(r,Math.max(0,80-(Date.now()-t))));}})();
-// Ordered input queue: one fetch at a time, moves coalesce.
-let chain=Promise.resolve(),pendingMove=null;
+  await new Promise(r=>setTimeout(r,Math.max(0,100-(Date.now()-t))));}})();
+// Ordered input pump: one fetch at a time. Moves never queue up:
+// while a post is in flight only the latest move is kept, so a slow
+// tunnel cannot build a backlog of stale positions the pointer then
+// replays seconds late. Clicks/keys keep their order behind it.
+let inFlight=false,pendingMove=null,queue=[];
 function send(ev){
-  if(ev.type==='move'){pendingMove=ev;
-    chain=chain.then(async()=>{if(pendingMove){const m=pendingMove;pendingMove=null;await post(m);}});
-    return;}
-  chain=chain.then(()=>post(ev));
+  if(ev.type==='move'){pendingMove=ev;}
+  else{queue.push(ev);}
+  pump();
+}
+async function pump(){
+  if(inFlight)return;inFlight=true;
+  try{
+    for(;;){
+      let ev=null;
+      if(queue.length&&!pendingMove){ev=queue.shift();}
+      else if(pendingMove){ev=pendingMove;pendingMove=null;}
+      else if(queue.length){ev=queue.shift();}
+      else break;
+      await post(ev);
+    }
+  }finally{inFlight=false;}
 }
 async function post(ev){try{await fetch('/desktop/input',{method:'POST',
   headers:{'Content-Type':'application/json'},body:JSON.stringify(ev)});}catch(e){}}
@@ -1583,7 +1598,7 @@ mod tests {
         for needle in [
             "trackpad",
             "Keyboard",
-            "chain=chain.then",
+            "pendingMove=ev",
             "two-finger",
             // Controls live in a bottom-center controller bar; the
             // top navbar is name + logout only.
@@ -1598,6 +1613,11 @@ mod tests {
         let bar = page.split("id=\"controls\"").next().unwrap_or("");
         assert!(!bar.contains("id=\"kbd\""), "keyboard button in navbar");
         assert!(PORTAL_HELPER.contains("videoscale"));
+        // Portal input is logical coordinates, not stream pixels:
+        // physical pixels under fractional scaling are rejected
+        // ("Invalid position") and the pointer snaps top-left.
+        assert!(PORTAL_HELPER.contains("logical_size"));
+        assert!(PORTAL_HELPER.contains("logical_w - 1"));
         // read1: BufferedReader.read(n) held frame tails hostage.
         assert!(PORTAL_HELPER.contains("read1(65536)"));
     }

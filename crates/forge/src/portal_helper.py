@@ -116,18 +116,37 @@ def main():
     if not streams:
         raise RuntimeError("portal granted no screen stream")
     node_id = streams[0][0]
-    # Frames are downscaled for the wire (full-res JPEG at 15fps
-    # through a tunnel is the lag); the viewer sends coordinates in
-    # frame pixels, so input scales back by this ratio.
-    stream_w = 0
-    try:
-        stream_w = int(streams[0][1].get("size", (0, 0))[0])
-    except Exception:
-        pass
+    # NotifyPointerMotionAbsolute takes LOGICAL coordinates (the
+    # stream's logical_size), not stream pixels: under fractional
+    # scaling (e.g. 160%: 1920x1080 stream, 1200x675 logical) sending
+    # physical pixels is rejected with "Invalid position" and the
+    # pointer snaps to the top-left corner. The viewer sends frame
+    # pixels, so input maps frame -> logical per axis.
+    props = streams[0][1] if len(streams[0]) > 1 else {}
+    def geom(name):
+        try:
+            w, h = props.get(name, (0, 0))
+            return int(w), int(h)
+        except Exception:
+            return 0, 0
+    phys_w, phys_h = geom("size")
+    logical_w, logical_h = geom("logical_size")
+    if not logical_w:
+        logical_w, logical_h = phys_w, phys_h
+    if not phys_w:
+        phys_w, phys_h = logical_w, logical_h
+    # Frames are downscaled for the wire: a 1280px JPEG of a detailed
+    # wallpaper was ~265KB, and at phone/tunnel speeds that alone is
+    # the lag. 1024 wide, correct aspect (width-only caps kept the
+    # full height: 1280x1080, squashed and heavier), quality 40.
     # Unknown stream size: do not downscale at all, or input
     # coordinates would silently land in the wrong place.
-    frame_w = min(stream_w, 1280) if stream_w else 0
-    scale = (stream_w / frame_w) if frame_w else 1.0
+    frame_w = min(phys_w, 1024) if phys_w else 0
+    frame_h = 0
+    if frame_w and phys_h:
+        frame_h = max(2, round(frame_w * phys_h / phys_w / 2) * 2)
+    scale_x = (logical_w / frame_w) if frame_w and logical_w else 1.0
+    scale_y = (logical_h / frame_h) if frame_h and logical_h else scale_x
     new_token = res.get("restore_token") or ""
     if new_token:
         fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -145,15 +164,17 @@ def main():
     gst = subprocess.Popen(
         ["gst-launch-1.0", "-q",
          "pipewiresrc", "fd=%d" % pw_fd, "path=%d" % node_id,
-         "!", "queue", "leaky=downstream", "max-size-buffers=2",
-         "!", "videorate", "!", "video/x-raw,framerate=12/1",
-         ] + (["!", "videoscale", "!", "video/x-raw,width=%d" % frame_w]
-              if frame_w else []) + [
-         "!", "videoconvert", "!", "jpegenc", "quality=45",
+         "!", "queue", "leaky=downstream", "max-size-buffers=1",
+         "!", "videorate", "!", "video/x-raw,framerate=10/1",
+         ] + (["!", "videoscale", "!",
+               "video/x-raw,width=%d,height=%d" % (frame_w, frame_h)]
+              if frame_w and frame_h else []) + [
+         "!", "videoconvert", "!", "jpegenc", "quality=40",
          "!", "fdsink", "fd=1"],
         stdout=subprocess.PIPE, stderr=gst_log, pass_fds=(pw_fd,))
     threading.Thread(target=frame_pump, args=(gst,), daemon=True).start()
-    status("ready: portal session live")
+    status("ready: portal session live stream %dx%d logical %dx%d frame %dx%d"
+           % (phys_w, phys_h, logical_w, logical_h, frame_w, frame_h))
     # Input coalescing: pointer moves arrive far faster than portal
     # Notify calls return; without dropping stale moves the queue
     # backlogs and clicks land seconds late (or look frozen). Read
@@ -192,7 +213,8 @@ def main():
                     e.get("type") == "move" for e in events[i + 1:]):
                 continue
             try:
-                handle_input(session, node_id, ev, scale)
+                handle_input(session, node_id, ev, scale_x, scale_y,
+                                 logical_w, logical_h)
             except Exception as e:
                 status("ready: input error: %s" % e)
 
@@ -257,9 +279,19 @@ def send_key(session, sym, state):
         notify("NotifyKeyboardKeysym",
                GLib.Variant("(oa{sv}iu)", (session, {}, sym, state)))
 
-def handle_input(session, node_id, ev, scale=1.0):
+def handle_input(session, node_id, ev, scale_x=1.0, scale_y=None,
+                 logical_w=0, logical_h=0):
     kind = ev.get("type")
-    x, y = float(ev.get("x", 0)) * scale, float(ev.get("y", 0)) * scale
+    if scale_y is None:
+        scale_y = scale_x
+    x = float(ev.get("x", 0)) * scale_x
+    y = float(ev.get("y", 0)) * scale_y
+    # Edge pixels are out of bounds for the portal ("Invalid
+    # position"); clamp inside the logical stream.
+    if logical_w:
+        x = min(max(x, 0.0), logical_w - 1)
+    if logical_h:
+        y = min(max(y, 0.0), logical_h - 1)
     if kind in ("move", "click", "scroll", "down", "up"):
         notify("NotifyPointerMotionAbsolute",
                GLib.Variant("(oa{sv}udd)", (session, {}, node_id, x, y)))
