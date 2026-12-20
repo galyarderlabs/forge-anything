@@ -2,6 +2,11 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **`desktop-key` now speaks the same verbs as `mcp-key`: `show|create|rotate|delete`.** `show` prints the current key raw, `create` refuses when a key exists, `rotate`/`delete` refuse when none does, and rotation is live at once (the key is read fresh per request, no restart). The first-release verbs stay as aliases: `generate`, `set`, `status`, `revoke`. When `FORGE_DESKTOP_KEY` is set in the environment, `create`/`rotate`/`delete` say so instead of pretending the saved key is live.
 ## [4.25.2] - 2026-12-20
 
 ### Fixed

@@ -216,7 +216,7 @@ pub fn handle(
         // No key: the endpoint does not exist. Never an open desktop.
         return DesktopResponse::error(
             404,
-            "desktop is disabled: no desktop key is configured (run: forge-anything desktop-key generate)",
+            "desktop is disabled: no desktop key is configured (run: forge-anything desktop-key create)",
         );
     };
     let session = cookie_session(cookie);
@@ -939,21 +939,92 @@ fn run_input(state: &DesktopState, input: &Input) -> Result<(), String> {
     }
 }
 
-/// `forge-anything desktop-key <generate|set|status|revoke>`.
-/// Generate prints the new key once; status never prints it.
+/// `forge-anything desktop-key <show|create|rotate|delete>` — the
+/// same verbs and semantics as `mcp-key`:
+/// - `show` prints the current key raw, so it can be pasted into the
+///     /desktop login. That is the command.
+/// - `create` generates a key when none exists; refuses when one
+///     already does (use `rotate`).
+/// - `rotate` generates a new key when one exists; refuses when none
+///     does (use `create`). The key is read fresh per request, so the
+///     new key is live at once and the old one stops working — no
+///     service restart, unlike `mcp-key rotate`.
+/// - `delete` removes the key; /desktop turns off immediately.
+///     Refuses when there is no key to delete.
+///
+/// Legacy aliases kept: `generate` (always a fresh key, create or
+/// rotate), `set <key>` (your own key), `status` (enabled? + platform,
+/// never prints the key), `revoke` (idempotent delete).
+/// When `FORGE_DESKTOP_KEY` is set in the environment it beats the
+/// saved config, so create/rotate/delete/generate refuse instead of
+/// pretending the saved value is the live one.
 pub fn run_key_cli(args: &[String]) -> Result<ExitCode, (u8, String)> {
+    let env_key = std::env::var(config::DESKTOP_KEY_ENV)
+        .ok()
+        .filter(|k| !k.trim().is_empty());
+    let env_guard = |action: &str| -> Result<(), (u8, String)> {
+        if env_key.is_some() {
+            Err((
+                1,
+                format!(
+                    "desktop-key: the live key comes from {} in the environment, so {action} would not change it; unset or change that variable instead",
+                    config::DESKTOP_KEY_ENV
+                ),
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    let fresh_key = |verb: &str| -> Result<ExitCode, (u8, String)> {
+        let key = crate::token::generate_token();
+        config::set("desktop-key", &key).map_err(|e| (1, format!("desktop-key: {e}")))?;
+        println!("{key}");
+        println!(
+            "desktop-key: key {verb}. Open /desktop on this machine's Forge domain and enter it; it is live at once."
+        );
+        Ok(ExitCode::from(0))
+    };
     match args.first().map(|s| s.as_str()) {
         None | Some("--help") | Some("-h") | Some("help") => {
             print!("{DESKTOP_KEY_HELP}");
             Ok(ExitCode::from(0))
         }
-        Some("generate") | Some("rotate") => {
-            let key = crate::token::generate_token();
-            config::set("desktop-key", &key).map_err(|e| (1, format!("desktop-key: {e}")))?;
-            println!("desktop key: {key}");
-            println!("saved. Open /desktop on this machine's Forge domain and enter it.");
-            println!("It is shown once here; status never prints it. Generate again to rotate.");
-            Ok(ExitCode::from(0))
+        Some("show") => match configured_key() {
+            Some(key) => {
+                println!("{key}");
+                Ok(ExitCode::from(0))
+            }
+            None => Err((
+                1,
+                "desktop-key: no desktop key is set (create one with: forge-anything desktop-key create)"
+                    .to_string(),
+            )),
+        },
+        Some("create") => {
+            env_guard("create")?;
+            if configured_key().is_some() {
+                return Err((
+                    1,
+                    "desktop-key: a desktop key already exists (rotate it with: forge-anything desktop-key rotate)"
+                        .to_string(),
+                ));
+            }
+            fresh_key("created")
+        }
+        Some("rotate") => {
+            env_guard("rotate")?;
+            if configured_key().is_none() {
+                return Err((
+                    1,
+                    "desktop-key: no desktop key to rotate (create one with: forge-anything desktop-key create)"
+                        .to_string(),
+                ));
+            }
+            fresh_key("rotated; the old key no longer works")
+        }
+        Some("generate") => {
+            env_guard("generate")?;
+            fresh_key("generated")
         }
         Some("set") => {
             let value = args.get(1).ok_or((
@@ -974,12 +1045,18 @@ pub fn run_key_cli(args: &[String]) -> Result<ExitCode, (u8, String)> {
             if value.len() < 16 {
                 return Err((
                     1,
-                    "desktop-key set: key must be at least 16 characters (or use generate)"
+                    "desktop-key set: key must be at least 16 characters (or use create)"
                         .to_string(),
                 ));
             }
             config::set("desktop-key", &value).map_err(|e| (1, format!("desktop-key: {e}")))?;
             println!("desktop-key: set");
+            if env_key.is_some() {
+                println!(
+                    "desktop-key: note {} is set in the environment and overrides the saved key",
+                    config::DESKTOP_KEY_ENV
+                );
+            }
             Ok(ExitCode::from(0))
         }
         Some("status") => {
@@ -998,7 +1075,18 @@ pub fn run_key_cli(args: &[String]) -> Result<ExitCode, (u8, String)> {
             );
             Ok(ExitCode::from(0))
         }
-        Some("revoke") | Some("delete") => {
+        Some("delete") => {
+            env_guard("delete")?;
+            if configured_key().is_none() {
+                return Err((1, "desktop-key: no desktop key to delete".to_string()));
+            }
+            config::unset("desktop-key").map_err(|e| (1, format!("desktop-key: {e}")))?;
+            println!("desktop-key: key deleted (/desktop disabled)");
+            println!("bring it back with: forge-anything desktop-key create");
+            Ok(ExitCode::from(0))
+        }
+        Some("revoke") => {
+            env_guard("revoke")?;
             let was = config::unset("desktop-key").map_err(|e| (1, format!("desktop-key: {e}")))?;
             println!(
                 "{}",
@@ -1013,32 +1101,38 @@ pub fn run_key_cli(args: &[String]) -> Result<ExitCode, (u8, String)> {
         Some(other) => Err((
             1,
             format!(
-                "desktop-key: unknown action '{other}'. Actions: generate, set, status, revoke"
+                "desktop-key: unknown action '{other}'. Actions: show, create, rotate, delete (aliases: generate, set, status, revoke)"
             ),
         )),
     }
 }
 
-const DESKTOP_KEY_HELP: &str = "forge-anything desktop-key: the key for /desktop.\n\
+const DESKTOP_KEY_HELP: &str = "forge-anything desktop-key: show, create, rotate, or delete the key for /desktop.\n\
      \n\
-     Usage: forge-anything desktop-key <action>\n\
+     Usage:\n\
+     \x20 forge-anything desktop-key <show|create|rotate|delete>\n\
      \n\
-     Actions:\n\
-     \x20 generate   Create a new desktop key (printed once) and save it\n\
-     \x20 set <key>  Save your own key (at least 16 characters; '-' reads stdin)\n\
-     \x20 status     Show whether /desktop is enabled (never prints the key)\n\
-     \x20 revoke     Remove the key; /desktop turns off immediately\n\
+     \x20 show    Print the current key, so it can be pasted into the /desktop login\n\
+     \x20 create  Generate a key when none exists (refuses when one does)\n\
+     \x20 rotate  Generate a new key; it is live at once and the old one stops working\n\
+     \x20 delete  Remove the key; /desktop turns off immediately\n\
+     \n\
+     Aliases: generate (always a fresh key), set <key> (your own key, at\n\
+     least 16 characters; '-' reads stdin), status (enabled? + platform,\n\
+     never prints the key), revoke (idempotent delete).\n\
      \n\
      /desktop serves this machine's desktop, live in a browser, on the\n\
      same domain as /mcp. The desktop key is separate from the MCP\n\
      bearer token on purpose: one is for agents, one is for you, and\n\
-     either can be revoked without breaking the other. With no key\n\
-     configured, /desktop is disabled entirely.\n\
+     either can be deleted without breaking the other. With no key\n\
+     configured, /desktop is disabled entirely. `show` prints the raw\n\
+     key on purpose: that is the command.\n\
      \n\
      Examples:\n\
-     \x20 forge-anything desktop-key generate\n\
-     \x20 forge-anything desktop-key status\n\
-     \x20 forge-anything desktop-key revoke\n\
+     \x20 forge-anything desktop-key create\n\
+     \x20 forge-anything desktop-key show\n\
+     \x20 forge-anything desktop-key rotate\n\
+     \x20 forge-anything desktop-key delete\n\
      \n";
 
 /// GNOME Wayland path: a helper process (embedded Python, Gio DBus)
@@ -1261,6 +1355,19 @@ mod tests {
             "restore_token",
         ] {
             assert!(PORTAL_HELPER.contains(needle), "helper missing {needle}");
+        }
+    }
+
+    #[test]
+    fn desktop_key_help_matches_mcp_key_verbs() {
+        for verb in ["show", "create", "rotate", "delete"] {
+            assert!(DESKTOP_KEY_HELP.contains(verb), "help missing {verb}");
+        }
+        for alias in ["generate", "set", "status", "revoke"] {
+            assert!(
+                DESKTOP_KEY_HELP.contains(alias),
+                "help missing alias {alias}"
+            );
         }
     }
 
