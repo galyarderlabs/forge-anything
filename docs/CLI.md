@@ -279,8 +279,10 @@ own `update-*` scripts (in `~/.local/bin` and `~/bin`) that the MCP
 Computer-use voice narration uses the `voice-*` settings: point
 `voice-api-base` at your OpenAI-compatible router (for example
 9Router) and `voice-model` at a speech model reachable through it;
-`voice-api-key` is optional, `voice-voice` picks the voice
-(default `alloy`), and `voice-narrator-model` optionally names a
+`voice-api-key` is optional, `voice-voice` optionally picks a
+separate voice name (unset means no `voice` field is sent; skip it
+when the voice id is embedded in the model name), and
+`voice-narrator-model` optionally names a
 small chat model that turns each computer-call step into one spoken
 line. `voice-narration off` mutes it. Unset or unreachable means
 silent computer use, never a failed call. See

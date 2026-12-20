@@ -48,7 +48,7 @@ pub struct VoiceConfig {
     pub base: String,
     pub model: String,
     pub key: String,
-    pub voice: String,
+    pub voice: Option<String>,
     pub narrator_model: Option<String>,
 }
 
@@ -70,7 +70,10 @@ pub fn voice_config() -> Option<VoiceConfig> {
         base: get("FORGE_VOICE_API_BASE")?,
         model: get("FORGE_VOICE_MODEL")?,
         key: get("FORGE_VOICE_API_KEY").unwrap_or_default(),
-        voice: get("FORGE_VOICE_VOICE").unwrap_or_else(|| "alloy".to_string()),
+        // No default voice: many gateways embed the voice in the
+        // model name and take only model+input; sending a made-up
+        // "alloy" would break them. Only sent when set.
+        voice: get("FORGE_VOICE_VOICE").filter(|v| !v.trim().is_empty()),
         narrator_model: get("FORGE_VOICE_NARRATOR_MODEL"),
     })
 }
@@ -259,14 +262,23 @@ fn speak(cfg: &VoiceConfig, line: &str) {
 
 /// Synthesize and play one line on the worker thread. All errors
 /// are swallowed (silence is the failure mode).
-fn synthesize_and_play(cfg: &VoiceConfig, line: &str) {
-    let body = obj(vec![
+/// Speech request body. `voice` is included only when the operator
+/// set `voice-voice`; gateways that embed the voice id in the model
+/// name take exactly model+input and must not receive a voice field.
+fn speech_body(cfg: &VoiceConfig, line: &str) -> String {
+    let mut fields = vec![
         ("model", Json::Str(cfg.model.clone())),
         ("input", Json::Str(line.to_string())),
-        ("voice", Json::Str(cfg.voice.clone())),
-        ("response_format", Json::Str("wav".to_string())),
-    ])
-    .to_string_compact();
+    ];
+    if let Some(voice) = &cfg.voice {
+        fields.push(("voice", Json::Str(voice.clone())));
+    }
+    fields.push(("response_format", Json::Str("wav".to_string())));
+    obj(fields).to_string_compact()
+}
+
+fn synthesize_and_play(cfg: &VoiceConfig, line: &str) {
+    let body = speech_body(cfg, line);
     let Some(audio) = post_bytes(&cfg.base, "audio/speech", &cfg.key, &body, 30) else {
         return;
     };
@@ -463,6 +475,30 @@ mod tests {
         let line = template_line("type_text", &args);
         assert_eq!(line, "Typing.");
         assert!(!line.contains("hunter2"));
+    }
+
+    fn test_cfg(voice: Option<&str>) -> VoiceConfig {
+        VoiceConfig {
+            base: "http://127.0.0.1:20128/v1".to_string(),
+            model: "el/eleven_v4/voice-id-here".to_string(),
+            key: String::new(),
+            voice: voice.map(str::to_string),
+            narrator_model: None,
+        }
+    }
+
+    #[test]
+    fn speech_body_omits_voice_when_unset() {
+        let body = speech_body(&test_cfg(None), "Clicking.");
+        assert!(!body.contains("\"voice\""), "body: {body}");
+        assert!(body.contains("\"model\":\"el/eleven_v4/voice-id-here\""));
+        assert!(body.contains("\"input\":\"Clicking.\""));
+    }
+
+    #[test]
+    fn speech_body_includes_voice_when_set() {
+        let body = speech_body(&test_cfg(Some("alloy")), "Clicking.");
+        assert!(body.contains("\"voice\":\"alloy\""), "body: {body}");
     }
 
     #[test]
