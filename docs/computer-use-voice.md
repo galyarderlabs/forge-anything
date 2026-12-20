@@ -2,22 +2,72 @@
 
 Status: built. Direction from the operator, 21 Dec 2026.
 
-Setup, one line each (base URL is your own router, for example
-9Router; the key line is only needed when your router wants one):
+## Setup
 
-```bash
-forge-anything config set voice-api-base "http://127.0.0.1:20128/v1"
-forge-anything config set voice-model "your-speech-model-here"
-forge-anything config set voice-api-key "your-router-key-here"
-forge-anything config set voice-narration on
-```
+Narration needs a speech (text-to-speech) endpoint. Forge does not bundle
+one and holds no model key of its own; instead it calls an
+**OpenAI-compatible base URL** you point it at — any gateway or router
+that speaks the OpenAI API shape (`/v1/audio/speech` for speech,
+`/v1/chat/completions` for the optional narrator) works, for example
+your own router. That is the whole point of the OpenAI-compatible shape:
+swap the gateway or the speech model by changing two config values, no
+provider lock-in, no new key unless your gateway wants one.
 
-Optional: `voice-voice` (default `alloy`) and
-`voice-narrator-model` (a small chat model through the same router
-that writes the spoken line; without it the calling agent's
-`narration` argument or a plain template speaks). Mute with
-`forge-anything config set voice-narration off`. Settings apply
-without a server restart.
+Step by step, one copy-paste line each:
+
+1. Point Forge at your gateway's OpenAI-compatible base URL:
+
+   ```bash
+   forge-anything config set voice-api-base "http://127.0.0.1:20128/v1"
+   ```
+
+2. Name the text-to-speech model on that gateway — this is the model
+   that turns the narration line into audio:
+
+   ```bash
+   forge-anything config set voice-model "your-speech-model-here"
+   ```
+
+3. Only if your gateway requires a key, set it (skip this line when it
+   does not):
+
+   ```bash
+   forge-anything config set voice-api-key "your-router-key-here"
+   ```
+
+   If the key is restricted to an allowed-models list on the gateway,
+   the speech model from step 2 must be on that list. A key allowed only
+   chat models rejects the speech request (typically HTTP 403), and by
+   design Forge then continues computer use silently instead of failing
+   the call — so the symptom is "no voice, no error". Add the exact
+   `voice-model` id to the key's allowed models on your gateway and
+   save; no Forge restart is needed.
+
+4. Optional: a small, fast chat model on the same gateway that writes
+   the spoken line from each step. Without it, the calling agent's
+   `narration` argument or a plain template speaks instead:
+
+   ```bash
+   forge-anything config set voice-narrator-model "your-small-chat-model-here"
+   ```
+
+5. Optional: pick a voice name your speech model offers (default
+   `alloy`):
+
+   ```bash
+   forge-anything config set voice-voice "alloy"
+   ```
+
+6. Turn narration on:
+
+   ```bash
+   forge-anything config set voice-narration on
+   ```
+
+Mute any time with `forge-anything config set voice-narration off`.
+Settings apply without a server restart. If the endpoint is down,
+unreachable, or rejects the request, computer use keeps running
+silently — narration failure never fails a computer-call.
 
 ## Problem
 
