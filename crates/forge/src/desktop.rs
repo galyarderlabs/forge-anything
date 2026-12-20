@@ -1001,6 +1001,7 @@ pub fn run_key_cli(args: &[String]) -> Result<ExitCode, (u8, String)> {
             )),
         },
         Some("create") => {
+            env_guard("create")?;
             if configured_key().is_some() {
                 return Err((
                     1,
