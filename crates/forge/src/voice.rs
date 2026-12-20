@@ -28,15 +28,22 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// One narration at a time, and identical lines inside this window
-/// are dropped (a burst of clicks must not become a chant).
-static SPEAK_LOCK: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// Narration queue: one worker thread speaks lines in order, so
+/// playback never overlaps and callers never block on network or
+/// audio. Bounded: a burst drops lines instead of building a backlog
+/// of stale narration. Identical lines inside the dedupe window are
+/// dropped too (a burst of clicks must not become a chant).
+static SPEAK_QUEUE: Mutex<Option<std::sync::mpsc::SyncSender<(VoiceConfig, String)>>> =
+    Mutex::new(None);
+static LAST_LINE: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 const DEDUPE_WINDOW: Duration = Duration::from_secs(8);
 const MAX_LINE_CHARS: usize = 240;
 const MAX_AUDIO_BYTES: u64 = 8_000_000;
+static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Resolved voice settings, read fresh per step so `config set`
 /// applies without a server restart (the sudo-password pattern).
+#[derive(Clone)]
 pub struct VoiceConfig {
     pub base: String,
     pub model: String,
@@ -213,25 +220,45 @@ fn narrator_line(cfg: &VoiceConfig, tool: &str, arguments: &Json) -> Option<Stri
     if line.is_empty() { None } else { Some(line) }
 }
 
-/// Synthesize and play one line. Serialized and deduped; all errors
-/// are swallowed (silence is the failure mode).
+/// Queue one line for the narration worker. Returns immediately;
+/// a full queue drops the line (stale narration helps nobody).
 fn speak(cfg: &VoiceConfig, line: &str) {
     let line: String = line.trim().chars().take(MAX_LINE_CHARS).collect();
     if line.is_empty() {
         return;
     }
-    let Ok(mut guard) = SPEAK_LOCK.lock() else {
-        return;
-    };
-    if let Some((last, at)) = &*guard {
-        if *last == line && at.elapsed() < DEDUPE_WINDOW {
-            return;
+    if let Ok(mut last) = LAST_LINE.lock() {
+        if let Some((prev, at)) = &*last {
+            if *prev == line && at.elapsed() < DEDUPE_WINDOW {
+                return;
+            }
         }
+        *last = Some((line.clone(), Instant::now()));
     }
-    *guard = Some((line.clone(), Instant::now()));
+    let sender = {
+        let Ok(mut guard) = SPEAK_QUEUE.lock() else {
+            return;
+        };
+        if guard.is_none() {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<(VoiceConfig, String)>(4);
+            std::thread::spawn(move || {
+                while let Ok((cfg, line)) = rx.recv() {
+                    synthesize_and_play(&cfg, &line);
+                }
+            });
+            *guard = Some(tx);
+        }
+        guard.as_ref().expect("queue just set").clone()
+    };
+    let _ = sender.try_send((cfg.clone(), line));
+}
+
+/// Synthesize and play one line on the worker thread. All errors
+/// are swallowed (silence is the failure mode).
+fn synthesize_and_play(cfg: &VoiceConfig, line: &str) {
     let body = obj(vec![
         ("model", Json::Str(cfg.model.clone())),
-        ("input", Json::Str(line)),
+        ("input", Json::Str(line.to_string())),
         ("voice", Json::Str(cfg.voice.clone())),
         ("response_format", Json::Str("wav".to_string())),
     ])
@@ -242,7 +269,11 @@ fn speak(cfg: &VoiceConfig, line: &str) {
     if audio.is_empty() || audio.len() as u64 > MAX_AUDIO_BYTES {
         return;
     }
-    let path = std::env::temp_dir().join(format!("forge-voice-{}.wav", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "forge-voice-{}-{}.wav",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     if std::fs::write(&path, &audio).is_err() {
         return;
     }
@@ -349,8 +380,9 @@ fn post_raw(
     max_time: u64,
 ) -> Option<(Vec<u8>, i32)> {
     let tmp = std::env::temp_dir().join(format!(
-        "forge-voice-body-{}-{}.json",
+        "forge-voice-body-{}-{}-{}.json",
         std::process::id(),
+        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         path.replace('/', "-")
     ));
     {
@@ -366,18 +398,36 @@ fn post_raw(
         .arg(MAX_AUDIO_BYTES.to_string())
         .arg("-w")
         .arg("\n%{http_code}");
-    if !key.is_empty() {
-        cmd.arg("-H").arg(format!("Authorization: Bearer {key}"));
+    // The key goes through a curl config on stdin, never argv
+    // (argv is world-readable in the process list).
+    let curl_config = if key.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "header = \"Authorization: Bearer {}\"\n",
+            key.replace('\\', "\\\\").replace('"', "\\\"")
+        )
+    };
+    if !curl_config.is_empty() {
+        cmd.arg("-K").arg("-");
     }
-    let out = cmd
+    let child = cmd
         .arg("-H")
         .arg("Content-Type: application/json")
         .arg("-d")
         .arg(format!("@{}", tmp.display()))
         .arg(&url)
-        .stdin(Stdio::null())
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok();
+    let out = child.and_then(|mut child| {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(curl_config.as_bytes());
+        }
+        child.wait_with_output().ok()
+    });
     let _ = std::fs::remove_file(&tmp);
     let out = out?;
     let stdout = out.stdout;

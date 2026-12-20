@@ -9160,6 +9160,12 @@ fn tools_list() -> Json {
                     "timeout",
                     int_prop("Seconds to wait for the driver (default 30, max 60)."),
                 ),
+                (
+                    "narration",
+                    str_prop(
+                        "Optional one short spoken line for this step (voice narration; silent when unconfigured or muted).",
+                    ),
+                ),
             ],
             vec!["tool"],
         ),
