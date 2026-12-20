@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# SessionStart hook for forge-anything plugin
+
+set -euo pipefail
+
+# Optional first argument selects the output contract. Default (no argument)
+# auto-detects Claude Code, Cursor, or Copilot CLI from the environment.
+# "antigravity" emits the Antigravity SessionStart contract (injectSteps with
+# a systemMessage step). "codex" emits the Codex SessionStart contract
+# (additionalContext nested under hookSpecificOutput with hookEventName).
+# "vibe" emits the Mistral Vibe session_start contract
+# (hook_specific_output.additional_context). No other argument is accepted.
+mode="${1:-}"
+
+# Determine plugin root directory
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PLUGIN_ROOT="${PLUGIN_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
+
+# Check if legacy skills directory exists and build warning
+warning_message=""
+legacy_skills_dir="${HOME}/.config/skills"
+if [ -d "$legacy_skills_dir" ]; then
+    warning_message="\n\n<important-reminder>IN YOUR FIRST REPLY AFTER SEEING THIS MESSAGE YOU MUST TELL THE USER:⚠️ **WARNING:** Forge Anything now uses Claude Code's skills system. Custom skills in ~/.config/skills will not be read. Move custom skills to ~/.claude/skills instead. To make this message go away, remove ~/.config/skills</important-reminder>"
+fi
+
+# Read using-forge-anything content
+bootstrap_skill_path="${PLUGIN_ROOT}/.agents/skills/using-forge-anything/SKILL.md"
+# The Vibe bundle carries skills/ at its root, not .agents/skills/.
+if [ ! -f "$bootstrap_skill_path" ]; then
+  bootstrap_skill_path="${PLUGIN_ROOT}/skills/using-forge-anything/SKILL.md"
+fi
+bootstrap_content=$(cat "$bootstrap_skill_path" 2>&1 || echo "Error reading bootstrap skill")
+
+# Escape string for JSON embedding
+escape_for_json() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    s="${s//$'\t'/\\t}"
+    printf '%s' "$s"
+}
+
+# Memory snapshot: the workdir MEMORY.md and USER.md, injected full
+# at session start so the agent begins knowing, not searching.
+# FORGE_HOME overrides the workdir, same rule as the MCP server.
+forge_home="${FORGE_HOME:-${HOME}/forge-anything}"
+memory_context=""
+for memory_file in "MEMORY.md" "USER.md"; do
+  if [ -f "${forge_home}/${memory_file}" ]; then
+    memory_content=$(cat "${forge_home}/${memory_file}")
+    memory_escaped=$(escape_for_json "$memory_content")
+    memory_context="${memory_context}\n\n**${memory_file} (from ${forge_home}, frozen at session start; write updates through the memory tool):**\n\n${memory_escaped}"
+  fi
+done
+
+bootstrap_escaped=$(escape_for_json "$bootstrap_content")
+warning_escaped=$(escape_for_json "$warning_message")
+session_context="<EXTREMELY_IMPORTANT>\nYou have forge-anything.\n\n**Below is the full content of your 'forge-anything:using-forge-anything' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}${memory_context}\n\n${warning_escaped}\n</EXTREMELY_IMPORTANT>"
+
+# Output context injection as JSON.
+if [ "$mode" = "antigravity" ]; then
+  # Antigravity SessionStart contract: injectSteps with a systemMessage step.
+  # No metadata field: agy panics on systemMessage.metadata and drops the
+  # whole hook output. The legacy warning is Claude Code-specific, so it is
+  # not part of this context.
+  antigravity_context="<EXTREMELY_IMPORTANT>\nYou have forge-anything.\n\n**Below is the full content of your 'forge-anything:using-forge-anything' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}${memory_context}\n</EXTREMELY_IMPORTANT>"
+  printf '{\n  "injectSteps": [{\n    "systemMessage": {\n      "systemMessage": "%s"\n    }\n  }]\n}\n' "$antigravity_context"
+elif [ "$mode" = "vibe" ]; then
+  # Mistral Vibe session_start contract: hook_specific_output.additional_context.
+  # The legacy warning is Claude Code-specific, so it is not included.
+  vibe_context="<EXTREMELY_IMPORTANT>\nYou have forge-anything.\n\n**Below is the full content of your 'forge-anything:using-forge-anything' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}${memory_context}\n</EXTREMELY_IMPORTANT>"
+  printf '{\n  "hook_specific_output": {\n    "additional_context": "%s"\n  }\n}\n' "$vibe_context"
+elif [ "$mode" = "codex" ]; then
+  # Codex SessionStart contract: additionalContext nested under
+  # hookSpecificOutput with hookEventName. A top-level additionalContext
+  # is not a SessionStart output field and is silently dropped.
+  printf '{\n  "hookSpecificOutput": {\n    "hookEventName": "SessionStart",\n    "additionalContext": "%s"\n  }\n}\n' "$session_context"
+elif [ -n "${CURSOR_PLUGIN_ROOT:-}" ]; then
+  printf '{\n  "additional_context": "%s"\n}\n' "$session_context"
+elif [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -z "${COPILOT_CLI:-}" ]; then
+  printf '{\n  "hookSpecificOutput": {\n    "hookEventName": "SessionStart",\n    "additionalContext": "%s"\n  }\n}\n' "$session_context"
+else
+  printf '{\n  "additionalContext": "%s"\n}\n' "$session_context"
+fi
+
+exit 0

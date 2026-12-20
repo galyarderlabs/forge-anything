@@ -4,6 +4,10 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Mistral Vibe plugin hooks.** The Vibe bundle now ships `ai.mistral.vibe/hooks.toml` with the same session-start bootstrap other harnesses inject (using-forge-anything skill plus workdir `MEMORY.md`/`USER.md`), so `/hooks` in Vibe shows `forge-anything:session-start` instead of nothing. Re-run `forge-anything install vibe` and start a new session.
+
 ### Changed
 
 - **`desktop-key` now speaks the same verbs as `mcp-key`: `show|create|rotate|delete`.** `show` prints the current key raw, `create` refuses when a key exists, `rotate`/`delete` refuse when none does, and rotation is live at once (the key is read fresh per request, no restart). The first-release verbs stay as aliases: `generate`, `set`, `status`, `revoke`. When `FORGE_DESKTOP_KEY` is set in the environment, `create`/`rotate`/`delete` say so instead of pretending the saved key is live.

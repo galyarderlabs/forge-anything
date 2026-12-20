@@ -4,9 +4,11 @@
 Vibe reads Agent Plugins 1.0 bundles from ~/.vibe/plugins/<name>/ and
 rejects any path or symlink resolving outside the plugin directory, so
 the bundle carries real copies: skills from .agents/skills/, subagents
-converted from agents/*.md to ai.mistral.vibe/agents/*.toml, plus
-plugin.json (with the ai.mistral.vibe extension) and mcp.json pointing
-at the forge-anything stdio MCP server.
+converted from agents/*.md to ai.mistral.vibe/agents/*.toml, the
+session-start hook (ai.mistral.vibe/hooks.toml + hooks/session-start,
+same bootstrap other harnesses inject), plus plugin.json (with the
+ai.mistral.vibe extension) and mcp.json pointing at the forge-anything
+stdio MCP server.
 
 The bundle deliberately lives in its own folder, not the repo root: a
 root plugin.json made Codex resolve this repo as AgentPlugin format and
@@ -146,6 +148,21 @@ def expected_files() -> dict[Path, bytes]:
             if src.is_file() and not src.is_symlink():
                 rel = Path("skills") / src.relative_to(SKILLS_SRC)
                 files[rel] = src.read_bytes()
+    files[Path("ai.mistral.vibe/hooks.toml")] = (
+        "# Forge Anything lifecycle hooks for Mistral Vibe.\n"
+        "# Same session-start bootstrap the other harnesses inject: the\n"
+        "# using-forge-anything skill plus the workdir MEMORY.md/USER.md.\n\n"
+        "[[hooks]]\n"
+        'name = "session-start"\n'
+        'type = "session_start"\n'
+        'match = "re:startup|resume|clear|fork"\n'
+        'command = "bash \\"$PLUGIN_ROOT/ai.mistral.vibe/hooks/session-start\\" vibe"\n'
+        "timeout = 30.0\n"
+        'description = "Load Forge Anything bootstrap context at session start."\n'
+    ).encode()
+    files[Path("ai.mistral.vibe/hooks/session-start")] = (
+        REPO / "hooks" / "session-start"
+    ).read_bytes()
     for agent in sorted(AGENTS_SRC.glob("*.md")):
         name, content = agent_toml(agent)
         files[Path("ai.mistral.vibe/agents") / f"{name}.toml"] = content.encode()
