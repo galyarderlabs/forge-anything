@@ -51,11 +51,15 @@ Step by step, one copy-paste line each:
    forge-anything config set voice-narrator-model "your-small-chat-model-here"
    ```
 
-5. Optional: pick a voice name your speech model offers (default
-   `alloy`):
+5. Optional, only for gateways that pick the voice with a separate
+   voice name in the speech request: set that name. There is no
+   default; when `voice-voice` is unset, Forge sends no `voice`
+   field at all (just model + input). Skip this step entirely when
+   the voice id is already embedded in the model name from step 2,
+   which is how many routers name speech models:
 
    ```bash
-   forge-anything config set voice-voice "alloy"
+   forge-anything config set voice-voice "your-voice-name-here"
    ```
 
 6. Turn narration on:
