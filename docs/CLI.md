@@ -517,9 +517,9 @@ Platform notes:
   xdg-desktop-portal ScreenCast + RemoteDesktop interfaces: open
   `/desktop`, log in, then approve the screen-sharing dialog that
   appears on the machine; the desktop goes live and mouse/keyboard
-  work through the portal. A restore token is saved
-  (`~/forge-anything/desktop-portal.token`, mode 0600) so later
-  sessions can skip the dialog where the portal supports it.
+  work through the portal. GNOME does not allow persistent
+  remote-desktop sessions, so the dialog is approved once each
+  time the portal session starts.
   Needs `python3-gi` (PyGObject) and `gst-launch-1.0` with
   `pipewiresrc` on the machine, for example
   `sudo apt install python3-gi gstreamer1.0-tools gstreamer1.0-pipewire`

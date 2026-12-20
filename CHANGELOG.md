@@ -2,6 +2,19 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.25.1] - 2026-12-20
+
+### Fixed
+
+- **`/desktop` on GNOME Wayland: the portal dialog never appeared.**
+  The portal helper listened for the request response on a path built
+  from one handle token while sending a different token in the method
+  options, so `CreateSession` timed out and no dialog was ever shown.
+  Two more GNOME rejections were found on a real machine and fixed:
+  embedded cursor mode is unavailable and remote-desktop sessions
+  cannot persist, so the approval dialog now appears and is approved
+  once per portal session start.
+
 ## [4.25.0] - 2026-12-19
 
 ### Added
