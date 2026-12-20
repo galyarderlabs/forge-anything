@@ -2,6 +2,22 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.26.1] - 2026-12-21
+
+### Fixed
+
+- **/desktop pointer snapped to the top-left corner on GNOME
+  fractional scaling.** Portal input takes logical coordinates
+  (`logical_size`), but the helper sent stream pixels; past the
+  logical bounds the portal rejects the move ("Invalid position")
+  and the pointer resets. Input now maps frame pixels to logical
+  coordinates per axis and clamps inside the stream.
+- **/desktop lag.** Frames were 1280px wide with the full height
+  kept (1280x1080, squashed, ~265KB each); now 1024 wide at the
+  correct aspect, quality 40, 10fps, and the viewer's input pump
+  keeps only the latest move while a post is in flight instead of
+  queueing stale positions behind a slow tunnel.
+
 ## [4.26.0] - 2026-12-21
 
 ### Added
