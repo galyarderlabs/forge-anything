@@ -369,8 +369,13 @@ fn viewer_page() -> String {
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Forge Desktop</title><style>
 body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif;overscroll-behavior:none}
-#bar{display:flex;gap:.5rem;align-items:center;padding:.4rem .7rem;background:#1c1c1c;flex-wrap:wrap}
-#bar button{background:#333;color:#eee;border:0;border-radius:6px;padding:.4rem .8rem;cursor:pointer;font-size:.95rem}
+#bar{display:flex;gap:.5rem;align-items:center;padding:.4rem .7rem;background:#1c1c1c;height:48px;box-sizing:border-box}
+#bar button,#controls button{background:#333;color:#eee;border:0;border-radius:6px;padding:.4rem .8rem;cursor:pointer;font-size:.95rem}
+#controls{position:fixed;left:50%;transform:translateX(-50%);
+ bottom:calc(14px + env(safe-area-inset-bottom));z-index:4;display:flex;gap:.5rem;
+ background:rgba(28,28,28,.88);padding:.45rem;border-radius:999px;
+ box-shadow:0 4px 18px rgba(0,0,0,.55);backdrop-filter:blur(6px)}
+#controls button{border-radius:999px;padding:.5rem 1rem;white-space:nowrap}
 #wrap{position:relative}
 #screen{display:block;width:100vw;height:calc(100dvh - 48px);object-fit:contain;cursor:none;touch-action:none;user-select:none;-webkit-user-select:none}
 :fullscreen #screen{height:100dvh}
@@ -382,30 +387,39 @@ body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif;oversc
 </style></head><body>
 <div id="bar"><strong>Forge Desktop</strong><span id="msg"></span>
 <span style="flex:1"></span>
+<form method="post" action="/desktop/logout" style="margin:0">
+<button type="submit">Log out</button></form></div>
+<div id="controls">
 <button id="kbd">Keyboard</button>
 <button id="full">Fullscreen</button>
 <button id="keys">Ctrl+Alt+Del</button>
-<form method="post" action="/desktop/logout" style="margin:0">
-<button type="submit">Log out</button></form></div>
+</div>
 <div id="wrap" title="trackpad: drag moves cursor, tap clicks, two-finger tap right-clicks"><img id="screen" alt="desktop" draggable="false">
 <svg id="cur" viewBox="0 0 18 24"><path d="M1 1 L1 20 L6 15 L9 22 L12 21 L9 14 L16 14 Z" fill="#fff" stroke="#000"/></svg></div>
 <input id="kb" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
 <script>
 const img=document.getElementById('screen'),msg=document.getElementById('msg'),
 cur=document.getElementById('cur'),kb=document.getElementById('kb');
-let url=null,busy=false;
+let url=null,busy=false,lastOk=Date.now();
+// A hung fetch must never freeze the viewer: every frame request
+// times out, busy always resets, and decode is never awaited (it
+// can stall on mobile browsers while the frame is already fine).
 async function frame(){
   if(busy)return;busy=true;
+  const ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),5000);
   try{
-    const r=await fetch('/desktop/frame',{cache:'no-store'});
+    const r=await fetch('/desktop/frame',{cache:'no-store',signal:ctl.signal});
     if(r.status===401){location.href='/desktop';return;}
     if(!r.ok){const j=await r.json().catch(()=>({}));msg.textContent=j.error||('frame '+r.status);}
-    else{msg.textContent='';const b=await r.blob();const u=URL.createObjectURL(b);
-      img.src=u;try{await img.decode();}catch(e){}
-      if(url)URL.revokeObjectURL(url);url=u;drawCur();}
-  }catch(e){msg.textContent='connection lost';}
-  busy=false;
+    else{msg.textContent='';lastOk=Date.now();
+      const b=await r.blob();const u=URL.createObjectURL(b);
+      const old=url;url=u;img.src=u;drawCur();
+      if(old)setTimeout(()=>URL.revokeObjectURL(old),1000);}
+  }catch(e){msg.textContent=Date.now()-lastOk>6000?'reconnecting…':'connection lost';}
+  finally{clearTimeout(timer);busy=false;}
 }
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)frame();});
 (async()=>{for(;;){const t=Date.now();await frame();
   await new Promise(r=>setTimeout(r,Math.max(0,80-(Date.now()-t))));}})();
 // Ordered input queue: one fetch at a time, moves coalesce.
@@ -1368,6 +1382,16 @@ fn ensure_portal(state: &DesktopState) -> Result<String, String> {
             .map_err(|e| format!("cannot write portal helper: {e}"))?;
         let _ = std::fs::remove_file(&frame_path);
         let _ = std::fs::remove_file(&status_path);
+        // Helper stderr to a log file, never /dev/null: a frozen
+        // frame with no log is undebuggable.
+        let log_dir = parent.join("logs");
+        let _ = std::fs::create_dir_all(&log_dir);
+        let stderr = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_dir.join("portal-helper.log"))
+            .map(Stdio::from)
+            .unwrap_or_else(|_| Stdio::null());
         let mut child = Command::new("python3")
             .arg(&script)
             .arg(&frame_path)
@@ -1375,7 +1399,7 @@ fn ensure_portal(state: &DesktopState) -> Result<String, String> {
             .arg(&token_path)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(stderr)
             .spawn()
             .map_err(|e| format!("cannot start portal helper: {e}"))?;
         let stdin = child.stdin.take().ok_or("portal helper has no stdin")?;
@@ -1534,10 +1558,26 @@ mod tests {
     #[test]
     fn viewer_is_trackpad_with_ordered_input() {
         let page = viewer_page();
-        for needle in ["trackpad", "Keyboard", "chain=chain.then", "two-finger"] {
+        for needle in [
+            "trackpad",
+            "Keyboard",
+            "chain=chain.then",
+            "two-finger",
+            // Controls live in a bottom-center controller bar; the
+            // top navbar is name + logout only.
+            "id=\"controls\"",
+            "bottom:calc(14px",
+            // A hung frame fetch must not freeze the viewer.
+            "AbortController",
+            "finally{clearTimeout(timer);busy=false;}",
+        ] {
             assert!(page.contains(needle), "viewer missing {needle}");
         }
+        let bar = page.split("id=\"controls\"").next().unwrap_or("");
+        assert!(!bar.contains("id=\"kbd\""), "keyboard button in navbar");
         assert!(PORTAL_HELPER.contains("videoscale"));
+        // read1: BufferedReader.read(n) held frame tails hostage.
+        assert!(PORTAL_HELPER.contains("read1(65536)"));
     }
 
     #[test]
