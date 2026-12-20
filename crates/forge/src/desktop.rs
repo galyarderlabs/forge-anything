@@ -366,12 +366,15 @@ fn viewer_page() -> String {
 body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif}
 #bar{display:flex;gap:.6rem;align-items:center;padding:.4rem .7rem;background:#1c1c1c}
 #bar button{background:#333;color:#eee;border:0;border-radius:6px;padding:.35rem .8rem;cursor:pointer}
-#screen{display:block;width:100vw;height:calc(100vh - 42px);object-fit:contain;cursor:crosshair}
+#screen{display:block;width:100vw;height:calc(100dvh - 42px);object-fit:contain;cursor:crosshair;touch-action:none}
+:fullscreen #screen{height:100dvh}
+:fullscreen #bar{position:fixed;top:0;left:0;right:0;z-index:2;opacity:.85}
 #msg{color:#ffb74d}
 </style></head><body>
 <div id="bar"><strong>Forge Desktop</strong><span id="msg"></span>
 <span style="flex:1"></span>
-<button id="keys">Send Ctrl+Alt+Del</button>
+<button id="full">Fullscreen</button>
+<button id="keys">Ctrl+Alt+Del</button>
 <form method="post" action="/desktop/logout" style="margin:0">
 <button type="submit">Log out</button></form></div>
 <img id="screen" alt="desktop" draggable="false">
@@ -389,7 +392,9 @@ async function frame(){
   }catch(e){msg.textContent='connection lost';}
   busy=false;
 }
-setInterval(frame,200);frame();
+(async()=>{for(;;){const t=Date.now();await frame();
+  const wait=Math.max(0,66-(Date.now()-t));
+  await new Promise(r=>setTimeout(r,wait));}})();
 function pos(e){const r=img.getBoundingClientRect();
   const sx=img.naturalWidth/r.width,sy=img.naturalHeight/r.height;
   const s=Math.max(sx,sy);
@@ -397,14 +402,26 @@ function pos(e){const r=img.getBoundingClientRect();
   return{x:Math.round((e.clientX-r.left-ox)*s),y:Math.round((e.clientY-r.top-oy)*s)};}
 async function send(ev){try{await fetch('/desktop/input',{method:'POST',
   headers:{'Content-Type':'application/json'},body:JSON.stringify(ev)});}catch(e){}}
-let lastMove=0;
-img.addEventListener('mousemove',e=>{const n=Date.now();if(n-lastMove<80)return;
+let lastMove=0,downAt=null;
+img.addEventListener('pointermove',e=>{const n=Date.now();if(n-lastMove<50)return;
   lastMove=n;const p=pos(e);send({type:'move',x:p.x,y:p.y});});
-img.addEventListener('mousedown',e=>{e.preventDefault();const p=pos(e);
-  send({type:'click',x:p.x,y:p.y,button:e.button});});
+img.addEventListener('pointerdown',e=>{e.preventDefault();img.setPointerCapture(e.pointerId);
+  const p=pos(e);downAt={x:p.x,y:p.y,t:Date.now()};
+  send({type:'down',x:p.x,y:p.y,button:e.button||0});});
+img.addEventListener('pointerup',e=>{e.preventDefault();const p=pos(e);
+  send({type:'up',x:p.x,y:p.y,button:e.button||0});downAt=null;});
+img.addEventListener('pointercancel',e=>{const p=pos(e);
+  send({type:'up',x:p.x,y:p.y,button:0});downAt=null;});
 img.addEventListener('contextmenu',e=>e.preventDefault());
 img.addEventListener('wheel',e=>{e.preventDefault();const p=pos(e);
   send({type:'scroll',x:p.x,y:p.y,dy:e.deltaY>0?1:-1});},{passive:false});
+document.getElementById('full').onclick=async()=>{
+  try{
+    if(document.fullscreenElement){await document.exitFullscreen();}
+    else{await document.documentElement.requestFullscreen();
+      if(screen.orientation&&screen.orientation.lock){
+        try{await screen.orientation.lock('landscape');}catch(e){}}}
+  }catch(e){msg.textContent='fullscreen not allowed here';}};
 document.getElementById('keys').onclick=()=>send({type:'key',key:'ctrl+alt+Delete'});
 document.addEventListener('keydown',e=>{
   if(e.key==='F5'||(e.ctrlKey&&e.key==='r'))return;
@@ -677,6 +694,14 @@ fn apply_input(state: &DesktopState, event: &Json) -> Result<&'static str, Strin
             run_input(state, &Input::Click(num("x")?, num("y")?, num("button")?))?;
             Ok("click")
         }
+        "down" => {
+            run_input(state, &Input::Down(num("x")?, num("y")?, num("button")?))?;
+            Ok("down")
+        }
+        "up" => {
+            run_input(state, &Input::Up(num("x")?, num("y")?, num("button")?))?;
+            Ok("up")
+        }
         "scroll" => {
             run_input(state, &Input::Scroll(num("x")?, num("y")?, num("dy")?))?;
             Ok("scroll")
@@ -715,6 +740,8 @@ fn apply_input(state: &DesktopState, event: &Json) -> Result<&'static str, Strin
 enum Input {
     Move(i64, i64),
     Click(i64, i64, i64),
+    Down(i64, i64, i64),
+    Up(i64, i64, i64),
     Scroll(i64, i64, i64),
     Key(String),
     Type(String),
@@ -739,6 +766,8 @@ fn input_argv(input: &Input) -> Result<(&'static str, Vec<String>), String> {
                 Input::Move(x, y) => vec![format!("m:{x},{y}")],
                 Input::Click(x, y, 2) => vec![format!("rc:{x},{y}")],
                 Input::Click(x, y, _) => vec![format!("c:{x},{y}")],
+                Input::Down(x, y, _) => vec![format!("dd:{x},{y}")],
+                Input::Up(x, y, _) => vec![format!("du:{x},{y}")],
                 Input::Scroll(_, _, dy) => vec![format!("w:{}", if *dy > 0 { -5 } else { 5 })],
                 Input::Key(key) => vec![format!("kp:{}", mac_key(key))],
                 Input::Type(text) => vec![format!("t:{text}")],
@@ -788,6 +817,28 @@ fn input_argv(input: &Input) -> Result<(&'static str, Vec<String>), String> {
                     _ => "1".to_string(),
                 },
             ],
+            Input::Down(x, y, button) => vec![
+                "mousemove".into(),
+                x.to_string(),
+                y.to_string(),
+                "mousedown".into(),
+                match button {
+                    1 => "2".into(),
+                    2 => "3".into(),
+                    _ => "1".into(),
+                },
+            ],
+            Input::Up(x, y, button) => vec![
+                "mousemove".into(),
+                x.to_string(),
+                y.to_string(),
+                "mouseup".into(),
+                match button {
+                    1 => "2".into(),
+                    2 => "3".into(),
+                    _ => "1".into(),
+                },
+            ],
             Input::Scroll(x, y, dy) => vec![
                 "mousemove".into(),
                 x.to_string(),
@@ -811,6 +862,8 @@ fn input_argv(input: &Input) -> Result<(&'static str, Vec<String>), String> {
                 y.to_string(),
             ],
             Input::Click(_, _, _) => vec!["click".into(), "0xC0".into()],
+            Input::Down(_, _, _) => vec!["click".into(), "0x40".into()],
+            Input::Up(_, _, _) => vec!["click".into(), "0x80".into()],
             Input::Type(text) => vec!["type".into(), "--".into(), text.clone()],
             _ => {
                 return Err(
@@ -863,6 +916,26 @@ Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern voi
             };
             format!(
                 "{prelude}[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point({x},{y}); [W.U]::mouse_event({down},0,0,0,[System.IntPtr]::Zero); [W.U]::mouse_event({up},0,0,0,[System.IntPtr]::Zero)"
+            )
+        }
+        Input::Down(x, y, button) => {
+            let down = match button {
+                2 => "0x0008",
+                1 => "0x0020",
+                _ => "0x0002",
+            };
+            format!(
+                "{prelude}[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point({x},{y}); [W.U]::mouse_event({down},0,0,0,[System.IntPtr]::Zero)"
+            )
+        }
+        Input::Up(x, y, button) => {
+            let up = match button {
+                2 => "0x0010",
+                1 => "0x0040",
+                _ => "0x0004",
+            };
+            format!(
+                "{prelude}[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point({x},{y}); [W.U]::mouse_event({up},0,0,0,[System.IntPtr]::Zero)"
             )
         }
         Input::Scroll(x, y, dy) => format!(
@@ -1271,6 +1344,12 @@ fn portal_input(state: &DesktopState, input: &Input) -> Result<(), String> {
         Input::Move(x, y) => format!("{{\"type\":\"move\",\"x\":{x},\"y\":{y}}}"),
         Input::Click(x, y, b) => {
             format!("{{\"type\":\"click\",\"x\":{x},\"y\":{y},\"button\":{b}}}")
+        }
+        Input::Down(x, y, b) => {
+            format!("{{\"type\":\"down\",\"x\":{x},\"y\":{y},\"button\":{b}}}")
+        }
+        Input::Up(x, y, b) => {
+            format!("{{\"type\":\"up\",\"x\":{x},\"y\":{y},\"button\":{b}}}")
         }
         Input::Scroll(x, y, dy) => {
             format!("{{\"type\":\"scroll\",\"x\":{x},\"y\":{y},\"dy\":{dy}}}")

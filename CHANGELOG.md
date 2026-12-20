@@ -8,6 +8,10 @@ All notable changes to Forge Anything will be documented in this file.
 
 - **Mistral Vibe plugin hooks.** The Vibe bundle now ships `ai.mistral.vibe/hooks.toml` with the same session-start bootstrap other harnesses inject (using-forge-anything skill plus workdir `MEMORY.md`/`USER.md`), so `/hooks` in Vibe shows `forge-anything:session-start` instead of nothing. Re-run `forge-anything install vibe` and start a new session. The same command now also writes every Forge agent as a selectable agent in `~/.vibe/agents/forge-<name>.toml` — plugins can only ship subagents, so `/agent` showed only `default`; now `/agent forge-<name>` picks a Forge agent.
 
+### Fixed
+
+- **`/desktop` viewer on a phone: fullscreen, touch control, less delay.** The viewer only listened to mouse events, so touch did nothing; it now uses pointer events (tap = click, drag = move with button held, via new down/up input on every platform incl. the GNOME portal), has a Fullscreen button that also locks landscape where the browser allows, and polls frames adaptively (next frame as soon as the last lands, ~15 fps) with lighter JPEGs from the portal stream.
+
 ### Changed
 
 - **`desktop-key` now speaks the same verbs as `mcp-key`: `show|create|rotate|delete`.** `show` prints the current key raw, `create` refuses when a key exists, `rotate`/`delete` refuse when none does, and rotation is live at once (the key is read fresh per request, no restart). The first-release verbs stay as aliases: `generate`, `set`, `status`, `revoke`. When `FORGE_DESKTOP_KEY` is set in the environment, `create`/`rotate`/`delete` say so instead of pretending the saved key is live.

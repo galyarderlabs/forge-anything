@@ -129,8 +129,8 @@ def main():
     gst = subprocess.Popen(
         ["gst-launch-1.0", "-q",
          "pipewiresrc", "fd=%d" % pw_fd, "path=%d" % node_id,
-         "!", "videorate", "!", "video/x-raw,framerate=10/1",
-         "!", "videoconvert", "!", "jpegenc", "quality=70",
+         "!", "videorate", "!", "video/x-raw,framerate=15/1",
+         "!", "videoconvert", "!", "jpegenc", "quality=55",
          "!", "fdsink", "fd=1"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(pw_fd,))
     threading.Thread(target=frame_pump, args=(gst,), daemon=True).start()
@@ -191,12 +191,13 @@ def send_key(session, sym, state):
 def handle_input(session, node_id, ev):
     kind = ev.get("type")
     x, y = float(ev.get("x", 0)), float(ev.get("y", 0))
-    if kind in ("move", "click", "scroll"):
+    if kind in ("move", "click", "scroll", "down", "up"):
         notify("NotifyPointerMotionAbsolute",
                GLib.Variant("(oa{sv}udd)", (session, {}, node_id, x, y)))
-    if kind == "click":
+    if kind in ("click", "down", "up"):
         btn = BUTTONS.get(int(ev.get("button", 0)), 0x110)
-        for state in (1, 0):
+        states = (1, 0) if kind == "click" else ((1,) if kind == "down" else (0,))
+        for state in states:
             notify("NotifyPointerButton",
                    GLib.Variant("(oa{sv}iu)", (session, {}, btn, state)))
     elif kind == "scroll":
