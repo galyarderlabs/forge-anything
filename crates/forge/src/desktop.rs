@@ -357,29 +357,42 @@ font-size:1rem;cursor:pointer}}.err{{color:#ff8a80}}</style></head><body>\
 }
 
 fn viewer_page() -> String {
-    // Poll frames, forward mouse/keyboard. Coordinates are scaled
-    // from the displayed image to the frame's natural size, so the
-    // server always receives real desktop pixels.
-    r#"<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+    // Standard remote control, not a touchscreen: a real mouse moves
+    // the cursor absolutely; touch is a trackpad (drag moves the
+    // cursor, tap clicks where the cursor is, two-finger tap is
+    // right-click, two-finger drag scrolls, press-and-hold drags).
+    // Input events go through one ordered queue: down/up fired as
+    // parallel fetches can arrive reversed, which eats the click.
+    // Coordinates are frame pixels; the portal helper scales them
+    // back to stream pixels when frames are downscaled for the wire.
+    r##"<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Forge Desktop</title><style>
-body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif}
-#bar{display:flex;gap:.6rem;align-items:center;padding:.4rem .7rem;background:#1c1c1c}
-#bar button{background:#333;color:#eee;border:0;border-radius:6px;padding:.35rem .8rem;cursor:pointer}
-#screen{display:block;width:100vw;height:calc(100dvh - 42px);object-fit:contain;cursor:crosshair;touch-action:none}
+body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif;overscroll-behavior:none}
+#bar{display:flex;gap:.5rem;align-items:center;padding:.4rem .7rem;background:#1c1c1c;flex-wrap:wrap}
+#bar button{background:#333;color:#eee;border:0;border-radius:6px;padding:.4rem .8rem;cursor:pointer;font-size:.95rem}
+#wrap{position:relative}
+#screen{display:block;width:100vw;height:calc(100dvh - 48px);object-fit:contain;cursor:none;touch-action:none;user-select:none;-webkit-user-select:none}
 :fullscreen #screen{height:100dvh}
-:fullscreen #bar{position:fixed;top:0;left:0;right:0;z-index:2;opacity:.85}
+:fullscreen #bar{position:fixed;top:0;left:0;right:0;z-index:3;opacity:.9}
+#cur{position:absolute;width:18px;height:24px;pointer-events:none;z-index:2;display:none;
+ filter:drop-shadow(0 0 2px #000)}
 #msg{color:#ffb74d}
+#kb{position:fixed;left:0;bottom:0;width:10px;height:10px;opacity:.01;border:0;padding:0}
 </style></head><body>
 <div id="bar"><strong>Forge Desktop</strong><span id="msg"></span>
 <span style="flex:1"></span>
+<button id="kbd">Keyboard</button>
 <button id="full">Fullscreen</button>
 <button id="keys">Ctrl+Alt+Del</button>
 <form method="post" action="/desktop/logout" style="margin:0">
 <button type="submit">Log out</button></form></div>
-<img id="screen" alt="desktop" draggable="false">
+<div id="wrap" title="trackpad: drag moves cursor, tap clicks, two-finger tap right-clicks"><img id="screen" alt="desktop" draggable="false">
+<svg id="cur" viewBox="0 0 18 24"><path d="M1 1 L1 20 L6 15 L9 22 L12 21 L9 14 L16 14 Z" fill="#fff" stroke="#000"/></svg></div>
+<input id="kb" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
 <script>
-const img=document.getElementById('screen'),msg=document.getElementById('msg');
+const img=document.getElementById('screen'),msg=document.getElementById('msg'),
+cur=document.getElementById('cur'),kb=document.getElementById('kb');
 let url=null,busy=false;
 async function frame(){
   if(busy)return;busy=true;
@@ -388,30 +401,76 @@ async function frame(){
     if(r.status===401){location.href='/desktop';return;}
     if(!r.ok){const j=await r.json().catch(()=>({}));msg.textContent=j.error||('frame '+r.status);}
     else{msg.textContent='';const b=await r.blob();const u=URL.createObjectURL(b);
-      img.src=u;if(url)URL.revokeObjectURL(url);url=u;}
+      img.src=u;try{await img.decode();}catch(e){}
+      if(url)URL.revokeObjectURL(url);url=u;drawCur();}
   }catch(e){msg.textContent='connection lost';}
   busy=false;
 }
 (async()=>{for(;;){const t=Date.now();await frame();
-  const wait=Math.max(0,66-(Date.now()-t));
-  await new Promise(r=>setTimeout(r,wait));}})();
-function pos(e){const r=img.getBoundingClientRect();
-  const sx=img.naturalWidth/r.width,sy=img.naturalHeight/r.height;
-  const s=Math.max(sx,sy);
-  const ox=(r.width-img.naturalWidth/s)/2,oy=(r.height-img.naturalHeight/s)/2;
-  return{x:Math.round((e.clientX-r.left-ox)*s),y:Math.round((e.clientY-r.top-oy)*s)};}
-async function send(ev){try{await fetch('/desktop/input',{method:'POST',
+  await new Promise(r=>setTimeout(r,Math.max(0,80-(Date.now()-t))));}})();
+// Ordered input queue: one fetch at a time, moves coalesce.
+let chain=Promise.resolve(),pendingMove=null;
+function send(ev){
+  if(ev.type==='move'){pendingMove=ev;
+    chain=chain.then(async()=>{if(pendingMove){const m=pendingMove;pendingMove=null;await post(m);}});
+    return;}
+  chain=chain.then(()=>post(ev));
+}
+async function post(ev){try{await fetch('/desktop/input',{method:'POST',
   headers:{'Content-Type':'application/json'},body:JSON.stringify(ev)});}catch(e){}}
-let lastMove=0,downAt=null;
-img.addEventListener('pointermove',e=>{const n=Date.now();if(n-lastMove<50)return;
-  lastMove=n;const p=pos(e);send({type:'move',x:p.x,y:p.y});});
-img.addEventListener('pointerdown',e=>{e.preventDefault();img.setPointerCapture(e.pointerId);
-  const p=pos(e);downAt={button:e.button||0};
-  send({type:'down',x:p.x,y:p.y,button:e.button||0});});
-img.addEventListener('pointerup',e=>{e.preventDefault();const p=pos(e);
-  send({type:'up',x:p.x,y:p.y,button:e.button||0});downAt=null;});
-img.addEventListener('pointercancel',e=>{const p=pos(e);
-  send({type:'up',x:p.x,y:p.y,button:downAt?downAt.button:0});downAt=null;});
+function view(){const r=img.getBoundingClientRect();
+  const s=Math.max(img.naturalWidth/r.width,img.naturalHeight/r.height)||1;
+  return{r,s,ox:(r.width-img.naturalWidth/s)/2,oy:(r.height-img.naturalHeight/s)/2};}
+function pos(e){const v=view();
+  return{x:Math.round((e.clientX-v.r.left-v.ox)*v.s),
+         y:Math.round((e.clientY-v.r.top-v.oy)*v.s)};}
+// Cursor in frame pixels; starts center, drawn as an overlay because
+// GNOME does not embed the cursor in the stream.
+let cx=null,cy=null;
+function drawCur(){if(cx===null||!img.naturalWidth)return;const v=view();
+  cur.style.display='block';
+  cur.style.left=(v.ox+cx/v.s)+'px';cur.style.top=(v.oy+cy/v.s)+'px';}
+function moveTo(x,y){cx=Math.max(0,Math.min(img.naturalWidth-1,x));
+  cy=Math.max(0,Math.min(img.naturalHeight-1,y));drawCur();
+  send({type:'move',x:cx,y:cy});}
+const touches=new Map();let downInfo=null,holdTimer=null,dragging=false,scrollAcc=0;
+img.addEventListener('pointerdown',e=>{e.preventDefault();
+  img.setPointerCapture(e.pointerId);
+  if(cx===null&&img.naturalWidth){cx=img.naturalWidth/2;cy=img.naturalHeight/2;}
+  if(e.pointerType==='mouse'){const p=pos(e);cx=p.x;cy=p.y;drawCur();
+    send({type:'down',x:p.x,y:p.y,button:e.button||0});return;}
+  touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(touches.size===1){downInfo={t:Date.now(),moved:0,two:false};
+    holdTimer=setTimeout(()=>{if(touches.size===1&&downInfo&&downInfo.moved<8){
+      dragging=true;send({type:'down',x:cx,y:cy,button:0});
+      if(navigator.vibrate)navigator.vibrate(30);}},450);}
+  else if(touches.size===2){clearTimeout(holdTimer);if(downInfo)downInfo.two=true;}
+});
+img.addEventListener('pointermove',e=>{
+  if(e.pointerType==='mouse'){if(e.buttons===0){const p=pos(e);moveTo(p.x,p.y);}
+    else{const p=pos(e);cx=p.x;cy=p.y;drawCur();send({type:'move',x:p.x,y:p.y});}
+    return;}
+  const t=touches.get(e.pointerId);if(!t)return;
+  const dx=e.clientX-t.x,dy=e.clientY-t.y;t.x=e.clientX;t.y=e.clientY;
+  if(downInfo)downInfo.moved+=Math.abs(dx)+Math.abs(dy);
+  if(touches.size===2){scrollAcc+=dy;
+    if(Math.abs(scrollAcc)>24){send({type:'scroll',x:cx,y:cy,dy:scrollAcc>0?-1:1});scrollAcc=0;}
+    return;}
+  const v=view(),gain=1.6;
+  moveTo(cx+dx*v.s*gain,cy+dy*v.s*gain);
+});
+function endTouch(e,cancelled){
+  if(e.pointerType==='mouse'){const p=pos(e);
+    send({type:'up',x:p.x,y:p.y,button:e.button||0});return;}
+  const wasTwo=downInfo&&downInfo.two;
+  touches.delete(e.pointerId);clearTimeout(holdTimer);
+  if(dragging){send({type:'up',x:cx,y:cy,button:0});dragging=false;}
+  else if(!cancelled&&downInfo&&Date.now()-downInfo.t<400&&downInfo.moved<12){
+    send({type:'click',x:cx,y:cy,button:wasTwo?2:0});}
+  if(touches.size===0)downInfo=null;
+}
+img.addEventListener('pointerup',e=>{e.preventDefault();endTouch(e,false);});
+img.addEventListener('pointercancel',e=>endTouch(e,true));
 img.addEventListener('contextmenu',e=>e.preventDefault());
 img.addEventListener('wheel',e=>{e.preventDefault();const p=pos(e);
   send({type:'scroll',x:p.x,y:p.y,dy:e.deltaY>0?1:-1});},{passive:false});
@@ -423,7 +482,19 @@ document.getElementById('full').onclick=async()=>{
         try{await screen.orientation.lock('landscape');}catch(e){}}}
   }catch(e){msg.textContent='fullscreen not allowed here';}};
 document.getElementById('keys').onclick=()=>send({type:'key',key:'ctrl+alt+Delete'});
+document.getElementById('kbd').onclick=()=>{kb.value=' ';kb.focus();};
+kb.addEventListener('input',()=>{
+  const v=kb.value;
+  if(v.length<1){send({type:'key',key:'BackSpace'});}
+  else if(v.length>1){send({type:'type',text:v.slice(1)});}
+  kb.value=' ';
+});
+kb.addEventListener('keydown',e=>{
+  if(e.key==='Enter'){e.preventDefault();send({type:'key',key:'Return'});}
+  else if(e.key==='Backspace'&&kb.value.length<=1){/* input event handles */}
+});
 document.addEventListener('keydown',e=>{
+  if(e.target===kb&&e.key.length===1)return;
   if(e.key==='F5'||(e.ctrlKey&&e.key==='r'))return;
   e.preventDefault();
   const mods=[];if(e.ctrlKey)mods.push('ctrl');if(e.altKey)mods.push('alt');
@@ -435,7 +506,7 @@ document.addEventListener('keydown',e=>{
   if(['Control','Alt','Shift','Meta'].includes(e.key))return;
   send({type:'key',key:[...mods,name].join('+')});
 });
-</script></body></html>"#
+</script></body></html>"##
         .to_string()
 }
 
@@ -594,15 +665,25 @@ fn capture_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String
         let png = base.with_extension("png").to_string_lossy().into_owned();
         let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".to_string());
         vec![
-            ("grim", vec![jpg.clone()], "image/jpeg"),
+            (
+                "grim",
+                vec!["-q".into(), "45".into(), jpg.clone()],
+                "image/jpeg",
+            ),
             (
                 "scrot",
-                vec!["--overwrite".into(), jpg.clone()],
+                vec!["--overwrite".into(), "-q".into(), "45".into(), jpg.clone()],
                 "image/jpeg",
             ),
             (
                 "import",
-                vec!["-window".into(), "root".into(), jpg.clone()],
+                vec![
+                    "-window".into(),
+                    "root".into(),
+                    "-quality".into(),
+                    "45".into(),
+                    jpg.clone(),
+                ],
                 "image/jpeg",
             ),
             (
@@ -1448,6 +1529,15 @@ mod tests {
                 "help missing alias {alias}"
             );
         }
+    }
+
+    #[test]
+    fn viewer_is_trackpad_with_ordered_input() {
+        let page = viewer_page();
+        for needle in ["trackpad", "Keyboard", "chain=chain.then", "two-finger"] {
+            assert!(page.contains(needle), "viewer missing {needle}");
+        }
+        assert!(PORTAL_HELPER.contains("videoscale"));
     }
 
     #[test]

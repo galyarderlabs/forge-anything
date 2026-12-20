@@ -116,6 +116,18 @@ def main():
     if not streams:
         raise RuntimeError("portal granted no screen stream")
     node_id = streams[0][0]
+    # Frames are downscaled for the wire (full-res JPEG at 15fps
+    # through a tunnel is the lag); the viewer sends coordinates in
+    # frame pixels, so input scales back by this ratio.
+    stream_w = 0
+    try:
+        stream_w = int(streams[0][1].get("size", (0, 0))[0])
+    except Exception:
+        pass
+    # Unknown stream size: do not downscale at all, or input
+    # coordinates would silently land in the wrong place.
+    frame_w = min(stream_w, 1280) if stream_w else 0
+    scale = (stream_w / frame_w) if frame_w else 1.0
     new_token = res.get("restore_token") or ""
     if new_token:
         fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -129,15 +141,17 @@ def main():
     gst = subprocess.Popen(
         ["gst-launch-1.0", "-q",
          "pipewiresrc", "fd=%d" % pw_fd, "path=%d" % node_id,
-         "!", "videorate", "!", "video/x-raw,framerate=15/1",
-         "!", "videoconvert", "!", "jpegenc", "quality=55",
+         "!", "videorate", "!", "video/x-raw,framerate=12/1",
+         ] + (["!", "videoscale", "!", "video/x-raw,width=%d" % frame_w]
+              if frame_w else []) + [
+         "!", "videoconvert", "!", "jpegenc", "quality=45",
          "!", "fdsink", "fd=1"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(pw_fd,))
     threading.Thread(target=frame_pump, args=(gst,), daemon=True).start()
     status("ready: portal session live")
     for line in sys.stdin:
         try:
-            handle_input(session, node_id, json.loads(line))
+            handle_input(session, node_id, json.loads(line), scale)
         except Exception as e:
             status("ready: input error: %s" % e)
 
@@ -188,9 +202,9 @@ def send_key(session, sym, state):
         notify("NotifyKeyboardKeysym",
                GLib.Variant("(oa{sv}iu)", (session, {}, sym, state)))
 
-def handle_input(session, node_id, ev):
+def handle_input(session, node_id, ev, scale=1.0):
     kind = ev.get("type")
-    x, y = float(ev.get("x", 0)), float(ev.get("y", 0))
+    x, y = float(ev.get("x", 0)) * scale, float(ev.get("y", 0)) * scale
     if kind in ("move", "click", "scroll", "down", "up"):
         notify("NotifyPointerMotionAbsolute",
                GLib.Variant("(oa{sv}udd)", (session, {}, node_id, x, y)))

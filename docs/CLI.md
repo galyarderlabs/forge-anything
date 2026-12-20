@@ -516,9 +516,15 @@ forge-anything desktop-key show
 ```
 
 Then open `https://<your-forge-domain>/desktop`, enter the key,
-and the desktop appears full-screen in the browser: mouse move,
-click (left/middle/right), scroll, and typing all go to the real
-desktop. Log out from the top bar when done.
+and the desktop appears in the browser. Control is standard remote
+mouse and keyboard, not a touchscreen: a real mouse moves the cursor
+and clicks (left/middle/right) where it points; on a phone the screen
+is a trackpad — drag to move the cursor, tap to click where the
+cursor is, two-finger tap for right-click, two-finger drag to scroll,
+press-and-hold then drag to drag things. The Keyboard button opens
+the phone keyboard; a hardware keyboard types directly. Fullscreen
+locks landscape where the browser allows. Log out from the top bar
+when done.
 
 Platform notes:
 

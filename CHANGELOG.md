@@ -2,6 +2,21 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **`/desktop` is now standard remote mouse + keyboard, and much less
+  laggy.** Touch was a touchscreen (tap where you want the click, and
+  parallel input fetches could arrive reversed and eat it); now the
+  phone screen is a trackpad — drag moves the cursor (drawn as an
+  overlay, since GNOME does not embed it), tap clicks at the cursor,
+  two-finger tap right-clicks, two-finger drag scrolls,
+  press-and-hold drags — input goes through one ordered queue, and a
+  Keyboard button opens the phone keyboard. Frames are downscaled to
+  1280px wide at lower JPEG quality instead of full-resolution, which
+  was the lag through the tunnel; input coordinates scale back.
+
 ## [4.25.3] - 2026-12-20
 
 ### Added
