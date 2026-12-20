@@ -2,6 +2,17 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.26.1] - 2026-12-21
+
+### Fixed
+
+- **Voice narration no longer sends a default `voice`.** Gateways
+  that embed the voice id in the model name take only model + input;
+  Forge was always sending `voice: "alloy"`. `voice-voice` now has
+  no default: unset means no `voice` field in the speech request,
+  set means it is sent. Docs clarify `voice-voice` is only for
+  gateways with separate voice names.
+
 ## [4.26.0] - 2026-12-21
 
 ### Added
