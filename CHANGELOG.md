@@ -2,6 +2,27 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.25.5] - 2026-12-20
+
+### Fixed
+
+- **`/desktop` no longer freezes after approving the GNOME dialog,
+  and the controls moved to a bottom controller bar.** The portal
+  frame pump read the GStreamer pipe with a buffered `read(65536)`,
+  which blocks until 64 KB or EOF — frame tails sat in the buffer
+  until the next frame filled it, a frozen picture on a quiet
+  desktop; it now uses `read1`. The viewer's frame fetch had no
+  timeout and awaited image decode, so one hung fetch froze the
+  page for good; it now times out and always recovers. Pointer
+  moves coalesce in the helper so clicks do not backlog, the
+  pipeline drops stale frames instead of queueing them, helper
+  + GStreamer stderr log to files instead of `/dev/null`, a dead
+  frame pump now takes the helper down instead of reporting
+  "ready" over a frozen frame, and a frame file stale for 30s
+  restarts the portal session automatically. The top
+  bar is now just the name and Log out; Keyboard, Fullscreen, and
+  Ctrl+Alt+Del sit in a controller bar centered at the bottom.
+
 ## [4.25.4] - 2026-12-20
 
 ### Fixed
