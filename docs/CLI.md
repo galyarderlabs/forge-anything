@@ -695,7 +695,11 @@ add`), Antigravity (`plugin install` again), OpenCode (`plugin
 update`), Copilot (`plugin marketplace update` then `plugin update`),
 Hermes (`plugins update`). Cursor has no CLI update path, so it is
 reported as a manual step: re-add the marketplace, reinstall from
-the `/plugin` UI, and restart the agent. Every harness needs a
+the `/plugin` UI, and restart the agent. Mistral Vibe has no update
+command either, so when its plugin copy is installed
+(`~/.vibe/plugins/forge-anything`) every upgrade refreshes it and
+the selectable `forge-*` agents with the new binary, with or
+without `--plugins`. Every harness needs a
 reload, a restart, or a new session to load the new plugin copy.
 
 OpenCode only registers a plugin installed through `plugin add`

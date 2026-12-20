@@ -278,7 +278,7 @@ Install, step by step:
 3. Start a new Vibe session, or run `/reload-plugins` in a running one.
 4. Verify: run `/plugins` and check `forge-anything` is listed, run a skill with `/forge-anything:using-forge-anything`, and check `/mcp` shows the `forge-anything` server. Subagents appear as `forge-anything:<agent>`, for example `forge-anything:software-engineer`. The hook appears in `/hooks` as `forge-anything:session-start` in new sessions (hook changes apply to new sessions, not a running one).
 
-To update, upgrade the CLI and run `forge-anything install vibe` again, then `/reload-plugins`. If a `forge-anything` MCP server already exists in your Vibe `config.toml`, Vibe disables the plugin's server and warns — remove one of the two. Maintainers regenerate the bundle with `python3 scripts/sync-vibe-plugin.py` after changing skills or agents; `--check` fails on drift.
+To update, just upgrade the CLI: `forge-anything upgrade` refreshes the installed Vibe plugin copy (and the selectable `forge-*` agents) with the new binary automatically, then `/reload-plugins` in Vibe. If a `forge-anything` MCP server already exists in your Vibe `config.toml`, Vibe disables the plugin's server and warns — remove one of the two. Maintainers regenerate the bundle with `python3 scripts/sync-vibe-plugin.py` after changing skills or agents; `--check` fails on drift.
 
 ## Update
 
