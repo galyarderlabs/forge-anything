@@ -42,9 +42,16 @@ def token():
     counter[0] += 1
     return "forge%d_%d" % (os.getpid(), counter[0])
 
-def request(iface, method, params, timeout=30):
-    """Call a portal method that answers via a Request Response signal."""
+def request(iface, method, params_fn, timeout=30):
+    """Call a portal method that answers via a Request Response signal.
+
+    params_fn receives the handle token: the Response signal arrives
+    on the request object path built from that exact token, so the
+    handle_token option in the params MUST be the same value, or the
+    reply is delivered to a path nobody is listening on and the call
+    times out with no dialog ever shown."""
     tok = token()
+    params = params_fn(tok)
     req_path = "/org/freedesktop/portal/desktop/request/%s/%s" % (sender, tok)
     result = {}
     loop = GLib.MainLoop()
@@ -54,7 +61,6 @@ def request(iface, method, params, timeout=30):
     sub = conn.signal_subscribe(BUS, "org.freedesktop.portal.Request",
                                 "Response", req_path, None,
                                 Gio.DBusSignalFlags.NONE, on_response)
-    # handle_token must be the last options dict; callers pass it in.
     try:
         conn.call_sync(BUS, PATH, iface, method, params, None,
                        Gio.DBusCallFlags.NONE, -1, None)
@@ -70,8 +76,8 @@ def request(iface, method, params, timeout=30):
         raise RuntimeError("portal request was denied or cancelled (code %d)" % result["code"])
     return result["results"]
 
-def opts(extra=None):
-    o = {"handle_token": GLib.Variant("s", token())}
+def opts(handle_token, extra=None):
+    o = {"handle_token": GLib.Variant("s", handle_token)}
     if extra:
         o.update(extra)
     return o
@@ -84,27 +90,28 @@ def main():
     except OSError:
         pass
     status("starting: asking xdg-desktop-portal for a remote desktop session")
-    create_opts = opts({"session_handle_token": GLib.Variant("s", token())})
     res = request("org.freedesktop.portal.RemoteDesktop", "CreateSession",
-                  GLib.Variant("(a{sv})", (create_opts,)))
+                  lambda tok: GLib.Variant("(a{sv})", (opts(tok, {
+                      "session_handle_token": GLib.Variant("s", token())}),)))
     session = res["session_handle"]
-    dev_opts = {"types": GLib.Variant("u", 3),  # keyboard | pointer
-                "persist_mode": GLib.Variant("u", 2)}
-    if restore:
-        dev_opts["restore_token"] = GLib.Variant("s", restore)
+    # No persist_mode/restore_token: GNOME's RemoteDesktop portal
+    # rejects persistent sessions ("Remote desktop sessions cannot
+    # persist"), so the dialog is approved once per helper start.
+    dev_opts = {"types": GLib.Variant("u", 3)}  # keyboard | pointer
     request("org.freedesktop.portal.RemoteDesktop", "SelectDevices",
-            GLib.Variant("(oa{sv})", (session, opts(dev_opts))))
+            lambda tok: GLib.Variant("(oa{sv})", (session, opts(tok, dev_opts))))
     src_opts = {"types": GLib.Variant("u", 1),  # monitor
                 "multiple": GLib.Variant("b", False),
-                "cursor_mode": GLib.Variant("u", 2),  # embedded
-                "persist_mode": GLib.Variant("u", 2)}
-    if restore:
-        src_opts["restore_token"] = GLib.Variant("s", restore)
+                # No cursor_mode: GNOME advertises
+                # AvailableCursorModes=0 and rejects embedded (2)
+                # with InvalidArgument; omitting takes the default.
+                }
     request("org.freedesktop.portal.ScreenCast", "SelectSources",
-            GLib.Variant("(oa{sv})", (session, opts(src_opts))))
+            lambda tok: GLib.Variant("(oa{sv})", (session, opts(tok, src_opts))))
     status("waiting: approve the screen sharing dialog on this machine")
     res = request("org.freedesktop.portal.RemoteDesktop", "Start",
-                  GLib.Variant("(osa{sv})", (session, "", opts())), timeout=300)
+                  lambda tok: GLib.Variant("(osa{sv})", (session, "", opts(tok))),
+                  timeout=300)
     streams = res.get("streams") or []
     if not streams:
         raise RuntimeError("portal granted no screen stream")
