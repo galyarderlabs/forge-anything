@@ -197,6 +197,16 @@ def main():
                 status("ready: input error: %s" % e)
 
 def frame_pump(gst):
+    # A dead pump thread must take the helper down with it: left
+    # alive, the helper reports "ready" while gst blocks on a full
+    # pipe and the frame file freezes forever.
+    try:
+        pump(gst)
+    except Exception as e:
+        status("error: frame pump failed: %s" % e)
+        os._exit(3)
+
+def pump(gst):
     buf = b""
     while True:
         # read1, not read: BufferedReader.read(n) blocks until n

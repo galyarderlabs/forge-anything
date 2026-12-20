@@ -1424,6 +1424,28 @@ fn portal_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String>
     let (frame_path, _, _) = portal_paths();
     if let Ok(bytes) = std::fs::read(&frame_path) {
         if bytes.len() > 2 && bytes[0] == 0xff && bytes[1] == 0xd8 {
+            // Watchdog: helper alive + status ready + frame file
+            // stale is a stalled pipeline (seen live: frame frozen
+            // 17 minutes while helper and gst-launch both slept).
+            // Kill the helper so the next poll starts a fresh
+            // session instead of serving the frozen frame forever.
+            // 30s is far past any quiet-desktop gap at 12fps.
+            let stale = std::fs::metadata(&frame_path)
+                .and_then(|m| m.modified())
+                .map(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(30))
+                .unwrap_or(false);
+            if stale && status.starts_with("ready") {
+                let mut slot = state.portal.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(mut helper) = slot.take() {
+                    let _ = helper.child.kill();
+                    let _ = helper.child.wait();
+                }
+                audit("local", "portal_frame_stalled_restart");
+                return Err(
+                    "frame stream stalled; restarting the GNOME portal session, approve the dialog on this machine if it appears"
+                        .to_string(),
+                );
+            }
             return Ok((bytes, "image/jpeg"));
         }
     }

@@ -15,8 +15,11 @@ All notable changes to Forge Anything will be documented in this file.
   timeout and awaited image decode, so one hung fetch froze the
   page for good; it now times out and always recovers. Pointer
   moves coalesce in the helper so clicks do not backlog, the
-  pipeline drops stale frames instead of queueing them, and helper
-  + GStreamer stderr log to files instead of `/dev/null`. The top
+  pipeline drops stale frames instead of queueing them, helper
+  + GStreamer stderr log to files instead of `/dev/null`, a dead
+  frame pump now takes the helper down instead of reporting
+  "ready" over a frozen frame, and a frame file stale for 30s
+  restarts the portal session automatically. The top
   bar is now just the name and Log out; Keyboard, Fullscreen, and
   Ctrl+Alt+Del sit in a controller bar centered at the bottom.
 
