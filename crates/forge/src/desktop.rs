@@ -1029,7 +1029,7 @@ fn run_input(state: &DesktopState, input: &Input) -> Result<(), String> {
 /// rotate), `set <key>` (your own key), `status` (enabled? + platform,
 /// never prints the key), `revoke` (idempotent delete).
 /// When `FORGE_DESKTOP_KEY` is set in the environment it beats the
-/// saved config, so create/rotate/delete/generate refuse instead of
+/// saved config, so create/rotate/delete/generate/revoke refuse instead of
 /// pretending the saved value is the live one.
 pub fn run_key_cli(args: &[String]) -> Result<ExitCode, (u8, String)> {
     let env_key = std::env::var(config::DESKTOP_KEY_ENV)

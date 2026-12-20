@@ -505,7 +505,7 @@ the first release still work: `generate` (always a fresh key),
 stdin), `status` (whether `/desktop` is enabled, plus platform;
 never prints the key), and `revoke` (idempotent delete). If
 `FORGE_DESKTOP_KEY` is set in the environment it overrides the
-saved key, and `create`/`rotate`/`delete` say so instead of
+saved key, and `create`/`rotate`/`delete`/`revoke` say so instead of
 pretending the saved value is live.
 
 Step by step, on the machine whose desktop you want to see:
