@@ -2,7 +2,7 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
-## [Unreleased]
+## [4.25.4] - 2026-12-20
 
 ### Fixed
 
