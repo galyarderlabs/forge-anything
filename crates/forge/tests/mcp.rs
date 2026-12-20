@@ -2300,6 +2300,16 @@ fn mcp_computer_tools_work() {
         response_for(&lines, 3)
     );
     assert!(
+        response_for(&lines, 3).contains("s00000001:3"),
+        "computer-call forwards structuredContent element_token: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
+        !response_for(&lines, 3).contains("duplicate of the text part"),
+        "tree_markdown is not duplicated: {}",
+        response_for(&lines, 3)
+    );
+    assert!(
         response_for(&lines, 4).contains("\"mimeType\":\"image/png\""),
         "a driver screenshot comes back as image content: {}",
         response_for(&lines, 4)

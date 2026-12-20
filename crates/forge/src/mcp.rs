@@ -7708,6 +7708,26 @@ impl ArtcraftSession {
             }
         }
         let mut text = text_parts.join("\n");
+        // Upstream structuredContent carries what the text part cannot:
+        // cua-driver puts snapshot_id, element_token/frame per element,
+        // and the screenshot size there, and click rejects a bare
+        // element_index without them. Dropping it (the old behavior)
+        // made computer-call unusable end to end. Forward it as JSON
+        // after the text, minus tree_markdown, which only duplicates
+        // the text part.
+        if let Some(Json::Obj(fields)) = result.get("structuredContent") {
+            let kept: Vec<(String, Json)> = fields
+                .iter()
+                .filter(|(k, _)| k != "tree_markdown")
+                .cloned()
+                .collect();
+            if !kept.is_empty() {
+                if !text.is_empty() {
+                    text.push_str("\n\nstructuredContent: ");
+                }
+                text.push_str(&Json::Obj(kept).to_string_compact());
+            }
+        }
         if text.is_empty() {
             if image_png.is_some() {
                 text = "the tool returned an image".to_string();

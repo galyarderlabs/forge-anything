@@ -95,7 +95,15 @@ def main():
                 }
             )
             if tool == "echo":
-                result(msg_id, text_content("mock echo: " + json.dumps(arguments)))
+                payload = text_content("mock echo: " + json.dumps(arguments))
+                # cua-driver shape: snapshot_id/element_token live only
+                # in structuredContent; the bridge must forward them.
+                payload["structuredContent"] = {
+                    "snapshot_id": "s00000001",
+                    "elements": [{"element_index": 3, "element_token": "s00000001:3"}],
+                    "tree_markdown": "duplicate of the text part",
+                }
+                result(msg_id, payload)
             elif tool == "fail_me":
                 result(
                     msg_id,
