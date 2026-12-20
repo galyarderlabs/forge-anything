@@ -4,7 +4,7 @@
 # the machine grants capture (PipeWire) and input (Notify*). Frames
 # land as JPEG in the frame file (atomic rename); input events arrive
 # as JSON lines on stdin. Status lines go to the status file.
-import json, os, shutil, subprocess, sys, threading, time
+import json, os, queue, shutil, subprocess, sys, threading, time
 
 FRAME, STATUS, TOKEN_FILE = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -138,27 +138,72 @@ def main():
         GLib.Variant("(oa{sv})", (session, {})), GLib.VariantType("(h)"),
         Gio.DBusCallFlags.NONE, -1, None, None)
     pw_fd = fd_list.get(reply.unpack()[0])
+    # gst stderr goes to a log next to the status file: DEVNULL hid
+    # every pipeline failure behind a silently frozen frame.
+    gst_log = open(os.path.join(os.path.dirname(STATUS) or ".",
+                                "desktop-portal.gst.log"), "ab")
     gst = subprocess.Popen(
         ["gst-launch-1.0", "-q",
          "pipewiresrc", "fd=%d" % pw_fd, "path=%d" % node_id,
+         "!", "queue", "leaky=downstream", "max-size-buffers=2",
          "!", "videorate", "!", "video/x-raw,framerate=12/1",
          ] + (["!", "videoscale", "!", "video/x-raw,width=%d" % frame_w]
               if frame_w else []) + [
          "!", "videoconvert", "!", "jpegenc", "quality=45",
          "!", "fdsink", "fd=1"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(pw_fd,))
+        stdout=subprocess.PIPE, stderr=gst_log, pass_fds=(pw_fd,))
     threading.Thread(target=frame_pump, args=(gst,), daemon=True).start()
     status("ready: portal session live")
-    for line in sys.stdin:
-        try:
-            handle_input(session, node_id, json.loads(line), scale)
-        except Exception as e:
-            status("ready: input error: %s" % e)
+    # Input coalescing: pointer moves arrive far faster than portal
+    # Notify calls return; without dropping stale moves the queue
+    # backlogs and clicks land seconds late (or look frozen). Read
+    # stdin on a thread, drain each batch, keep only the last move.
+    lines = queue.Queue()
+    def reader():
+        for line in sys.stdin:
+            lines.put(line)
+        lines.put(None)
+    threading.Thread(target=reader, daemon=True).start()
+    while True:
+        line = lines.get()
+        if line is None:
+            break
+        batch = [line]
+        while True:
+            try:
+                nxt = lines.get_nowait()
+            except queue.Empty:
+                break
+            if nxt is None:
+                lines.put(None)
+                break
+            batch.append(nxt)
+        events = []
+        for item in batch:
+            try:
+                events.append(json.loads(item))
+            except Exception:
+                pass
+        for i, ev in enumerate(events):
+            # Only a later move supersedes a move; a move before a
+            # click/down/up must land first so the button acts at
+            # the moved-to position.
+            if ev.get("type") == "move" and any(
+                    e.get("type") == "move" for e in events[i + 1:]):
+                continue
+            try:
+                handle_input(session, node_id, ev, scale)
+            except Exception as e:
+                status("ready: input error: %s" % e)
 
 def frame_pump(gst):
     buf = b""
     while True:
-        chunk = gst.stdout.read(65536)
+        # read1, not read: BufferedReader.read(n) blocks until n
+        # bytes or EOF, so the tail of a frame sat in the buffer
+        # until the next frame filled it — on a quiet desktop that
+        # is a frozen picture. read1 returns what the pipe has now.
+        chunk = gst.stdout.read1(65536)
         if not chunk:
             status("error: PipeWire frame stream ended")
             os._exit(3)
