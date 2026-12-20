@@ -665,7 +665,11 @@ fn capture_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String
         let png = base.with_extension("png").to_string_lossy().into_owned();
         let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".to_string());
         vec![
-            ("grim", vec!["-q".into(), "45".into(), jpg.clone()], "image/jpeg"),
+            (
+                "grim",
+                vec!["-q".into(), "45".into(), jpg.clone()],
+                "image/jpeg",
+            ),
             (
                 "scrot",
                 vec!["--overwrite".into(), "-q".into(), "45".into(), jpg.clone()],
@@ -673,7 +677,13 @@ fn capture_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String
             ),
             (
                 "import",
-                vec!["-window".into(), "root".into(), "-quality".into(), "45".into(), jpg.clone()],
+                vec![
+                    "-window".into(),
+                    "root".into(),
+                    "-quality".into(),
+                    "45".into(),
+                    jpg.clone(),
+                ],
                 "image/jpeg",
             ),
             (
