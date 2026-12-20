@@ -102,7 +102,9 @@ def main():
             lambda tok: GLib.Variant("(oa{sv})", (session, opts(tok, dev_opts))))
     src_opts = {"types": GLib.Variant("u", 1),  # monitor
                 "multiple": GLib.Variant("b", False),
-                "cursor_mode": GLib.Variant("u", 2),  # embedded
+                # No cursor_mode: GNOME advertises
+                # AvailableCursorModes=0 and rejects embedded (2)
+                # with InvalidArgument; omitting takes the default.
                 "persist_mode": GLib.Variant("u", 2)}
     if restore:
         src_opts["restore_token"] = GLib.Variant("s", restore)
