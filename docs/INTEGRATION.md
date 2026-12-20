@@ -274,7 +274,7 @@ Install, step by step:
    forge-anything install vibe
    ```
 
-   That writes the bundle to `~/.vibe/plugins/forge-anything` (or `$VIBE_HOME/plugins/forge-anything`) and prints the next steps. Re-running it replaces the installed copy with the binary's version.
+   That writes the bundle to `~/.vibe/plugins/forge-anything` (or `$VIBE_HOME/plugins/forge-anything`) and prints the next steps. It also writes every Forge agent as a user-selectable agent in `~/.vibe/agents/forge-<name>.toml`, because Vibe plugins can only ship delegation-only subagents and `/agent` lists selectable agents — pick one with `/agent forge-software-engineer`, for example. Re-running replaces the `forge-*.toml` copies and leaves your own agents alone. Re-running it replaces the installed copy with the binary's version.
 3. Start a new Vibe session, or run `/reload-plugins` in a running one.
 4. Verify: run `/plugins` and check `forge-anything` is listed, run a skill with `/forge-anything:using-forge-anything`, and check `/mcp` shows the `forge-anything` server. Subagents appear as `forge-anything:<agent>`, for example `forge-anything:software-engineer`. The hook appears in `/hooks` as `forge-anything:session-start` in new sessions (hook changes apply to new sessions, not a running one).
 

@@ -6,7 +6,7 @@ All notable changes to Forge Anything will be documented in this file.
 
 ### Added
 
-- **Mistral Vibe plugin hooks.** The Vibe bundle now ships `ai.mistral.vibe/hooks.toml` with the same session-start bootstrap other harnesses inject (using-forge-anything skill plus workdir `MEMORY.md`/`USER.md`), so `/hooks` in Vibe shows `forge-anything:session-start` instead of nothing. Re-run `forge-anything install vibe` and start a new session.
+- **Mistral Vibe plugin hooks.** The Vibe bundle now ships `ai.mistral.vibe/hooks.toml` with the same session-start bootstrap other harnesses inject (using-forge-anything skill plus workdir `MEMORY.md`/`USER.md`), so `/hooks` in Vibe shows `forge-anything:session-start` instead of nothing. Re-run `forge-anything install vibe` and start a new session. The same command now also writes every Forge agent as a selectable agent in `~/.vibe/agents/forge-<name>.toml` — plugins can only ship subagents, so `/agent` showed only `default`; now `/agent forge-<name>` picks a Forge agent.
 
 ### Changed
 
