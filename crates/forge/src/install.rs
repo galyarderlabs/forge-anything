@@ -268,7 +268,10 @@ mod tests {
         assert!(written.contains("agent_type = \"agent\""));
         assert!(!written.contains("safety"));
         assert!(!written.contains("schema_version"));
-        assert!(!agents_dir.join("forge-stale.toml").exists(), "stale removed");
+        assert!(
+            !agents_dir.join("forge-stale.toml").exists(),
+            "stale removed"
+        );
         assert!(agents_dir.join("mine.toml").exists(), "user agent kept");
         let _ = fs::remove_dir_all(&base);
     }
