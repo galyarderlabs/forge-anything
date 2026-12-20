@@ -2,6 +2,15 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.25.6] - 2026-12-20
+
+### Fixed
+
+- **computer-call now forwards structuredContent.** The MCP bridge
+  dropped it, so cua-driver's snapshot_id, element_token/frame, and
+  screenshot size never reached the agent; clicks with a bare
+  element_index were rejected and screenshots had no scale metadata.
+
 ## [4.25.5] - 2026-12-20
 
 ### Fixed
