@@ -1,6 +1,23 @@
 # Computer-use voice narration — task
 
-Status: task doc only, not built. Direction from the operator, 21 Dec 2026.
+Status: built. Direction from the operator, 21 Dec 2026.
+
+Setup, one line each (base URL is your own router, for example
+9Router; the key line is only needed when your router wants one):
+
+```bash
+forge-anything config set voice-api-base "http://127.0.0.1:20128/v1"
+forge-anything config set voice-model "your-speech-model-here"
+forge-anything config set voice-api-key "your-router-key-here"
+forge-anything config set voice-narration on
+```
+
+Optional: `voice-voice` (default `alloy`) and
+`voice-narrator-model` (a small chat model through the same router
+that writes the spoken line; without it the calling agent's
+`narration` argument or a plain template speaks). Mute with
+`forge-anything config set voice-narration off`. Settings apply
+without a server restart.
 
 ## Problem
 
@@ -30,7 +47,7 @@ and Linux alike. What is missing is the voice layer during the process.
   with the calling agent; Forge is hands, eyes, and now voice on the
   machine.
 
-## Scope when built
+## Scope as built
 
 1. Config: base URL + model + optional key for the voice endpoint, set via
    the existing `forge-anything config set` path, documented in CLI.md.
