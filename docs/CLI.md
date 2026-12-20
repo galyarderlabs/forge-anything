@@ -15,7 +15,7 @@ forge-anything <command> [options]
 | `mcp` | Run the Forge Anything MCP server |
 | `deploy` | Put the MCP server on the internet |
 | `mcp-key` | Show, create, rotate, or delete the MCP bearer token |
-| `desktop-key` | Generate, set, or revoke the key for `/desktop` |
+| `desktop-key` | Show, create, rotate, or delete the key for `/desktop` |
 | `config` | Store settings once (image/video/web keys, update-scripts, sudo-password) |
 | `memory` | Add, patch, or remove one curated memory entry; render the snapshot; reflect a source |
 | `session-search` | Search persisted session records (SQLite FTS5) |
@@ -484,22 +484,35 @@ the token is for agents, the desktop key is for you, and either can
 be revoked without breaking the other. With no desktop key
 configured, `/desktop` is disabled entirely (404) — never open.
 
+Same verbs as `mcp-key`:
+
 ```text
-forge-anything desktop-key <generate|set|status|revoke>
+forge-anything desktop-key <show|create|rotate|delete>
 ```
 
 | Action | What it does |
 | --- | --- |
-| `generate` | Create a new key, print it once, save it (run again to rotate) |
-| `set <key>` | Save your own key, at least 16 characters (`-` reads stdin) |
-| `status` | Show whether `/desktop` is enabled; never prints the key |
-| `revoke` | Remove the key; `/desktop` turns off immediately |
+| `show` | Print the current key, so it can be pasted into the `/desktop` login |
+| `create` | Generate a key when none exists (refuses when one does; use `rotate`) |
+| `rotate` | Generate a new key; it is live at once and the old one stops working |
+| `delete` | Remove the key; `/desktop` turns off immediately |
+
+`show` prints the raw key on purpose: that is the command.
+`rotate` needs no service restart here — the key is read fresh per
+request — and it is the recovery when a key leaked. Aliases from
+the first release still work: `generate` (always a fresh key),
+`set <key>` (your own key, at least 16 characters; `-` reads
+stdin), `status` (whether `/desktop` is enabled, plus platform;
+never prints the key), and `revoke` (idempotent delete). If
+`FORGE_DESKTOP_KEY` is set in the environment it overrides the
+saved key, and `create`/`rotate`/`delete` say so instead of
+pretending the saved value is live.
 
 Step by step, on the machine whose desktop you want to see:
 
 ```bash
-forge-anything desktop-key generate
-forge-anything desktop-key status
+forge-anything desktop-key create
+forge-anything desktop-key show
 ```
 
 Then open `https://<your-forge-domain>/desktop`, enter the key,
