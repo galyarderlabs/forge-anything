@@ -2,6 +2,23 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.26.0] - 2026-12-21
+
+### Added
+
+- **Computer-use voice narration.** Each meaningful `computer-call`
+  step speaks one short line on the machine running Forge, through
+  an OpenAI-compatible base URL the operator sets (`config set
+  voice-api-base` / `voice-model`, optional `voice-api-key`,
+  `voice-voice`, `voice-narrator-model`; `voice-narration off`
+  mutes). The calling agent may pass its own `narration` line per
+  step; otherwise a narrator model through the same router or a
+  plain template speaks. Playback is cross-platform (paplay/pw-play/
+  aplay/ffplay/mpv, afplay, PowerShell SoundPlayer), serialized and
+  deduped, and an unset, muted, or unreachable voice endpoint means
+  silent computer use, never a failed call. Forge still holds no
+  model key of its own. See docs/computer-use-voice.md.
+
 ## [4.25.6] - 2026-12-20
 
 ### Fixed

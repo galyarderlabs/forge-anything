@@ -276,6 +276,16 @@ own `update-*` scripts (in `~/.local/bin` and `~/bin`) that the MCP
 `packages` tool may list and run; unset, every executable
 `update-*` script there counts.
 
+Computer-use voice narration uses the `voice-*` settings: point
+`voice-api-base` at your OpenAI-compatible router (for example
+9Router) and `voice-model` at a speech model reachable through it;
+`voice-api-key` is optional, `voice-voice` picks the voice
+(default `alloy`), and `voice-narrator-model` optionally names a
+small chat model that turns each computer-call step into one spoken
+line. `voice-narration off` mutes it. Unset or unreachable means
+silent computer use, never a failed call. See
+[docs/computer-use-voice.md](computer-use-voice.md).
+
 Settings are stored in `~/.config/forge-anything/config.env`
 (`%APPDATA%\forge-anything\config.env` on Windows,
 `~/Library/Application Support/forge-anything/config.env` on macOS)
@@ -301,6 +311,10 @@ forge-anything config set web-api-base "https://api.openai.com/v1"
 forge-anything config set web-search-model "<your-search-model>"
 forge-anything config set web-fetch-model "<your-fetch-model>"
 forge-anything config set update-scripts "<your-update-script>,<your-other-update-script>"
+forge-anything config set voice-api-base "http://127.0.0.1:20128/v1"
+forge-anything config set voice-model "<your-speech-model>"
+forge-anything config set voice-api-key "<your-router-key>"
+forge-anything config set voice-narration on
 forge-anything config get image-api-key
 forge-anything config list
 forge-anything config unset image-api-key

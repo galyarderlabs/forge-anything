@@ -4338,6 +4338,12 @@ impl Server {
             return Err("computer-call 'arguments' must be an object".to_string());
         }
         let timeout = arg_i64(args, "timeout").unwrap_or(30).clamp(1, 60) as u64;
+        // Voice narration (docs/computer-use-voice.md): speak the
+        // step as it starts, fire-and-forget. Unset/muted/down is
+        // silence, never a failed call. The agent may pass its own
+        // short `narration` line; otherwise a narrator model or a
+        // template speaks.
+        crate::voice::narrate_step(&tool, &arguments, arg_str(args, "narration").as_deref());
         let driver = find_cua_driver().ok_or(
             "computer-call: cua-driver is not installed (looked on PATH, in FORGE_CUA_DRIVER_DIR, and in the usual install locations). Install it from https://cua.ai, then call computer-call again.",
         )?;
@@ -4386,6 +4392,7 @@ impl Server {
             }
         };
         if call.is_error {
+            crate::voice::narrate_failure(&tool);
             return Err(call.text);
         }
         Ok((call.text, call.image_png))
@@ -9137,7 +9144,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "computer-call",
-            "Drive the operator's real desktop through cua-driver, the cross-platform computer-use driver (macOS, Windows, Linux): list apps and windows, snapshot a window's accessibility tree plus screenshot (get_window_state), click, type_text, press_key, hotkey, scroll, drag, launch_app. Forwards one call to `cua-driver mcp` over stdio and returns its result, image included. The driver is spawned on first use and reused. Needs tool; call computer-list first to see what the driver offers. Only works when the server runs on the machine with the screen; on Linux Wayland, native windows need the driver's Wayland path and input may need ydotool.",
+            "Drive the operator's real desktop through cua-driver, the cross-platform computer-use driver (macOS, Windows, Linux): list apps and windows, snapshot a window's accessibility tree plus screenshot (get_window_state), click, type_text, press_key, hotkey, scroll, drag, launch_app. Forwards one call to `cua-driver mcp` over stdio and returns its result, image included. The driver is spawned on first use and reused. Needs tool; call computer-list first to see what the driver offers. Optional narration: one short spoken line for this step, played on the machine when voice narration is configured (config voice-api-base/voice-model); without it a narrator model or template speaks, and unset or muted means silent. Only works when the server runs on the machine with the screen; on Linux Wayland, native windows need the driver's Wayland path and input may need ydotool.",
             vec![
                 (
                     "tool",
@@ -9152,6 +9159,12 @@ fn tools_list() -> Json {
                 (
                     "timeout",
                     int_prop("Seconds to wait for the driver (default 30, max 60)."),
+                ),
+                (
+                    "narration",
+                    str_prop(
+                        "Optional one short spoken line for this step (voice narration; silent when unconfigured or muted).",
+                    ),
                 ),
             ],
             vec!["tool"],

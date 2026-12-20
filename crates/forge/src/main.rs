@@ -80,6 +80,7 @@ mod token;
 mod upgrade;
 mod verify;
 mod version;
+mod voice;
 
 use forge_scaffold::{scaffold as rs_scaffold, source as rs_source};
 use std::env;
