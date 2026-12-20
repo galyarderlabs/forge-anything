@@ -10,6 +10,8 @@ All notable changes to Forge Anything will be documented in this file.
 
 ### Fixed
 
+- **`forge-anything upgrade` now refreshes the installed Vibe plugin.** Vibe has no update command and the bundle ships inside the binary, so upgrading left `~/.vibe/plugins/forge-anything` (and the selectable `forge-*` agents) a version behind until a manual `install vibe`. Every upgrade now re-runs the new binary's `install vibe` when a copy is installed, with or without `--plugins`.
+
 - **`/desktop` viewer on a phone: fullscreen, touch control, less delay.** The viewer only listened to mouse events, so touch did nothing; it now uses pointer events (tap = click, drag = move with button held, via new down/up input on every platform incl. the GNOME portal), has a Fullscreen button that also locks landscape where the browser allows, and polls frames adaptively (next frame as soon as the last lands, ~15 fps) with lighter JPEGs from the portal stream.
 
 ### Changed

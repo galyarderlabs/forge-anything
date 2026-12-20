@@ -71,7 +71,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
 
 /// Where Vibe looks for user plugins: `$VIBE_HOME/plugins`, else
 /// `~/.vibe/plugins`.
-fn vibe_plugin_dir() -> Result<PathBuf, (u8, String)> {
+pub(crate) fn vibe_plugin_dir() -> Result<PathBuf, (u8, String)> {
     if let Ok(vibe_home) = env::var("VIBE_HOME") {
         if !vibe_home.trim().is_empty() {
             return Ok(Path::new(&vibe_home).join("plugins").join("forge-anything"));
