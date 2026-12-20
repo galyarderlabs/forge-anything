@@ -94,10 +94,10 @@ def main():
                   lambda tok: GLib.Variant("(a{sv})", (opts(tok, {
                       "session_handle_token": GLib.Variant("s", token())}),)))
     session = res["session_handle"]
-    dev_opts = {"types": GLib.Variant("u", 3),  # keyboard | pointer
-                "persist_mode": GLib.Variant("u", 2)}
-    if restore:
-        dev_opts["restore_token"] = GLib.Variant("s", restore)
+    # No persist_mode/restore_token: GNOME's RemoteDesktop portal
+    # rejects persistent sessions ("Remote desktop sessions cannot
+    # persist"), so the dialog is approved once per helper start.
+    dev_opts = {"types": GLib.Variant("u", 3)}  # keyboard | pointer
     request("org.freedesktop.portal.RemoteDesktop", "SelectDevices",
             lambda tok: GLib.Variant("(oa{sv})", (session, opts(tok, dev_opts))))
     src_opts = {"types": GLib.Variant("u", 1),  # monitor
@@ -105,9 +105,7 @@ def main():
                 # No cursor_mode: GNOME advertises
                 # AvailableCursorModes=0 and rejects embedded (2)
                 # with InvalidArgument; omitting takes the default.
-                "persist_mode": GLib.Variant("u", 2)}
-    if restore:
-        src_opts["restore_token"] = GLib.Variant("s", restore)
+                }
     request("org.freedesktop.portal.ScreenCast", "SelectSources",
             lambda tok: GLib.Variant("(oa{sv})", (session, opts(tok, src_opts))))
     status("waiting: approve the screen sharing dialog on this machine")
