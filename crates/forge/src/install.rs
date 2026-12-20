@@ -71,10 +71,10 @@ pub fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
 
 /// Where Vibe looks for user plugins: `$VIBE_HOME/plugins`, else
 /// `~/.vibe/plugins`.
-fn vibe_plugin_dir() -> Result<PathBuf, (u8, String)> {
+pub(crate) fn vibe_home() -> Result<PathBuf, (u8, String)> {
     if let Ok(vibe_home) = env::var("VIBE_HOME") {
         if !vibe_home.trim().is_empty() {
-            return Ok(Path::new(&vibe_home).join("plugins").join("forge-anything"));
+            return Ok(PathBuf::from(vibe_home));
         }
     }
     let home = env::var("HOME")
@@ -89,10 +89,11 @@ fn vibe_plugin_dir() -> Result<PathBuf, (u8, String)> {
             2,
             "install vibe: cannot find your home directory".to_string(),
         ))?;
-    Ok(Path::new(&home)
-        .join(".vibe")
-        .join("plugins")
-        .join("forge-anything"))
+    Ok(Path::new(&home).join(".vibe"))
+}
+
+pub(crate) fn vibe_plugin_dir() -> Result<PathBuf, (u8, String)> {
+    Ok(vibe_home()?.join("plugins").join("forge-anything"))
 }
 
 fn install_vibe(dir: Option<PathBuf>) -> Result<ExitCode, (u8, String)> {
@@ -113,11 +114,74 @@ fn install_vibe(dir: Option<PathBuf>) -> Result<ExitCode, (u8, String)> {
         "Installed the Forge Anything Vibe plugin ({count} files) to {}",
         target.display()
     );
+    // Vibe plugins can only ship subagents (delegation-only); /agent
+    // lists user-selectable agents from ~/.vibe/agents/. Write each
+    // Forge agent there too, prefixed forge- to avoid collisions with
+    // the user's own agents and approval-policy names.
+    let agents_dir = vibe_home().ok().map(|h| h.join("agents"));
+    if let Some(agents_dir) = agents_dir {
+        match write_selectable_agents(&agents_dir, &files) {
+            Ok(n) => println!(
+                "Installed {n} selectable agents to {} (pick one with /agent forge-<name>)",
+                agents_dir.display()
+            ),
+            Err(e) => eprintln!("warning: could not install selectable agents: {e}"),
+        }
+    }
     println!("Next, in Mistral Vibe:");
     println!("  /reload-plugins   (or start a new session)");
     println!("  /plugins          (check forge-anything is listed)");
     println!("  /forge-anything:using-forge-anything");
     Ok(ExitCode::from(0))
+}
+
+/// Write each bundled subagent as a user-selectable agent
+/// (`forge-<name>.toml`, agent_type = "agent") in Vibe's agents dir.
+/// Stale forge-*.toml from a previous install are removed first.
+fn write_selectable_agents(agents_dir: &Path, files: &[(&str, &[u8])]) -> Result<usize, String> {
+    fs::create_dir_all(agents_dir)
+        .map_err(|e| format!("cannot create '{}': {e}", agents_dir.display()))?;
+    // Remove only agents a previous install wrote (recorded in the
+    // manifest), never user files that happen to start with forge-.
+    let manifest = agents_dir.join(".forge-managed-agents");
+    if let Ok(previous) = fs::read_to_string(&manifest) {
+        for name in previous.lines() {
+            if name.starts_with("forge-") && name.ends_with(".toml") && !name.contains('/') {
+                let _ = fs::remove_file(agents_dir.join(name));
+            }
+        }
+    }
+    let mut count = 0;
+    let mut written: Vec<String> = Vec::new();
+    for (rel, bytes) in files {
+        let Some(name) = rel
+            .strip_prefix("ai.mistral.vibe/agents/")
+            .and_then(|n| n.strip_suffix(".toml"))
+        else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(bytes);
+        let mut out = String::new();
+        for line in text.lines() {
+            // schema_version/safety are subagent-file keys; Vibe reports
+            // safety on a selectable agent as a config issue.
+            if line.starts_with("schema_version") || line.starts_with("safety") {
+                continue;
+            }
+            if line.starts_with("agent_type") {
+                out.push_str("agent_type = \"agent\"\n");
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        let dst = agents_dir.join(format!("forge-{name}.toml"));
+        fs::write(&dst, out).map_err(|e| format!("cannot write '{}': {e}", dst.display()))?;
+        written.push(format!("forge-{name}.toml"));
+        count += 1;
+    }
+    let _ = fs::write(&manifest, written.join("\n") + "\n");
+    Ok(count)
 }
 
 /// Write the bundle to `target`, replacing any previous install.
@@ -184,6 +248,45 @@ mod tests {
                 .any(|n| n.starts_with("ai.mistral.vibe/agents/")),
             "subagents embedded"
         );
+        assert!(
+            names.contains(&"ai.mistral.vibe/hooks.toml"),
+            "hooks embedded"
+        );
+    }
+
+    #[test]
+    fn selectable_agents_are_written_as_agent_type() {
+        let base = env::temp_dir().join(format!("forge-agents-test-{}", std::process::id()));
+        let agents_dir = base.join("agents");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&agents_dir).unwrap();
+        fs::write(agents_dir.join("forge-stale.toml"), b"old").unwrap();
+        fs::write(
+            agents_dir.join(".forge-managed-agents"),
+            b"forge-stale.toml\n",
+        )
+        .unwrap();
+        fs::write(agents_dir.join("forge-mine.toml"), b"keep").unwrap();
+        fs::write(agents_dir.join("mine.toml"), b"keep").unwrap();
+        let files: Vec<(&str, &[u8])> = vec![(
+            "ai.mistral.vibe/agents/software-engineer.toml",
+            b"schema_version = 1\nagent_type = \"subagent\"\ndescription = \"x\"\nsafety = \"neutral\"\ninstructions = \"y\"\n",
+        )];
+        assert_eq!(write_selectable_agents(&agents_dir, &files).unwrap(), 1);
+        let written = fs::read_to_string(agents_dir.join("forge-software-engineer.toml")).unwrap();
+        assert!(written.contains("agent_type = \"agent\""));
+        assert!(!written.contains("safety"));
+        assert!(!written.contains("schema_version"));
+        assert!(
+            !agents_dir.join("forge-stale.toml").exists(),
+            "stale removed"
+        );
+        assert!(agents_dir.join("mine.toml").exists(), "user agent kept");
+        assert!(
+            agents_dir.join("forge-mine.toml").exists(),
+            "user forge- agent kept"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

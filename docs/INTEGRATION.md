@@ -263,7 +263,7 @@ Restart Hermes after both steps. The full MCP reference, with all 71 tools, is i
 
 ### Mistral Vibe
 
-Vibe reads plugins from `~/.vibe/plugins/<name>/` (Agent Plugins 1.0 format; plugin support in Vibe is experimental). The Forge Anything bundle lives in this repo at `.vibe-plugin/forge-anything/` — its own folder, not the repo root, because a root `plugin.json` breaks Codex hook loading. It carries the skills, every Forge agent as a Vibe subagent (`ai.mistral.vibe/agents/*.toml`), and an `mcp.json` that starts the `forge-anything` stdio MCP server, so the CLI must be installed and on PATH first.
+Vibe reads plugins from `~/.vibe/plugins/<name>/` (Agent Plugins 1.0 format; plugin support in Vibe is experimental). The Forge Anything bundle lives in this repo at `.vibe-plugin/forge-anything/` — its own folder, not the repo root, because a root `plugin.json` breaks Codex hook loading. It carries the skills, every Forge agent as a Vibe subagent (`ai.mistral.vibe/agents/*.toml`), a session-start hook (`ai.mistral.vibe/hooks.toml`, the same bootstrap context other harnesses inject: the using-forge-anything skill plus the workdir `MEMORY.md`/`USER.md`), and an `mcp.json` that starts the `forge-anything` stdio MCP server, so the CLI must be installed and on PATH first.
 
 Install, step by step:
 
@@ -274,11 +274,11 @@ Install, step by step:
    forge-anything install vibe
    ```
 
-   That writes the bundle to `~/.vibe/plugins/forge-anything` (or `$VIBE_HOME/plugins/forge-anything`) and prints the next steps. Re-running it replaces the installed copy with the binary's version.
+   That writes the bundle to `~/.vibe/plugins/forge-anything` (or `$VIBE_HOME/plugins/forge-anything`) and prints the next steps. It also writes every Forge agent as a user-selectable agent in `~/.vibe/agents/forge-<name>.toml`, because Vibe plugins can only ship delegation-only subagents and `/agent` lists selectable agents — pick one with `/agent forge-software-engineer`, for example. Re-running replaces the `forge-*.toml` copies and leaves your own agents alone. Re-running it replaces the installed copy with the binary's version.
 3. Start a new Vibe session, or run `/reload-plugins` in a running one.
-4. Verify: run `/plugins` and check `forge-anything` is listed, run a skill with `/forge-anything:using-forge-anything`, and check `/mcp` shows the `forge-anything` server. Subagents appear as `forge-anything:<agent>`, for example `forge-anything:software-engineer`.
+4. Verify: run `/plugins` and check `forge-anything` is listed, run a skill with `/forge-anything:using-forge-anything`, and check `/mcp` shows the `forge-anything` server. Subagents appear as `forge-anything:<agent>`, for example `forge-anything:software-engineer`. The hook appears in `/hooks` as `forge-anything:session-start` in new sessions (hook changes apply to new sessions, not a running one).
 
-To update, upgrade the CLI and run `forge-anything install vibe` again, then `/reload-plugins`. If a `forge-anything` MCP server already exists in your Vibe `config.toml`, Vibe disables the plugin's server and warns — remove one of the two. Maintainers regenerate the bundle with `python3 scripts/sync-vibe-plugin.py` after changing skills or agents; `--check` fails on drift.
+To update, just upgrade the CLI: `forge-anything upgrade` refreshes the installed Vibe plugin copy (and the selectable `forge-*` agents) with the new binary automatically, then `/reload-plugins` in Vibe. If a `forge-anything` MCP server already exists in your Vibe `config.toml`, Vibe disables the plugin's server and warns — remove one of the two. Maintainers regenerate the bundle with `python3 scripts/sync-vibe-plugin.py` after changing skills or agents; `--check` fails on drift.
 
 ## Update
 

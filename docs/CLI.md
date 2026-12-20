@@ -505,7 +505,7 @@ the first release still work: `generate` (always a fresh key),
 stdin), `status` (whether `/desktop` is enabled, plus platform;
 never prints the key), and `revoke` (idempotent delete). If
 `FORGE_DESKTOP_KEY` is set in the environment it overrides the
-saved key, and `create`/`rotate`/`delete` say so instead of
+saved key, and `create`/`rotate`/`delete`/`revoke` say so instead of
 pretending the saved value is live.
 
 Step by step, on the machine whose desktop you want to see:
@@ -695,7 +695,11 @@ add`), Antigravity (`plugin install` again), OpenCode (`plugin
 update`), Copilot (`plugin marketplace update` then `plugin update`),
 Hermes (`plugins update`). Cursor has no CLI update path, so it is
 reported as a manual step: re-add the marketplace, reinstall from
-the `/plugin` UI, and restart the agent. Every harness needs a
+the `/plugin` UI, and restart the agent. Mistral Vibe has no update
+command either, so when its plugin copy is installed
+(`~/.vibe/plugins/forge-anything`) every upgrade refreshes it and
+the selectable `forge-*` agents with the new binary, with or
+without `--plugins`. Every harness needs a
 reload, a restart, or a new session to load the new plugin copy.
 
 OpenCode only registers a plugin installed through `plugin add`

@@ -69,6 +69,9 @@ refreshed and armed (an up-to-date run does that refresh too). The\n\
 plugin upgrade runs each harness's own update command when\n\
 its CLI is on PATH (Claude, Pi, OMP, Codex, Antigravity, OpenCode, Copilot,\n\
 Hermes); Cursor has no CLI update path and is reported as a manual step.\n\
+Mistral Vibe has no update command either, so when its plugin copy is\n\
+installed (~/.vibe/plugins/forge-anything) every upgrade refreshes it\n\
+(and the selectable forge-* agents) with the new binary, --plugins or not.\n\
 Every harness needs a reload, a restart, or a new session to load the new\n\
 plugin copy.\n";
 
@@ -107,6 +110,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
     let target = target.map(|v| strip_v(&v).to_string());
 
     let mut failed = false;
+    let mut deferred = false;
     let current = version::version();
     match upgrade_binary(&current, target.as_deref(), check_only)? {
         BinaryOutcome::UpToDate(v) => {
@@ -120,6 +124,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
             refresh_watchdog();
         }
         BinaryOutcome::Deferred(v) => {
+            deferred = true;
             // Windows: the helper swaps the binary in after this
             // process exits, then installs/refreshes the watchdog
             // with the new binary and restarts the services.
@@ -133,8 +138,15 @@ pub fn run(args: &[String]) -> Result<ExitCode, (u8, String)> {
         // --check never installs anything, including plugins.
         return Ok(ExitCode::from(0));
     }
+    // Vibe plugin refresh runs on every upgrade (not only --plugins)
+    // when a copy is installed: Vibe has no update command, and the
+    // bundle lives inside this binary, so skipping it leaves the
+    // plugin a version behind until a manual `install vibe`.
+    if !deferred && !refresh_vibe_plugin() {
+        failed = true;
+    }
     if plugins {
-        failed = !upgrade_plugins();
+        failed = !upgrade_plugins() || failed;
     }
     Ok(ExitCode::from(u8::from(failed)))
 }
@@ -1033,6 +1045,37 @@ fn plugin_steps() -> Vec<PluginStep> {
             service: None,
         },
     ]
+}
+
+/// Refresh the installed Mistral Vibe plugin copy with the new
+/// binary, when one is installed. Spawns the (just replaced) current
+/// executable so the bundle written is the new version's, not this
+/// process's embedded copy. Returns true when refreshed or absent.
+fn refresh_vibe_plugin() -> bool {
+    let Ok(dir) = crate::install::vibe_plugin_dir() else {
+        return true;
+    };
+    if !dir.exists() {
+        return true;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(_) => return true,
+    };
+    match Command::new(&exe).args(["install", "vibe"]).status() {
+        Ok(s) if s.success() => {
+            println!("plugins: vibe: refreshed (run /reload-plugins in Vibe)");
+            true
+        }
+        Ok(s) => {
+            eprintln!("plugins: vibe: refresh failed ({s}); run `forge-anything install vibe`");
+            false
+        }
+        Err(e) => {
+            eprintln!("plugins: vibe: refresh failed ({e}); run `forge-anything install vibe`");
+            false
+        }
+    }
 }
 
 /// Upgrade the harness plugins that have a CLI on this machine, and

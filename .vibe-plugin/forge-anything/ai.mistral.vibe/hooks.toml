@@ -1,0 +1,11 @@
+# Forge Anything lifecycle hooks for Mistral Vibe.
+# Same session-start bootstrap the other harnesses inject: the
+# using-forge-anything skill plus the workdir MEMORY.md/USER.md.
+
+[[hooks]]
+name = "session-start"
+type = "session_start"
+match = "re:startup|resume|clear|fork"
+command = "bash \"$PLUGIN_ROOT/ai.mistral.vibe/hooks/session-start\" vibe"
+timeout = 30.0
+description = "Load Forge Anything bootstrap context at session start."

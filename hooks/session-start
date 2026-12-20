@@ -8,12 +8,13 @@ set -euo pipefail
 # "antigravity" emits the Antigravity SessionStart contract (injectSteps with
 # a systemMessage step). "codex" emits the Codex SessionStart contract
 # (additionalContext nested under hookSpecificOutput with hookEventName).
-# No other argument is accepted.
+# "vibe" emits the Mistral Vibe session_start contract
+# (hook_specific_output.additional_context). No other argument is accepted.
 mode="${1:-}"
 
 # Determine plugin root directory
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+PLUGIN_ROOT="${PLUGIN_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 
 # Check if legacy skills directory exists and build warning
 warning_message=""
@@ -24,6 +25,10 @@ fi
 
 # Read using-forge-anything content
 bootstrap_skill_path="${PLUGIN_ROOT}/.agents/skills/using-forge-anything/SKILL.md"
+# The Vibe bundle carries skills/ at its root, not .agents/skills/.
+if [ ! -f "$bootstrap_skill_path" ]; then
+  bootstrap_skill_path="${PLUGIN_ROOT}/skills/using-forge-anything/SKILL.md"
+fi
 bootstrap_content=$(cat "$bootstrap_skill_path" 2>&1 || echo "Error reading bootstrap skill")
 
 # Escape string for JSON embedding
@@ -62,6 +67,11 @@ if [ "$mode" = "antigravity" ]; then
   # not part of this context.
   antigravity_context="<EXTREMELY_IMPORTANT>\nYou have forge-anything.\n\n**Below is the full content of your 'forge-anything:using-forge-anything' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}${memory_context}\n</EXTREMELY_IMPORTANT>"
   printf '{\n  "injectSteps": [{\n    "systemMessage": {\n      "systemMessage": "%s"\n    }\n  }]\n}\n' "$antigravity_context"
+elif [ "$mode" = "vibe" ]; then
+  # Mistral Vibe session_start contract: hook_specific_output.additional_context.
+  # The legacy warning is Claude Code-specific, so it is not included.
+  vibe_context="<EXTREMELY_IMPORTANT>\nYou have forge-anything.\n\n**Below is the full content of your 'forge-anything:using-forge-anything' skill - your introduction to using skills. For all other skills, use the 'Skill' tool:**\n\n${bootstrap_escaped}${memory_context}\n</EXTREMELY_IMPORTANT>"
+  printf '{\n  "hook_specific_output": {\n    "additional_context": "%s"\n  }\n}\n' "$vibe_context"
 elif [ "$mode" = "codex" ]; then
   # Codex SessionStart contract: additionalContext nested under
   # hookSpecificOutput with hookEventName. A top-level additionalContext
