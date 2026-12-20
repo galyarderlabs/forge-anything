@@ -185,9 +185,11 @@ def main():
             except Exception:
                 pass
         for i, ev in enumerate(events):
+            # Only a later move supersedes a move; a move before a
+            # click/down/up must land first so the button acts at
+            # the moved-to position.
             if ev.get("type") == "move" and any(
-                    e.get("type") in ("move", "click", "down", "up")
-                    for e in events[i + 1:]):
+                    e.get("type") == "move" for e in events[i + 1:]):
                 continue
             try:
                 handle_input(session, node_id, ev, scale)
