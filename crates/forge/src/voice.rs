@@ -243,7 +243,11 @@ fn speak(cfg: &VoiceConfig, line: &str) {
             let (tx, rx) = std::sync::mpsc::sync_channel::<(VoiceConfig, String)>(4);
             std::thread::spawn(move || {
                 while let Ok((cfg, line)) = rx.recv() {
-                    synthesize_and_play(&cfg, &line);
+                    // A panic in one line must not kill narration
+                    // for the life of the server.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        synthesize_and_play(&cfg, &line);
+                    }));
                 }
             });
             *guard = Some(tx);
