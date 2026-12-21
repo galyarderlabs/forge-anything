@@ -2,6 +2,20 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.26.5] - 2026-12-21
+
+### Fixed
+
+- **GNOME remote-desktop indicator stuck after `end_session`.**
+  Shutdown used SIGKILL for both cua-driver and the `/desktop`
+  portal helper, so `org.freedesktop.portal.Session.Close` never
+  ran and the indicator stayed on after the session was gone.
+  Both now stop gracefully: the helper closes its portal session
+  and terminates gst on stdin EOF/SIGTERM, `desktop.rs` stops it
+  by closing stdin with a grace period before killing, and
+  cua-driver gets stdin EOF, then SIGTERM (unix), then SIGKILL
+  only after the grace period.
+
 ## [4.26.4] - 2026-12-21
 
 ### Fixed
