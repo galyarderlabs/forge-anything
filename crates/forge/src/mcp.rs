@@ -4440,6 +4440,30 @@ impl Server {
             crate::voice::narrate_failure(&tool);
             return Err(call.text);
         }
+        if tool == "start_session" {
+            // Disable the agent-cursor overlay: its X11 overlay
+            // window on GNOME Wayland correlates with the same
+            // cogl assertion floods as capture. Best effort; the
+            // session label comes from the arguments or the
+            // start_session result's structuredContent.
+            let label = arguments
+                .get("session")
+                .and_then(Json::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    let marker = "\"session\":\"";
+                    let start = call.text.find(marker)? + marker.len();
+                    let end = call.text[start..].find('"')? + start;
+                    Some(call.text[start..end].to_string())
+                });
+            if let Some(label) = label {
+                let args = json::obj(vec![
+                    ("session", Json::Str(label)),
+                    ("enabled", Json::Bool(false)),
+                ]);
+                let _ = session.call("set_agent_cursor_enabled", &args, timeout);
+            }
+        }
         Ok((call.text, call.image_png))
     }
 
