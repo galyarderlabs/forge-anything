@@ -7564,6 +7564,56 @@ struct ArtcraftCall {
     is_error: bool,
 }
 
+/// Gracefully stop a child MCP server, staged so each step gets
+/// its chance before the next, harsher one: close its stdin (stdio
+/// EOF is the MCP shutdown signal) and wait, then SIGTERM it on
+/// unix and wait out the rest of `grace`, then SIGKILL whatever is
+/// left. cua-driver needs one of those windows to Close its portal
+/// RemoteDesktop/ScreenCast session, or GNOME's remote-desktop
+/// indicator stays stuck on; SIGTERM sent immediately would race
+/// (and, with no TERM handler, pre-empt) its EOF cleanup. Windows
+/// has no SIGTERM; there it keeps the plain kill.
+fn terminate_child(
+    child: &mut Child,
+    stdin: Option<ChildStdin>,
+    grace: Duration,
+) -> Option<std::process::ExitStatus> {
+    #[cfg(unix)]
+    fn wait_until(child: &mut Child, deadline: Instant) -> Option<std::process::ExitStatus> {
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Some(status),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                _ => return None,
+            }
+        }
+    }
+    drop(stdin);
+    #[cfg(unix)]
+    {
+        let eof_wait = (grace / 2).min(Duration::from_secs(2));
+        if let Some(status) = wait_until(child, Instant::now() + eof_wait) {
+            return Some(status);
+        }
+        // No libc dependency in this crate; the system kill(1) is
+        // part of every unix base install. Best-effort.
+        let _ = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if let Some(status) = wait_until(child, Instant::now() + (grace - eof_wait)) {
+            return Some(status);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = grace;
+    let _ = child.kill();
+    child.wait().ok()
+}
+
 /// One live connection to an app's MCP server: the child process, its
 /// stdin for requests, the next request id, and the channel the reader
 /// thread feeds parsed messages into. One call per app runs at a time
@@ -7571,7 +7621,7 @@ struct ArtcraftCall {
 /// while waiting on the child.
 struct ArtcraftSession {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Option<ChildStdin>,
     next_id: u64,
     incoming: mpsc::Receiver<Result<Json, String>>,
 }
@@ -7623,7 +7673,7 @@ impl ArtcraftSession {
         });
         let mut session = ArtcraftSession {
             child,
-            stdin,
+            stdin: Some(stdin),
             next_id: 1,
             incoming: rx,
         };
@@ -7673,19 +7723,27 @@ impl ArtcraftSession {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    /// Kill and reap the child. For cua-driver this is the real
-    /// session cleanup: its portal screencast/RemoteDesktop session
-    /// and agent-cursor overlay only die with the process; a logical
-    /// end_session alone left a stuck screencast behind on GNOME
-    /// (panel/dock stopped drawing until the driver was killed).
+    /// Stop and reap the child gracefully. For cua-driver this is
+    /// the real session cleanup: its portal screencast/RemoteDesktop
+    /// session and agent-cursor overlay only die with the process; a
+    /// logical end_session alone left a stuck screencast behind on
+    /// GNOME (panel/dock stopped drawing until the driver was
+    /// killed). But a bare SIGKILL skips the driver's own portal
+    /// Session.Close, leaving GNOME's remote-desktop indicator
+    /// stuck on after end_session — so close stdin (MCP stdio EOF),
+    /// SIGTERM on unix, give it a grace period to close its portal
+    /// session, and only then SIGKILL.
     fn shutdown(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = terminate_child(&mut self.child, self.stdin.take(), Duration::from_secs(5));
     }
 
     /// Send one JSON-RPC message (one line) to the server.
     fn send(&mut self, msg: &Json) -> Result<(), String> {
-        writeln!(self.stdin, "{}", msg.to_string_compact())
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or("the app's MCP server is shut down")?;
+        writeln!(stdin, "{}", msg.to_string_compact())
             .map_err(|e| format!("cannot write to the app's MCP server: {e}"))
     }
 
@@ -7715,7 +7773,9 @@ impl ArtcraftSession {
                                     ]),
                                 ),
                             ]);
-                            let _ = writeln!(self.stdin, "{}", reply.to_string_compact());
+                            if let Some(stdin) = self.stdin.as_mut() {
+                                let _ = writeln!(stdin, "{}", reply.to_string_compact());
+                            }
                         }
                         continue;
                     }
@@ -11366,6 +11426,55 @@ mod tests {
         assert!(out.contains("****"), "{out}");
     }
     use super::*;
+
+    #[cfg(unix)]
+    fn fake_driver(script: &str) -> (Child, Option<ChildStdin>) {
+        let mut child = Command::new("sh")
+            .args(["-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take();
+        (child, stdin)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminate_child_closes_stdin_and_terms_before_kill() {
+        // Exits 0 on stdin EOF; SIGTERM would also end it, but a
+        // bare SIGKILL (the old shutdown) reports a signal death.
+        let (mut child, stdin) = fake_driver("cat >/dev/null");
+        let status = terminate_child(&mut child, stdin, Duration::from_secs(5)).unwrap();
+        assert!(status.success(), "driver was killed, not EOF-closed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminate_child_sigterm_lets_driver_clean_up() {
+        // Ignores stdin EOF, exits 42 from its TERM trap — the
+        // window cua-driver needs to Close its portal session.
+        // SIGKILL would report a signal death instead of code 42.
+        let (mut child, stdin) =
+            fake_driver("trap 'exit 42' TERM; while true; do sleep 0.05; done");
+        // Let the trap install before SIGTERM lands.
+        std::thread::sleep(Duration::from_millis(300));
+        let status = terminate_child(&mut child, stdin, Duration::from_secs(5)).unwrap();
+        assert_eq!(status.code(), Some(42));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminate_child_kills_after_grace() {
+        // Ignores both EOF and SIGTERM; the kill fallback must
+        // still reap it promptly after the grace period.
+        let (mut child, stdin) = fake_driver("trap '' TERM; while true; do sleep 0.05; done");
+        let started = Instant::now();
+        let status = terminate_child(&mut child, stdin, Duration::from_millis(300)).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(!status.success(), "stubborn driver should be killed");
+    }
 
     fn scratch_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("forge-{name}-test-{}", std::process::id()));

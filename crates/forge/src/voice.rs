@@ -163,7 +163,7 @@ pub fn sanitize_line(line: &str) -> String {
         if named_secret || long_run || coord { continue; }
         out.push(word);
     }
-    out.join(" ").trim().trim_end_matches(|c| c==',' ).to_string()
+    out.join(" ").trim().trim_end_matches(',').to_string()
 }
 
 /// Narrate one computer-call step, fire-and-forget. `explicit` is the

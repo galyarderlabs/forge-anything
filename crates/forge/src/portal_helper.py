@@ -4,7 +4,7 @@
 # the machine grants capture (PipeWire) and input (Notify*). Frames
 # land as JPEG in the frame file (atomic rename); input events arrive
 # as JSON lines on stdin. Status lines go to the status file.
-import json, os, queue, shutil, subprocess, sys, threading, time
+import json, os, queue, shutil, signal, subprocess, sys, threading, time
 
 FRAME, STATUS, TOKEN_FILE = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -38,6 +38,59 @@ except Exception as e:
 sender = conn.get_unique_name()[1:].replace(".", "_")
 counter = [0]
 
+# Graceful shutdown state. Killing this helper (or letting it die)
+# without org.freedesktop.portal.Session.Close leaves GNOME's
+# remote-desktop indicator stuck on after the session is gone, so
+# every exit path — stdin EOF, SIGTERM/SIGINT, a dead frame pump, an
+# error after CreateSession — funnels through close_session().
+STATE = {"session": None, "gst": None, "closed": False}
+STATE_LOCK = threading.Lock()
+SHUTDOWN = threading.Event()
+
+class Shutdown(Exception):
+    pass
+
+def close_session():
+    with STATE_LOCK:
+        if STATE["closed"]:
+            return
+        STATE["closed"] = True
+        session, gst = STATE["session"], STATE["gst"]
+    if session:
+        try:
+            conn.call_sync(BUS, session, "org.freedesktop.portal.Session",
+                           "Close", None, None, Gio.DBusCallFlags.NONE,
+                           2000, None)
+        except Exception:
+            pass
+    if gst is not None and gst.poll() is None:
+        gst.terminate()
+        try:
+            gst.wait(timeout=2)
+        except Exception:
+            gst.kill()
+            try:
+                gst.wait(timeout=2)
+            except Exception:
+                pass
+    if session:
+        try:
+            with open(STATUS) as f:
+                current = f.read()
+        except OSError:
+            current = ""
+        if not current.startswith("error:"):
+            status("stopped: portal session closed")
+
+def _on_signal(_signum, _frame):
+    # Only flag it: the input loop polls the flag, and request()
+    # watches it from its GLib loop, so cleanup runs on the main
+    # thread instead of inside a signal handler mid-D-Bus-call.
+    SHUTDOWN.set()
+
+signal.signal(signal.SIGTERM, _on_signal)
+signal.signal(signal.SIGINT, _on_signal)
+
 def token():
     counter[0] += 1
     return "forge%d_%d" % (os.getpid(), counter[0])
@@ -68,8 +121,16 @@ def request(iface, method, params_fn, timeout=30):
         conn.signal_unsubscribe(sub)
         raise RuntimeError("%s.%s failed: %s" % (iface, method, e.message))
     GLib.timeout_add_seconds(timeout, lambda: (loop.quit(), False)[1])
+    def watch_shutdown():
+        if SHUTDOWN.is_set():
+            loop.quit()
+            return False
+        return True
+    GLib.timeout_add(250, watch_shutdown)
     loop.run()
     conn.signal_unsubscribe(sub)
+    if SHUTDOWN.is_set() and "code" not in result:
+        raise Shutdown()
     if "code" not in result:
         raise RuntimeError("%s timed out waiting for the portal dialog" % method)
     if result["code"] != 0:
@@ -83,6 +144,15 @@ def opts(handle_token, extra=None):
     return o
 
 def main():
+    try:
+        run()
+    finally:
+        # stdin EOF, SIGTERM, and errors after CreateSession all
+        # land here: close the portal session so GNOME drops the
+        # remote-desktop indicator instead of leaving it stuck.
+        close_session()
+
+def run():
     restore = ""
     try:
         with open(TOKEN_FILE) as f:
@@ -94,6 +164,7 @@ def main():
                   lambda tok: GLib.Variant("(a{sv})", (opts(tok, {
                       "session_handle_token": GLib.Variant("s", token())}),)))
     session = res["session_handle"]
+    STATE["session"] = session
     # No persist_mode/restore_token: GNOME's RemoteDesktop portal
     # rejects persistent sessions ("Remote desktop sessions cannot
     # persist"), so the dialog is approved once per helper start.
@@ -172,6 +243,7 @@ def main():
          "!", "videoconvert", "!", "jpegenc", "quality=40",
          "!", "fdsink", "fd=1"],
         stdout=subprocess.PIPE, stderr=gst_log, pass_fds=(pw_fd,))
+    STATE["gst"] = gst
     threading.Thread(target=frame_pump, args=(gst,), daemon=True).start()
     status("ready: portal session live stream %dx%d logical %dx%d frame %dx%d"
            % (phys_w, phys_h, logical_w, logical_h, frame_w, frame_h))
@@ -185,8 +257,11 @@ def main():
             lines.put(line)
         lines.put(None)
     threading.Thread(target=reader, daemon=True).start()
-    while True:
-        line = lines.get()
+    while not SHUTDOWN.is_set():
+        try:
+            line = lines.get(timeout=0.25)
+        except queue.Empty:
+            continue
         if line is None:
             break
         batch = [line]
@@ -225,7 +300,10 @@ def frame_pump(gst):
     try:
         pump(gst)
     except Exception as e:
+        if STATE["closed"]:
+            return  # gst died because close_session() stopped it
         status("error: frame pump failed: %s" % e)
+        close_session()
         os._exit(3)
 
 def pump(gst):
@@ -237,7 +315,10 @@ def pump(gst):
         # is a frozen picture. read1 returns what the pipe has now.
         chunk = gst.stdout.read1(65536)
         if not chunk:
+            if STATE["closed"]:
+                return  # gst died because close_session() stopped it
             status("error: PipeWire frame stream ended")
+            close_session()
             os._exit(3)
         buf += chunk
         while True:
@@ -322,6 +403,8 @@ def handle_input(session, node_id, ev, scale_x=1.0, scale_y=None,
 if __name__ == "__main__":
     try:
         main()
+    except Shutdown:
+        sys.exit(0)
     except Exception as e:
         status("error: %s" % e)
         sys.exit(1)
