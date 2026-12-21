@@ -113,7 +113,11 @@ pub fn template_line(tool: &str, arguments: &Json) -> String {
         "click" | "double_click" | "right_click" => {
             let label = arg("label").if_empty(arg("name")).if_empty(arg("title"));
             let label = sanitize_line(label);
-            if label.is_empty() { "Clicking.".to_string() } else { format!("Clicking {label}.") }
+            if label.is_empty() {
+                "Clicking.".to_string()
+            } else {
+                format!("Clicking {label}.")
+            }
         }
         "type_text" | "type" => "Typing.".to_string(),
         "press_key" | "hotkey" | "key" => {
@@ -140,27 +144,48 @@ impl<'a> IfEmpty<'a> for &'a str {
     }
 }
 
-
 /// Strip anything that must never be spoken: token/id/key/hash-like
 /// words (long alphanumeric or hex runs, key=value pairs naming
 /// them) and raw coordinates. Plain words survive.
 pub fn sanitize_line(line: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
     for word in line.split_whitespace() {
-        let bare = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '=');
+        let bare =
+            word.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '=');
         let lower = bare.to_ascii_lowercase();
-        let named_secret = ["token", "element_token", "snapshot_id", "api_key", "apikey", "password", "secret", "hash", "session_id"]
-            .iter().any(|k| lower.starts_with(&format!("{k}=")) || lower == *k);
-        let long_run = bare.len() >= 12 && bare.chars().all(|c| c.is_alphanumeric() || c=='_' || c=='-')
+        let named_secret = [
+            "token",
+            "element_token",
+            "snapshot_id",
+            "api_key",
+            "apikey",
+            "password",
+            "secret",
+            "hash",
+            "session_id",
+        ]
+        .iter()
+        .any(|k| lower.starts_with(&format!("{k}=")) || lower == *k);
+        let long_run = bare.len() >= 12
+            && bare
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
             && bare.chars().any(|c| c.is_ascii_digit())
-            && (bare.contains('_') || bare.contains('-')
+            && (bare.contains('_')
+                || bare.contains('-')
                 || bare.chars().all(|c| c.is_ascii_hexdigit()));
         let coord = {
-            let t = bare.trim_matches(|c| c=='(' || c==')' || c==',');
-            t.split(',').count()>=1 && bare.contains(',') && bare.chars().filter(|c| c.is_ascii_digit()).count()>=2
-                && bare.chars().all(|c| c.is_ascii_digit() || matches!(c, ','|'.'|'('|')'|'-'))
+            let t = bare.trim_matches(|c| c == '(' || c == ')' || c == ',');
+            t.split(',').count() >= 1
+                && bare.contains(',')
+                && bare.chars().filter(|c| c.is_ascii_digit()).count() >= 2
+                && bare
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | '(' | ')' | '-'))
         };
-        if named_secret || long_run || coord { continue; }
+        if named_secret || long_run || coord {
+            continue;
+        }
         out.push(word);
     }
     out.join(" ").trim().trim_end_matches(',').to_string()
@@ -213,7 +238,10 @@ fn narrator_line(cfg: &VoiceConfig, tool: &str, arguments: &Json) -> Option<Stri
         for (key, value) in pairs {
             // Allowlist plain descriptors only: never tokens, ids,
             // keys, hashes, coordinates, or typed text.
-            if !matches!(key.as_str(), "app" | "name" | "label" | "title" | "key" | "keys") {
+            if !matches!(
+                key.as_str(),
+                "app" | "name" | "label" | "title" | "key" | "keys"
+            ) {
                 continue;
             }
             if let Some(s) = value.as_str() {
@@ -650,13 +678,19 @@ mod tests {
 
     #[test]
     fn sanitize_strips_tokens_ids_coords() {
-        assert_eq!(sanitize_line("Clicking Play element_token=abc123def456789"), "Clicking Play");
+        assert_eq!(
+            sanitize_line("Clicking Play element_token=abc123def456789"),
+            "Clicking Play"
+        );
         assert_eq!(sanitize_line("Clicking at 300,450 now"), "Clicking at now");
         assert!(!sanitize_line("token deadbeef12345678").contains("deadbeef"));
     }
     #[test]
     fn template_click_names_label_not_token() {
-        let args = obj(vec![("label", Json::Str("Play".into())), ("element_token", Json::Str("abc123def456789".into()))]);
+        let args = obj(vec![
+            ("label", Json::Str("Play".into())),
+            ("element_token", Json::Str("abc123def456789".into())),
+        ]);
         assert_eq!(template_line("click", &args), "Clicking Play.");
     }
     #[test]
