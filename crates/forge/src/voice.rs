@@ -110,7 +110,11 @@ pub fn template_line(tool: &str, arguments: &Json) -> String {
                 format!("Opening {app}.")
             }
         }
-        "click" | "double_click" | "right_click" => "Clicking.".to_string(),
+        "click" | "double_click" | "right_click" => {
+            let label = arg("label").if_empty(arg("name")).if_empty(arg("title"));
+            let label = sanitize_line(label);
+            if label.is_empty() { "Clicking.".to_string() } else { format!("Clicking {label}.") }
+        }
         "type_text" | "type" => "Typing.".to_string(),
         "press_key" | "hotkey" | "key" => {
             let key = arg("key").if_empty(arg("keys"));
@@ -136,6 +140,32 @@ impl<'a> IfEmpty<'a> for &'a str {
     }
 }
 
+
+/// Strip anything that must never be spoken: token/id/key/hash-like
+/// words (long alphanumeric or hex runs, key=value pairs naming
+/// them) and raw coordinates. Plain words survive.
+pub fn sanitize_line(line: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for word in line.split_whitespace() {
+        let bare = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '=');
+        let lower = bare.to_ascii_lowercase();
+        let named_secret = ["token", "element_token", "snapshot_id", "api_key", "apikey", "password", "secret", "hash", "session_id"]
+            .iter().any(|k| lower.starts_with(&format!("{k}=")) || lower == *k);
+        let long_run = bare.len() >= 12 && bare.chars().all(|c| c.is_alphanumeric() || c=='_' || c=='-')
+            && bare.chars().any(|c| c.is_ascii_digit())
+            && (bare.contains('_') || bare.contains('-')
+                || bare.chars().all(|c| c.is_ascii_hexdigit()));
+        let coord = {
+            let t = bare.trim_matches(|c| c=='(' || c==')' || c==',');
+            t.split(',').count()>=1 && bare.contains(',') && bare.chars().filter(|c| c.is_ascii_digit()).count()>=2
+                && bare.chars().all(|c| c.is_ascii_digit() || matches!(c, ','|'.'|'('|')'|'-'))
+        };
+        if named_secret || long_run || coord { continue; }
+        out.push(word);
+    }
+    out.join(" ").trim().trim_end_matches(|c| c==',' ).to_string()
+}
+
 /// Narrate one computer-call step, fire-and-forget. `explicit` is the
 /// agent's own `narration` argument when it passed one. Returns
 /// immediately; every failure inside is silence, by design.
@@ -151,7 +181,8 @@ pub fn narrate_step(tool: &str, arguments: &Json, explicit: Option<&str>) {
     let explicit = explicit.map(str::to_string);
     std::thread::spawn(move || {
         let line = explicit
-            .filter(|l| !l.trim().is_empty())
+            .map(|l| sanitize_line(&l))
+            .filter(|l| !l.is_empty())
             .or_else(|| narrator_line(&cfg, &tool, &arguments))
             .unwrap_or_else(|| template_line(&tool, &arguments));
         speak(&cfg, &line);
@@ -180,7 +211,9 @@ fn narrator_line(cfg: &VoiceConfig, tool: &str, arguments: &Json) -> Option<Stri
     let mut shape = String::new();
     if let Json::Obj(pairs) = arguments {
         for (key, value) in pairs {
-            if matches!(key.as_str(), "text" | "value" | "password") {
+            // Allowlist plain descriptors only: never tokens, ids,
+            // keys, hashes, coordinates, or typed text.
+            if !matches!(key.as_str(), "app" | "name" | "label" | "title" | "key" | "keys") {
                 continue;
             }
             if let Some(s) = value.as_str() {
@@ -189,7 +222,7 @@ fn narrator_line(cfg: &VoiceConfig, tool: &str, arguments: &Json) -> Option<Stri
         }
     }
     let prompt = format!(
-        "You narrate a computer-use run out loud. One short spoken sentence, present tense, no quotes, max 12 words, for this step: {tool}{shape}"
+        "You narrate a computer-use run out loud. One short spoken sentence, present tense, no quotes, max 12 words. Never mention tokens, ids, keys, hashes, or coordinates; describe the action in plain words, for this step: {tool}{shape}"
     );
     let body = obj(vec![
         ("model", Json::Str(model.clone())),
@@ -220,6 +253,7 @@ fn narrator_line(cfg: &VoiceConfig, tool: &str, arguments: &Json) -> Option<Stri
         .trim()
         .trim_matches('"')
         .to_string();
+    let line = sanitize_line(&line);
     if line.is_empty() { None } else { Some(line) }
 }
 
@@ -614,6 +648,17 @@ mod tests {
         assert!(body.contains("\"voice\":\"alloy\""), "body: {body}");
     }
 
+    #[test]
+    fn sanitize_strips_tokens_ids_coords() {
+        assert_eq!(sanitize_line("Clicking Play element_token=abc123def456789"), "Clicking Play");
+        assert_eq!(sanitize_line("Clicking at 300,450 now"), "Clicking at now");
+        assert!(!sanitize_line("token deadbeef12345678").contains("deadbeef"));
+    }
+    #[test]
+    fn template_click_names_label_not_token() {
+        let args = obj(vec![("label", Json::Str("Play".into())), ("element_token", Json::Str("abc123def456789".into()))]);
+        assert_eq!(template_line("click", &args), "Clicking Play.");
+    }
     #[test]
     fn template_names_the_app() {
         let args = obj(vec![("app", Json::Str("BitChord".to_string()))]);
