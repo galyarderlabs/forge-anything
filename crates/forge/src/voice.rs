@@ -420,12 +420,35 @@ fn test_speech(text: &str) -> Result<String, String> {
     if audio.is_empty() || audio.len() as u64 > MAX_AUDIO_BYTES {
         return Err("voice test: endpoint returned no usable audio".to_string());
     }
-    let path = std::env::temp_dir().join(format!(
-        "forge-voice-test-{}-{}.wav",
-        std::process::id(),
-        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    std::fs::write(&path, &audio).map_err(|e| format!("voice test: cannot write audio: {e}"))?;
+    // create_new in a retry loop: never follow a pre-planted
+    // symlink/FIFO at a guessable temp path.
+    let mut path = std::path::PathBuf::new();
+    let mut written = false;
+    for _ in 0..16 {
+        path = std::env::temp_dir().join(format!(
+            "forge-voice-test-{}-{}.wav",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                use std::io::Write as _;
+                f.write_all(&audio)
+                    .map_err(|e| format!("voice test: cannot write audio: {e}"))?;
+                written = true;
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("voice test: cannot write audio: {e}")),
+        }
+    }
+    if !written {
+        return Err("voice test: cannot create a temp audio file".to_string());
+    }
     let played = play(&path);
     let _ = std::fs::remove_file(&path);
     if !played {
