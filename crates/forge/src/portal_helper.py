@@ -4,7 +4,7 @@
 # the machine grants capture (PipeWire) and input (Notify*). Frames
 # land as JPEG in the frame file (atomic rename); input events arrive
 # as JSON lines on stdin. Status lines go to the status file.
-import json, os, queue, shutil, signal, subprocess, sys, threading, time
+import json, os, queue, shutil, signal, subprocess, sys, threading
 
 FRAME, STATUS, TOKEN_FILE = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -62,7 +62,7 @@ def close_session():
                            "Close", None, None, Gio.DBusCallFlags.NONE,
                            2000, None)
         except Exception:
-            pass
+            pass  # best effort: the session may already be gone
     if gst is not None and gst.poll() is None:
         gst.terminate()
         try:
@@ -72,7 +72,7 @@ def close_session():
             try:
                 gst.wait(timeout=2)
             except Exception:
-                pass
+                pass  # already dead; nothing left to reap
     if session:
         try:
             with open(STATUS) as f:
