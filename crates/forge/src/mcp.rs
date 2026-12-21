@@ -4258,6 +4258,9 @@ impl Server {
         let call = match session.call(&tool, &arguments, timeout) {
             Ok(call) => call,
             Err(e) => {
+                // Even a failed end_session must release the
+                // driver: shutdown before dropping the handle.
+                session.shutdown();
                 drop(session);
                 let mut locked = self
                     .state
