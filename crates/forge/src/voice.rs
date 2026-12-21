@@ -300,7 +300,7 @@ fn synthesize_and_play(cfg: &VoiceConfig, line: &str) {
 /// Play a wav file with the platform player, waiting for it to
 /// finish so lines queue instead of overlapping. Mute is the config
 /// switch checked before synthesis; a missing player is silence.
-fn play(path: &Path) {
+fn play(path: &Path) -> bool {
     let p = path.to_string_lossy().into_owned();
     let candidates: Vec<Vec<String>> = if cfg!(target_os = "macos") {
         vec![vec!["afplay".into(), p.clone()]]
@@ -348,11 +348,103 @@ fn play(path: &Path) {
             cmd.env("XDG_RUNTIME_DIR", format!("/run/user/{}", current_uid()));
         }
         match cmd.status() {
-            Ok(status) if status.success() => return,
+            Ok(status) if status.success() => return true,
             Ok(_) => continue,
             Err(_) => continue,
         }
     }
+    false
+}
+
+/// `forge-anything voice test [text...]`: one synchronous speech
+/// request through the saved voice config, played on this machine,
+/// with the result in plain words. Narration during computer use
+/// is silent by design, so this is the diagnostic: it proves the
+/// base URL, model, key permission, and player in one command.
+pub fn run_cli(args: &[String]) -> Result<std::process::ExitCode, (u8, String)> {
+    match args.first().map(String::as_str) {
+        Some("test") => {
+            let text = if args.len() > 1 {
+                args[1..].join(" ")
+            } else {
+                "Forge voice test. Narration is working.".to_string()
+            };
+            match test_speech(&text) {
+                Ok(report) => {
+                    println!("{report}");
+                    Ok(std::process::ExitCode::from(0))
+                }
+                Err(e) => Err((1, e)),
+            }
+        }
+        _ => Err((
+            1,
+            "usage: forge-anything voice test [text...]".to_string(),
+        )),
+    }
+}
+
+fn test_speech(text: &str) -> Result<String, String> {
+    let saved = config::load();
+    let get = |env: &str| config::resolve(&None, env, &saved);
+    let base = get("FORGE_VOICE_API_BASE").ok_or(
+        "voice test: voice-api-base is not set. Run: forge-anything config set voice-api-base \"http://127.0.0.1:20128/v1\"",
+    )?;
+    let model = get("FORGE_VOICE_MODEL").ok_or(
+        "voice test: voice-model is not set. Run: forge-anything config set voice-model \"your-speech-model-here\"",
+    )?;
+    let muted = get("FORGE_VOICE_NARRATION").is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "off" | "false" | "0" | "no" | "mute" | "muted"
+        )
+    });
+    let cfg = VoiceConfig {
+        base: base.clone(),
+        model: model.clone(),
+        key: get("FORGE_VOICE_API_KEY").unwrap_or_default(),
+        voice: get("FORGE_VOICE_VOICE").filter(|v| !v.trim().is_empty()),
+        narrator_model: None,
+    };
+    let body = speech_body(&cfg, text);
+    let (audio, code) = post_raw(&cfg.base, "audio/speech", &cfg.key, &body, 30)
+        .ok_or("voice test: could not reach the voice endpoint (check voice-api-base)")?;
+    if code != 200 {
+        let detail: String = String::from_utf8_lossy(&audio)
+            .chars()
+            .take(200)
+            .collect();
+        let hint = if code == 403 {
+            " A 403 usually means the key is not allowed this speech model on the gateway; add the exact voice-model id to the key's allowed models."
+        } else {
+            ""
+        };
+        return Err(format!(
+            "voice test: endpoint answered HTTP {code}: {detail}{hint}"
+        ));
+    }
+    if audio.is_empty() || audio.len() as u64 > MAX_AUDIO_BYTES {
+        return Err("voice test: endpoint returned no usable audio".to_string());
+    }
+    let path = std::env::temp_dir().join(format!("forge-voice-test-{}.wav", std::process::id()));
+    std::fs::write(&path, &audio).map_err(|e| format!("voice test: cannot write audio: {e}"))?;
+    let played = play(&path);
+    let _ = std::fs::remove_file(&path);
+    if !played {
+        return Err(format!(
+            "voice test: speech OK (HTTP 200, {} bytes, model {model}) but no audio player worked on this machine",
+            audio.len()
+        ));
+    }
+    Ok(format!(
+        "voice test: OK, HTTP 200, {} bytes, model {model}, played on this machine{}",
+        audio.len(),
+        if muted {
+            ". Note: voice-narration is off, so computer use stays silent until: forge-anything config set voice-narration on"
+        } else {
+            ""
+        }
+    ))
 }
 
 #[cfg(target_os = "linux")]
