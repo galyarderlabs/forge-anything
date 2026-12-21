@@ -377,10 +377,7 @@ pub fn run_cli(args: &[String]) -> Result<std::process::ExitCode, (u8, String)> 
                 Err(e) => Err((1, e)),
             }
         }
-        _ => Err((
-            1,
-            "usage: forge-anything voice test [text...]".to_string(),
-        )),
+        _ => Err((1, "usage: forge-anything voice test [text...]".to_string())),
     }
 }
 
@@ -410,10 +407,7 @@ fn test_speech(text: &str) -> Result<String, String> {
     let (audio, code) = post_raw(&cfg.base, "audio/speech", &cfg.key, &body, 30)
         .ok_or("voice test: could not reach the voice endpoint (check voice-api-base)")?;
     if code != 200 {
-        let detail: String = String::from_utf8_lossy(&audio)
-            .chars()
-            .take(200)
-            .collect();
+        let detail: String = String::from_utf8_lossy(&audio).chars().take(200).collect();
         let hint = if code == 403 {
             " A 403 usually means the key is not allowed this speech model on the gateway; add the exact voice-model id to the key's allowed models."
         } else {
