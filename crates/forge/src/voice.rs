@@ -152,7 +152,9 @@ pub fn sanitize_line(line: &str) -> String {
         let named_secret = ["token", "element_token", "snapshot_id", "api_key", "apikey", "password", "secret", "hash", "session_id"]
             .iter().any(|k| lower.starts_with(&format!("{k}=")) || lower == *k);
         let long_run = bare.len() >= 12 && bare.chars().all(|c| c.is_alphanumeric() || c=='_' || c=='-')
-            && bare.chars().any(|c| c.is_ascii_digit());
+            && bare.chars().any(|c| c.is_ascii_digit())
+            && (bare.contains('_') || bare.contains('-')
+                || bare.chars().all(|c| c.is_ascii_hexdigit()));
         let coord = {
             let t = bare.trim_matches(|c| c=='(' || c==')' || c==',');
             t.split(',').count()>=1 && bare.contains(',') && bare.chars().filter(|c| c.is_ascii_digit()).count()>=2
@@ -646,7 +648,6 @@ mod tests {
         assert!(body.contains("\"voice\":\"alloy\""), "body: {body}");
     }
 
-    #[test]
     #[test]
     fn sanitize_strips_tokens_ids_coords() {
         assert_eq!(sanitize_line("Clicking Play element_token=abc123def456789"), "Clicking Play");
