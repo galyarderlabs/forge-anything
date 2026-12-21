@@ -389,9 +389,13 @@ key configured the endpoint stays off. The full step-by-step,
 including the GNOME approval dialog, is in
 [docs/CLI.md](CLI.md).
 
-Computer use can also speak: with voice narration on, each meaningful
-`computer-call` step is narrated out loud through an OpenAI-compatible
-speech endpoint you point Forge at. Setup and the test command
+Computer use can also speak. Narration is a voice layer on top of
+computer use, not computer use itself: with it on, each meaningful
+`computer-call` step ("searching for the song", "found it, pressing
+play") is spoken out loud in realtime through an OpenAI-compatible
+speech endpoint you point Forge at. It never reads tokens or ids
+aloud, it can be muted any time, and if the endpoint is down the
+run just continues silently. Setup and the test command
 (`forge-anything voice test`) are in
 [docs/computer-use-voice.md](computer-use-voice.md).
 

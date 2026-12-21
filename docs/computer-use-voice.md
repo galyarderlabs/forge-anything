@@ -2,6 +2,44 @@
 
 Status: built. Direction from the operator, 21 Dec 2026.
 
+## What narration is
+
+Narration is not computer use itself. Computer use is the acting:
+`computer-call` looking at the desktop, clicking, typing, scrolling.
+Narration is a voice layer on top of that acting — while a run is in
+progress, each meaningful step is spoken out loud in realtime on the
+machine running Forge, so you hear what is happening as it happens
+instead of staring at a silent screen until the final result.
+
+It sounds like this, one short line per step change or outcome, never
+a running commentary on every micro-action:
+
+- "Opening the music app."
+- "Searching for the song."
+- "Found it, pressing play."
+- "That button did not respond, trying another way."
+
+Who writes the line, in order of preference:
+
+1. The calling agent, when it passes a `narration` argument with the
+   step — it already knows what it is about to do and why.
+2. The optional narrator model (`voice-narrator-model`, step 4 below):
+   a small, fast chat model on the same gateway that turns the step
+   and its outcome into one short spoken sentence.
+3. A plain built-in template ("Clicking Play.", "Typing the search.")
+   when neither of the above is available.
+
+A narration line describes the action in plain words only. It never
+speaks element tokens, ids, keys, hashes, or other internal
+identifiers — those are machine plumbing, not something a person
+needs read aloud, and secrets must never leave through the speakers.
+
+Narration is optional and off until you turn it on. Mute it any time
+with `forge-anything config set voice-narration off`; computer use
+itself is unaffected either way. And if the speech endpoint is down,
+unreachable, or rejects the request, the run simply continues
+silently — a narration failure never fails a computer-call.
+
 ## Setup
 
 Narration needs a speech (text-to-speech) endpoint. Forge does not bundle
