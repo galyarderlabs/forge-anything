@@ -1325,8 +1325,31 @@ const DESKTOP_KEY_HELP: &str = "forge-anything desktop-key: show, create, rotate
 /// stdin as JSON lines and out through the portal Notify* methods.
 struct PortalHelper {
     child: std::process::Child,
-    stdin: std::process::ChildStdin,
+    stdin: Option<std::process::ChildStdin>,
     status_path: std::path::PathBuf,
+}
+
+impl PortalHelper {
+    /// Stop the helper gracefully: closing its stdin is the signal
+    /// to call org.freedesktop.portal.Session.Close and terminate
+    /// gst itself. SIGKILL (child.kill) skips that cleanup and
+    /// leaves GNOME's remote-desktop indicator stuck on, so kill
+    /// is only the fallback after the grace period.
+    fn stop(mut self, grace: Duration) -> Option<std::process::ExitStatus> {
+        drop(self.stdin.take());
+        let deadline = Instant::now() + grace;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return Some(status),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                _ => break,
+            }
+        }
+        let _ = self.child.kill();
+        self.child.wait().ok()
+    }
 }
 
 const PORTAL_HELPER: &str = include_str!("portal_helper.py");
@@ -1420,7 +1443,7 @@ fn ensure_portal(state: &DesktopState) -> Result<String, String> {
         let stdin = child.stdin.take().ok_or("portal helper has no stdin")?;
         *slot = Some(PortalHelper {
             child,
-            stdin,
+            stdin: Some(stdin),
             status_path,
         });
         audit("local", "portal_helper_started");
@@ -1442,7 +1465,7 @@ fn portal_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String>
             // Watchdog: helper alive + status ready + frame file
             // stale is a stalled pipeline (seen live: frame frozen
             // 17 minutes while helper and gst-launch both slept).
-            // Kill the helper so the next poll starts a fresh
+            // Stop the helper so the next poll starts a fresh
             // session instead of serving the frozen frame forever.
             // 30s is far past any quiet-desktop gap at 12fps.
             let stale = std::fs::metadata(&frame_path)
@@ -1451,9 +1474,11 @@ fn portal_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String>
                 .unwrap_or(false);
             if stale && status.starts_with("ready") {
                 let mut slot = state.portal.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(mut helper) = slot.take() {
-                    let _ = helper.child.kill();
-                    let _ = helper.child.wait();
+                if let Some(helper) = slot.take() {
+                    // Graceful stop (stdin EOF -> Session.Close),
+                    // never a bare kill: that leaves GNOME's
+                    // remote-desktop indicator stuck on.
+                    let _ = helper.stop(Duration::from_secs(6));
                 }
                 audit("local", "portal_frame_stalled_restart");
                 return Err(
@@ -1509,8 +1534,12 @@ fn portal_input(state: &DesktopState, input: &Input) -> Result<(), String> {
     };
     let mut slot = state.portal.lock().unwrap_or_else(|e| e.into_inner());
     let helper = slot.as_mut().ok_or("portal helper is not running")?;
-    writeln!(helper.stdin, "{event}")
-        .and_then(|_| helper.stdin.flush())
+    let stdin = helper
+        .stdin
+        .as_mut()
+        .ok_or("portal helper is not running")?;
+    writeln!(stdin, "{event}")
+        .and_then(|_| stdin.flush())
         .map_err(|e| format!("portal helper input failed: {e}"))
 }
 
@@ -1574,9 +1603,54 @@ mod tests {
             "NotifyKeyboardKeysym",
             "persist_mode",
             "restore_token",
+            // Graceful shutdown: Session.Close on stdin EOF and
+            // SIGTERM, or GNOME's remote-desktop indicator sticks.
+            "org.freedesktop.portal.Session",
+            "\"Close\"",
+            "signal.SIGTERM",
+            "close_session()",
+            "gst.terminate()",
         ] {
             assert!(PORTAL_HELPER.contains(needle), "helper missing {needle}");
         }
+    }
+
+    #[cfg(unix)]
+    fn fake_helper(script: &str) -> PortalHelper {
+        let mut child = Command::new("sh")
+            .args(["-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take();
+        PortalHelper {
+            child,
+            stdin,
+            status_path: std::path::PathBuf::new(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn portal_helper_stop_closes_stdin_before_kill() {
+        // Exits 0 only on stdin EOF; a bare kill would signal it.
+        let helper = fake_helper("cat >/dev/null");
+        let status = helper.stop(Duration::from_secs(5)).unwrap();
+        assert!(status.success(), "helper was killed, not EOF-closed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn portal_helper_stop_kills_after_grace() {
+        // Ignores stdin EOF; stop must fall back to kill quickly
+        // after the grace period instead of hanging.
+        let helper = fake_helper("sleep 30");
+        let started = Instant::now();
+        let status = helper.stop(Duration::from_millis(300)).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(!status.success(), "sleep should have been killed");
     }
 
     #[test]
