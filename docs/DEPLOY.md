@@ -22,6 +22,11 @@ No API token, no account ID, no key made by hand. The first run
 opens your browser once for the Cloudflare login; after that the
 login is saved on the machine.
 
+The same deployed server can also serve `/desktop` on the same
+domain: this machine's own desktop, live in your browser behind a
+separate desktop key (`forge-anything desktop-key create`). It stays
+off until a key exists; see [docs/CLI.md](CLI.md).
+
 ## Run it
 
 Preview the whole plan first (nothing is created):
