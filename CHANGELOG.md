@@ -2,6 +2,15 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **Agent-cursor overlay disabled on `start_session`.** Its X11
+  overlay window on GNOME Wayland correlates with the same cogl
+  assertion floods as portal capture; Forge now turns it off
+  (best effort) right after a session starts.
+
 ## [4.26.2] - 2026-12-21
 
 ### Added
