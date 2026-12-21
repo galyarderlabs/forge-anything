@@ -2,9 +2,13 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
-## [4.26.3] - 2026-12-21
+## [4.26.4] - 2026-12-21
 
 ### Fixed
+
+- **Voice narration never speaks tokens, ids, or coordinates.**
+  Narrator shape is allowlisted to plain descriptors and every
+  spoken line is sanitized; clicks name the label in plain words.
 
 - **Agent-cursor overlay disabled on `start_session`.** Its X11
   overlay window on GNOME Wayland correlates with the same cogl
