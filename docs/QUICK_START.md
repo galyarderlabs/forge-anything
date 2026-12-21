@@ -373,6 +373,28 @@ failure cases are in [docs/CHATBOT.md](CHATBOT.md).
 
 Work follows the flow in [docs/how-it-works.md](how-it-works.md): Ideas, Goal, Ship, Earn, Give back, with plan, build, verify as the inner loop. See [WORKFLOW.md](../WORKFLOW.md) for the phases in full, and [docs/commands.md](commands.md) for what each command does, with examples.
 
+## Optional: your desktop in the browser, and voice narration
+
+Once deployed (phase 6), the same domain serves `/desktop`: this
+machine's own desktop, live in your browser with mouse and keyboard
+control, behind a separate desktop key. Create the key, then open the
+page:
+
+```bash
+forge-anything desktop-key create
+```
+
+Open `https://<your-forge-domain>/desktop` and enter the key. With no
+key configured the endpoint stays off. The full step-by-step,
+including the GNOME approval dialog, is in
+[docs/CLI.md](CLI.md).
+
+Computer use can also speak: with voice narration on, each meaningful
+`computer-call` step is narrated out loud through an OpenAI-compatible
+speech endpoint you point Forge at. Setup and the test command
+(`forge-anything voice test`) are in
+[docs/computer-use-voice.md](computer-use-voice.md).
+
 ## Updating
 
 New releases arrive through one command, no curl and no install script:
