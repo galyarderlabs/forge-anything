@@ -4333,9 +4333,30 @@ impl Server {
     fn computer_call_parts(&self, args: &Json) -> Result<(String, Option<String>), String> {
         let tool = arg_str(args, "tool")
             .ok_or("computer-call needs a 'tool' argument (the cua-driver tool name)")?;
-        let arguments = args.get("arguments").cloned().unwrap_or(Json::Obj(vec![]));
+        let mut arguments = args.get("arguments").cloned().unwrap_or(Json::Obj(vec![]));
         if !matches!(arguments, Json::Obj(_)) {
             return Err("computer-call 'arguments' must be an object".to_string());
+        }
+        // Element-only by default: cua-driver's get_window_state
+        // grabs a screenshot unless told not to, and on GNOME
+        // Wayland that portal screencast capture correlates with
+        // cogl assertion floods and the shell panel/dock vanishing
+        // (fractional scaling). The element tree is the grounding
+        // that matters; capture is opt-in per call.
+        let allow_capture = matches!(args.get("allow_capture"), Some(Json::Bool(true)));
+        if tool == "get_window_state" && !allow_capture {
+            if let Json::Obj(pairs) = &mut arguments {
+                pairs.retain(|(k, _)| k != "include_screenshot");
+                pairs.push(("include_screenshot".to_string(), Json::Bool(false)));
+            }
+        }
+        if matches!(tool.as_str(), "get_desktop_state" | "zoom")
+            && !allow_capture
+            && is_wayland_session()
+        {
+            return Err(format!(
+                "computer-call: {tool} is a screen capture; on Wayland/GNOME portal capture can wedge the shell panel and dock, so Forge keeps computer use element-only by default. Use get_window_state (element tree) instead, or pass allow_capture=true on the computer-call if you truly need pixels."
+            ));
         }
         let timeout = arg_i64(args, "timeout").unwrap_or(30).clamp(1, 60) as u64;
         // Voice narration (docs/computer-use-voice.md): speak the
@@ -4382,6 +4403,9 @@ impl Server {
         let call = match session.call(&tool, &arguments, timeout) {
             Ok(call) => call,
             Err(e) => {
+                // Even a failed end_session must release the
+                // driver: shutdown before dropping the handle.
+                session.shutdown();
                 drop(session);
                 let mut locked = self
                     .state
@@ -4391,6 +4415,27 @@ impl Server {
                 return Err(format!("computer-call: {e}"));
             }
         };
+        if tool == "end_session" {
+            // Truly close: kill and reap cua-driver so its portal
+            // screencast/RemoteDesktop session and cursor overlay
+            // die with it. The next computer-call respawns it.
+            session.shutdown();
+            drop(session);
+            if let Ok(mut locked) = self.state.lock() {
+                locked.computer = None;
+            }
+            if call.is_error {
+                crate::voice::narrate_failure(&tool);
+                return Err(call.text);
+            }
+            return Ok((
+                format!(
+                    "{}\ncomputer-call: driver process closed; portal capture session released.",
+                    call.text
+                ),
+                call.image_png,
+            ));
+        }
         if call.is_error {
             crate::voice::narrate_failure(&tool);
             return Err(call.text);
@@ -7381,6 +7426,14 @@ fn colab_client_config() -> String {
 /// Locate the cua-driver binary: FORGE_CUA_DRIVER_DIR first (tests and
 /// explicit installs), then PATH, then the usual install locations per
 /// platform (~/.local/bin, /usr/local/bin, %LOCALAPPDATA%\\Programs\\Cua).
+/// True on a Linux Wayland session, where screen capture goes
+/// through the xdg-desktop-portal screencast path.
+fn is_wayland_session() -> bool {
+    cfg!(target_os = "linux")
+        && (std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland"))
+}
+
 fn find_cua_driver() -> Option<PathBuf> {
     let names = [
         "cua-driver",
@@ -7594,6 +7647,16 @@ impl ArtcraftSession {
     /// Whether the server child is still running.
     fn is_alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Kill and reap the child. For cua-driver this is the real
+    /// session cleanup: its portal screencast/RemoteDesktop session
+    /// and agent-cursor overlay only die with the process; a logical
+    /// end_session alone left a stuck screencast behind on GNOME
+    /// (panel/dock stopped drawing until the driver was killed).
+    fn shutdown(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 
     /// Send one JSON-RPC message (one line) to the server.
@@ -9144,7 +9207,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "computer-call",
-            "Drive the operator's real desktop through cua-driver, the cross-platform computer-use driver (macOS, Windows, Linux): list apps and windows, snapshot a window's accessibility tree plus screenshot (get_window_state), click, type_text, press_key, hotkey, scroll, drag, launch_app. Forwards one call to `cua-driver mcp` over stdio and returns its result, image included. The driver is spawned on first use and reused. Needs tool; call computer-list first to see what the driver offers. Optional narration: one short spoken line for this step, played on the machine when voice narration is configured (config voice-api-base/voice-model); without it a narrator model or template speaks, and unset or muted means silent. Only works when the server runs on the machine with the screen; on Linux Wayland, native windows need the driver's Wayland path and input may need ydotool.",
+            "Drive the operator's real desktop through cua-driver, the cross-platform computer-use driver (macOS, Windows, Linux): list apps and windows, snapshot a window's accessibility tree (get_window_state, element-only: Forge forces include_screenshot=false and blocks get_desktop_state/zoom capture on Wayland unless allow_capture=true, because portal capture can wedge the GNOME panel/dock), click, type_text, press_key, hotkey, scroll, drag, launch_app. Forwards one call to `cua-driver mcp` over stdio and returns its result, image included. The driver is spawned on first use and reused; end_session also closes the driver process so its portal capture session is released, and the next call respawns it. Always end_session when the run is done. Needs tool; call computer-list first to see what the driver offers. Optional narration: one short spoken line for this step, played on the machine when voice narration is configured (config voice-api-base/voice-model); without it a narrator model or template speaks, and unset or muted means silent. Only works when the server runs on the machine with the screen; on Linux Wayland, native windows need the driver's Wayland path and input may need ydotool.",
             vec![
                 (
                     "tool",
@@ -9159,6 +9222,12 @@ fn tools_list() -> Json {
                 (
                     "timeout",
                     int_prop("Seconds to wait for the driver (default 30, max 60)."),
+                ),
+                (
+                    "allow_capture",
+                    bool_prop(
+                        "Allow screen capture for this call (get_window_state screenshot, get_desktop_state, zoom). Default false: element-only, which keeps GNOME/Wayland portal capture from wedging the shell panel and dock.",
+                    ),
                 ),
                 (
                     "narration",

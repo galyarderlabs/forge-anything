@@ -10,6 +10,7 @@
 //! mcp       Run the Forge Anything MCP server (stdio, or HTTP with --http)
 //! deploy    Put the MCP server on the internet via Cloudflare Tunnel
 //! config    Store settings once (image/video keys)
+//! voice     Test computer-use voice narration (voice test)
 //! memory    Add, patch, or remove one memory entry
 //! policy    Show or change the security policy file
 //! start     Start the deployed MCP server and tunnel
@@ -125,6 +126,7 @@ fn run() -> Result<ExitCode, (u8, String)> {
         "deploy" => Ok(deploy::run(&rest)),
         "mcp-key" => deploy::run_key(&rest),
         "desktop-key" => desktop::run_key_cli(&rest),
+        "voice" => crate::voice::run_cli(&rest),
         "install" => install::run(&rest),
         "config" => config::run(&rest),
         "memory" => memory::run(&rest),
@@ -334,6 +336,7 @@ fn help_text() -> String {
          \x20 deploy    Put the MCP server on the internet\n\
          \x20 mcp-key   Show, create, rotate, or delete the MCP bearer token\n\
          \x20 config    Store settings once (image/video keys)\n\
+         \x20 voice     Test computer-use voice narration (voice test)\n\
          \x20 memory    Add, patch, or remove one memory entry\n\
          \x20 policy    Show or change the security policy file\n\
          \x20 start     Start the deployed MCP server and tunnel\n\

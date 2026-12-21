@@ -285,8 +285,19 @@ when the voice id is embedded in the model name), and
 `voice-narrator-model` optionally names a
 small chat model that turns each computer-call step into one spoken
 line. `voice-narration off` mutes it. Unset or unreachable means
-silent computer use, never a failed call. See
-[docs/computer-use-voice.md](computer-use-voice.md).
+silent computer use, never a failed call. Test the whole path
+(config, key permission, player) with `forge-anything voice test`.
+See [docs/computer-use-voice.md](computer-use-voice.md).
+
+Computer use is element-only by default: `computer-call`
+`get_window_state` is forced to `include_screenshot=false`, and
+capture tools (`get_desktop_state`, `zoom`) are refused on
+Wayland unless the call passes `allow_capture=true` — portal
+screencast capture on GNOME (fractional scaling) correlates with
+cogl assertion floods and the shell panel/dock vanishing.
+`end_session` also closes the cua-driver process so its portal
+capture session and cursor overlay are released; the next call
+respawns it. Always `end_session` when a run is done.
 
 Settings are stored in `~/.config/forge-anything/config.env`
 (`%APPDATA%\forge-anything\config.env` on Windows,

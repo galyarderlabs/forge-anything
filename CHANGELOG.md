@@ -2,6 +2,28 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **`forge-anything voice test [text...]`.** One synchronous speech
+  request through the saved voice config, played on the machine,
+  result in plain words (HTTP code, bytes, model). Narration is
+  silent by design, so this is the diagnostic when nothing is
+  heard; a 403 names the gateway allowed-models fix.
+
+### Fixed
+
+- **GNOME panel/dock vanishing after computer use.** cua-driver's
+  `get_window_state` grabbed a portal screencast screenshot by
+  default, and a logical `end_session` left the driver process
+  (and its stuck capture session) alive; the shell then stopped
+  drawing panel and dock. Computer use is now element-only by
+  default (`include_screenshot=false` forced; `get_desktop_state`
+  and `zoom` refused on Wayland unless `allow_capture=true`), and
+  `end_session` closes the driver process so the portal session
+  is truly released.
+
 ## [4.26.1] - 2026-12-21
 
 ### Fixed

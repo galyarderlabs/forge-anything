@@ -68,6 +68,18 @@ Step by step, one copy-paste line each:
    forge-anything config set voice-narration on
    ```
 
+7. Test it — one synchronous speech request through the saved
+   config, played on this machine, result in plain words (HTTP
+   code, bytes, model; a 403 names the allowed-models fix):
+
+   ```bash
+   forge-anything voice test
+   ```
+
+   Custom line: `forge-anything voice test "halo, tes narasi"`.
+   Narration during computer use is silent by design, so this
+   command is the diagnostic when you hear nothing.
+
 Mute any time with `forge-anything config set voice-narration off`.
 Settings apply without a server restart. If the endpoint is down,
 unreachable, or rejects the request, computer use keeps running
