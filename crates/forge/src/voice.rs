@@ -420,7 +420,11 @@ fn test_speech(text: &str) -> Result<String, String> {
     if audio.is_empty() || audio.len() as u64 > MAX_AUDIO_BYTES {
         return Err("voice test: endpoint returned no usable audio".to_string());
     }
-    let path = std::env::temp_dir().join(format!("forge-voice-test-{}.wav", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "forge-voice-test-{}-{}.wav",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     std::fs::write(&path, &audio).map_err(|e| format!("voice test: cannot write audio: {e}"))?;
     let played = play(&path);
     let _ = std::fs::remove_file(&path);
