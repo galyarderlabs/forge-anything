@@ -1563,8 +1563,10 @@ pub(crate) fn computer_portal_start() -> Result<Option<PortalHelper>, String> {
         .unwrap_or_else(std::env::temp_dir);
     let _ = std::fs::create_dir_all(&dir);
     let script = dir.join("portal-helper.py");
-    std::fs::write(&script, PORTAL_HELPER)
-        .map_err(|e| format!("cannot write portal helper: {e}"))?;
+    if std::fs::read_to_string(&script).ok().as_deref() != Some(PORTAL_HELPER) {
+        std::fs::write(&script, PORTAL_HELPER)
+            .map_err(|e| format!("cannot write portal helper: {e}"))?;
+    }
     let status_path = dir.join("computer-portal.status");
     let _ = std::fs::remove_file(&status_path);
     let log_dir = dir.join("logs");
