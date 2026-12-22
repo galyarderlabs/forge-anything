@@ -206,13 +206,14 @@ def run():
         logical_w, logical_h = phys_w, phys_h
     if not phys_w:
         phys_w, phys_h = logical_w, logical_h
-    # Frames are downscaled for the wire: a 1280px JPEG of a detailed
-    # wallpaper was ~265KB, and at phone/tunnel speeds that alone is
-    # the lag. 1024 wide, correct aspect (width-only caps kept the
-    # full height: 1280x1080, squashed and heavier), quality 40.
+    # Frames are downscaled for the wire: measured live, a 1024px
+    # quality-40 JPEG of a detailed wallpaper was 127KB, and at
+    # 10fps through a tunnel on a phone hotspot uplink that alone
+    # is the lag. 854 wide, quality 32, correct aspect; unchanged
+    # frames revalidate by ETag and cost no bytes at all.
     # Unknown stream size: do not downscale at all, or input
     # coordinates would silently land in the wrong place.
-    frame_w = min(phys_w, 1024) if phys_w else 0
+    frame_w = min(phys_w, 854) if phys_w else 0
     frame_h = 0
     if frame_w and phys_h:
         frame_h = max(2, round(frame_w * phys_h / phys_w / 2) * 2)
@@ -240,7 +241,7 @@ def run():
          ] + (["!", "videoscale", "!",
                "video/x-raw,width=%d,height=%d" % (frame_w, frame_h)]
               if frame_w and frame_h else []) + [
-         "!", "videoconvert", "!", "jpegenc", "quality=40",
+         "!", "videoconvert", "!", "jpegenc", "quality=32",
          "!", "fdsink", "fd=1"],
         stdout=subprocess.PIPE, stderr=gst_log, pass_fds=(pw_fd,))
     STATE["gst"] = gst

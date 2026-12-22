@@ -4255,6 +4255,25 @@ impl Server {
                 .map_err(|e| format!("artcraft-call: cannot restart {app}'s MCP server: {e}"))?;
             *session = spawned;
         }
+        // The agent-cursor overlay is a fullscreen window: GNOME
+        // treats it as a fullscreen app and hides panel and dock
+        // for the whole session (Super overview reveals them,
+        // end_session restores them). Disable it before
+        // start_session creates it when the label is known, and
+        // again before end_session so cleanup never resurrects it.
+        let known_label = arguments
+            .get("session")
+            .and_then(Json::as_str)
+            .map(str::to_string);
+        if matches!(tool.as_str(), "start_session" | "end_session") {
+            if let Some(label) = &known_label {
+                let args = json::obj(vec![
+                    ("session", Json::Str(label.clone())),
+                    ("enabled", Json::Bool(false)),
+                ]);
+                let _ = session.call("set_agent_cursor_enabled", &args, timeout);
+            }
+        }
         let call = match session.call(&tool, &arguments, timeout) {
             Ok(call) => call,
             Err(e) => {
@@ -4368,7 +4387,20 @@ impl Server {
         let driver = find_cua_driver().ok_or(
             "computer-call: cua-driver is not installed (looked on PATH, in FORGE_CUA_DRIVER_DIR, and in the usual install locations). Install it from https://cua.ai, then call computer-call again.",
         )?;
-        let argv = vec!["mcp".to_string()];
+        // --direct: own the runtime in the MCP process. Without
+        // it, `cua-driver mcp` is a proxy to a daemon, and killing
+        // the proxy on end_session left the daemon holding the
+        // portal RemoteDesktop session and cursor overlay: GNOME
+        // panel/dock hidden during the run, remote indicator
+        // stuck on after it. Older drivers without the flag fall
+        // back to plain mcp.
+        let spawn_driver = |timeout: u64| -> Result<ArtcraftSession, String> {
+            let direct = vec!["mcp".to_string(), "--direct".to_string()];
+            match ArtcraftSession::spawn(&driver, &direct, timeout) {
+                Ok(s) => Ok(s),
+                Err(_) => ArtcraftSession::spawn(&driver, &["mcp".to_string()], timeout),
+            }
+        };
         let session = {
             let locked = self
                 .state
@@ -4378,7 +4410,7 @@ impl Server {
                 Some(s) => Arc::clone(s),
                 None => {
                     drop(locked);
-                    let spawned = ArtcraftSession::spawn(&driver, &argv, timeout).map_err(|e| {
+                    let spawned = spawn_driver(timeout).map_err(|e| {
                         format!("computer-call: cannot start cua-driver's MCP server: {e}")
                     })?;
                     let arc = Arc::new(Mutex::new(spawned));
@@ -4395,10 +4427,29 @@ impl Server {
             .lock()
             .map_err(|_| "computer session is poisoned".to_string())?;
         if !session.is_alive() {
-            let spawned = ArtcraftSession::spawn(&driver, &argv, timeout).map_err(|e| {
+            let spawned = spawn_driver(timeout).map_err(|e| {
                 format!("computer-call: cannot restart cua-driver's MCP server: {e}")
             })?;
             *session = spawned;
+        }
+        // The agent-cursor overlay is a fullscreen window: GNOME
+        // treats it as a fullscreen app and hides panel and dock
+        // for the whole session (Super overview reveals them,
+        // end_session restores them). Disable it before
+        // start_session creates it when the label is known, and
+        // again before end_session so cleanup never resurrects it.
+        let known_label = arguments
+            .get("session")
+            .and_then(Json::as_str)
+            .map(str::to_string);
+        if matches!(tool.as_str(), "start_session" | "end_session") {
+            if let Some(label) = &known_label {
+                let args = json::obj(vec![
+                    ("session", Json::Str(label.clone())),
+                    ("enabled", Json::Bool(false)),
+                ]);
+                let _ = session.call("set_agent_cursor_enabled", &args, timeout);
+            }
         }
         let call = match session.call(&tool, &arguments, timeout) {
             Ok(call) => call,
@@ -4458,10 +4509,20 @@ impl Server {
                 });
             if let Some(label) = label {
                 let args = json::obj(vec![
-                    ("session", Json::Str(label)),
+                    ("session", Json::Str(label.clone())),
                     ("enabled", Json::Bool(false)),
                 ]);
                 let _ = session.call("set_agent_cursor_enabled", &args, timeout);
+                // Verify, do not assume: a still-visible overlay
+                // hides the GNOME panel/dock for the whole run.
+                let state_args = json::obj(vec![("session", Json::Str(label.clone()))]);
+                if let Ok(state) = session.call("get_agent_cursor_state", &state_args, timeout) {
+                    if state.text.contains("\"visible\":true")
+                        || state.text.contains("\"visible\": true")
+                    {
+                        let _ = session.call("set_agent_cursor_enabled", &args, timeout);
+                    }
+                }
             }
         }
         Ok((call.text, call.image_png))

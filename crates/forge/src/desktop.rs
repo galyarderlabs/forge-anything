@@ -89,6 +89,24 @@ impl DesktopState {
         }
     }
 
+    fn live_sessions(&self) -> usize {
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.retain(|_, expiry| *expiry > Instant::now());
+        sessions.len()
+    }
+
+    /// Stop the portal helper gracefully (stdin EOF ->
+    /// Session.Close) so GNOME drops the remote-desktop session
+    /// and its indicator. Logout must do this: dropping only the
+    /// browser session left the GNOME session running.
+    fn stop_portal(&self) {
+        let helper = self.portal.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(helper) = helper {
+            let _ = helper.stop(Duration::from_secs(3));
+        }
+        *self.portal_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     fn drop_session(&self, id: &str) {
         self.sessions
             .lock()
@@ -211,6 +229,7 @@ pub fn handle(
     cookie: Option<&str>,
     peer: &str,
     body: &[u8],
+    if_none_match: Option<&str>,
 ) -> DesktopResponse {
     let Some(key) = configured_key() else {
         // No key: the endpoint does not exist. Never an open desktop.
@@ -271,6 +290,13 @@ pub fn handle(
                 state.drop_session(id);
             }
             audit(peer, "logout");
+            // Last viewer out ends the GNOME remote session too:
+            // logout that only drops the cookie leaves screen
+            // sharing running with nobody watching it.
+            if state.live_sessions() == 0 {
+                state.stop_portal();
+                audit(peer, "portal_stopped_on_logout");
+            }
             let mut res = DesktopResponse::html(200, login_page(None));
             res.headers.push((
                 "Set-Cookie".to_string(),
@@ -282,13 +308,28 @@ pub fn handle(
             if !authed {
                 return DesktopResponse::error(401, "login required");
             }
-            match capture_frame(state) {
-                Ok((bytes, content_type)) => DesktopResponse {
-                    status: 200,
-                    content_type: content_type.to_string(),
-                    body: bytes,
-                    headers: vec![("Cache-Control".to_string(), "no-store".to_string())],
+            match capture_frame(state, if_none_match) {
+                Ok(FrameOutcome::NotModified(etag)) => DesktopResponse {
+                    status: 304,
+                    content_type: "image/jpeg".to_string(),
+                    body: Vec::new(),
+                    headers: vec![
+                        ("Cache-Control".to_string(), "no-store".to_string()),
+                        ("ETag".to_string(), etag),
+                    ],
                 },
+                Ok(FrameOutcome::Frame(bytes, content_type, etag)) => {
+                    let mut headers = vec![("Cache-Control".to_string(), "no-store".to_string())];
+                    if let Some(etag) = etag {
+                        headers.push(("ETag".to_string(), etag));
+                    }
+                    DesktopResponse {
+                        status: 200,
+                        content_type: content_type.to_string(),
+                        body: bytes,
+                        headers,
+                    }
+                }
                 Err(e) => DesktopResponse::error(503, &e),
             }
         }
@@ -307,7 +348,12 @@ pub fn handle(
             match json::parse(&text) {
                 Ok(event) => match apply_input(state, &event) {
                     Ok(kind) => {
-                        audit(peer, &format!("input_{kind}"));
+                        // Moves arrive several times a second;
+                        // auditing each one (file open per event)
+                        // was measurable input lag and log spam.
+                        if kind != "move" {
+                            audit(peer, &format!("input_{kind}"));
+                        }
                         DesktopResponse::json(200, "{\"ok\":true}".to_string())
                     }
                     Err(e) if e.starts_with("input event needs") => DesktopResponse::error(400, &e),
@@ -388,6 +434,7 @@ body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif;oversc
 <div id="bar"><strong>Forge Desktop</strong><span id="msg"></span>
 <span style="flex:1"></span>
 <form method="post" action="/desktop/logout" style="margin:0">
+<input type="hidden" name="logout" value="1">
 <button type="submit">Log out</button></form></div>
 <div id="controls">
 <button id="kbd">Keyboard</button>
@@ -400,28 +447,42 @@ body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif;oversc
 <script>
 const img=document.getElementById('screen'),msg=document.getElementById('msg'),
 cur=document.getElementById('cur'),kb=document.getElementById('kb');
-let url=null,busy=false,lastOk=Date.now();
+let url=null,busy=false,lastOk=Date.now(),etag=null;
+// Frame dimensions are cached from the last decoded frame and
+// never read live from img.naturalWidth: swapping img.src to a new
+// blob resets naturalWidth to 0 until decode, and clamping the
+// cursor against -1 teleported it to the top-left corner on every
+// frame while dragging.
+let fw=0,fh=0;
+img.addEventListener('load',()=>{if(img.naturalWidth){fw=img.naturalWidth;fh=img.naturalHeight;drawCur();}});
 // A hung fetch must never freeze the viewer: every frame request
-// times out, busy always resets, and decode is never awaited (it
-// can stall on mobile browsers while the frame is already fine).
+// times out, busy always resets, and the new frame is decoded
+// off-screen before swapping so the picture never blanks. An
+// unchanged desktop revalidates with If-None-Match and costs a
+// header-only 304 instead of a full JPEG through the tunnel.
 async function frame(){
   if(busy)return;busy=true;
   const ctl=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),5000);
   try{
-    const r=await fetch('/desktop/frame',{cache:'no-store',signal:ctl.signal});
+    const headers=etag?{'If-None-Match':etag}:{};
+    const r=await fetch('/desktop/frame',{cache:'no-store',headers,signal:ctl.signal});
     if(r.status===401){location.href='/desktop';return;}
+    if(r.status===304){msg.textContent='';lastOk=Date.now();return;}
     if(!r.ok){const j=await r.json().catch(()=>({}));msg.textContent=j.error||('frame '+r.status);}
-    else{msg.textContent='';lastOk=Date.now();
+    else{msg.textContent='';lastOk=Date.now();etag=r.headers.get('ETag')||etag;
       const b=await r.blob();const u=URL.createObjectURL(b);
-      const old=url;url=u;img.src=u;drawCur();
+      const pre=new Image();
+      await new Promise(res=>{pre.onload=res;pre.onerror=res;pre.src=u;
+        setTimeout(res,1000);});
+      const old=url;url=u;img.src=u;
       if(old)setTimeout(()=>URL.revokeObjectURL(old),1000);}
   }catch(e){msg.textContent=Date.now()-lastOk>6000?'reconnecting…':'connection lost';}
   finally{clearTimeout(timer);busy=false;}
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)frame();});
 (async()=>{for(;;){const t=Date.now();await frame();
-  await new Promise(r=>setTimeout(r,Math.max(0,100-(Date.now()-t))));}})();
+  await new Promise(r=>setTimeout(r,Math.max(0,80-(Date.now()-t))));}})();
 // Ordered input pump: one fetch at a time. Moves never queue up:
 // while a post is in flight only the latest move is kept, so a slow
 // tunnel cannot build a backlog of stale positions the pointer then
@@ -448,24 +509,25 @@ async function pump(){
 async function post(ev){try{await fetch('/desktop/input',{method:'POST',
   headers:{'Content-Type':'application/json'},body:JSON.stringify(ev)});}catch(e){}}
 function view(){const r=img.getBoundingClientRect();
-  const s=Math.max(img.naturalWidth/r.width,img.naturalHeight/r.height)||1;
-  return{r,s,ox:(r.width-img.naturalWidth/s)/2,oy:(r.height-img.naturalHeight/s)/2};}
+  const s=(fw&&fh)?Math.max(fw/r.width,fh/r.height):1;
+  return{r,s,ox:(r.width-fw/s)/2,oy:(r.height-fh/s)/2};}
 function pos(e){const v=view();
-  return{x:Math.round((e.clientX-v.r.left-v.ox)*v.s),
-         y:Math.round((e.clientY-v.r.top-v.oy)*v.s)};}
+  return{x:Math.max(0,Math.min(fw-1,Math.round((e.clientX-v.r.left-v.ox)*v.s))),
+         y:Math.max(0,Math.min(fh-1,Math.round((e.clientY-v.r.top-v.oy)*v.s)))};}
 // Cursor in frame pixels; starts center, drawn as an overlay because
 // GNOME does not embed the cursor in the stream.
 let cx=null,cy=null;
-function drawCur(){if(cx===null||!img.naturalWidth)return;const v=view();
+function drawCur(){if(cx===null||!fw)return;const v=view();
   cur.style.display='block';
   cur.style.left=(v.ox+cx/v.s)+'px';cur.style.top=(v.oy+cy/v.s)+'px';}
-function moveTo(x,y){cx=Math.max(0,Math.min(img.naturalWidth-1,x));
-  cy=Math.max(0,Math.min(img.naturalHeight-1,y));drawCur();
+function moveTo(x,y){if(!fw||!fh)return;
+  cx=Math.max(0,Math.min(fw-1,x));
+  cy=Math.max(0,Math.min(fh-1,y));drawCur();
   send({type:'move',x:cx,y:cy});}
 const touches=new Map();let downInfo=null,holdTimer=null,dragging=false,scrollAcc=0;
 img.addEventListener('pointerdown',e=>{e.preventDefault();
   img.setPointerCapture(e.pointerId);
-  if(cx===null&&img.naturalWidth){cx=img.naturalWidth/2;cy=img.naturalHeight/2;}
+  if(cx===null&&fw){cx=fw/2;cy=fh/2;}
   if(e.pointerType==='mouse'){const p=pos(e);cx=p.x;cy=p.y;drawCur();
     send({type:'down',x:p.x,y:p.y,button:e.button||0});return;}
   touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -653,10 +715,23 @@ fn capture_unavailable() -> String {
     }
 }
 
-/// Capture one frame. Returns image bytes + content type.
-fn capture_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String> {
+/// One frame answer: fresh bytes (with an ETag when the source
+/// can name its version), or NotModified when the viewer's
+/// If-None-Match already holds the current frame — a static
+/// desktop then costs a header-only poll instead of a full JPEG
+/// several times a second through the tunnel.
+enum FrameOutcome {
+    Frame(Vec<u8>, &'static str, Option<String>),
+    NotModified(String),
+}
+
+/// Capture one frame.
+fn capture_frame(
+    state: &DesktopState,
+    if_none_match: Option<&str>,
+) -> Result<FrameOutcome, String> {
     if portal_applies() {
-        return portal_frame(state);
+        return portal_frame(state, if_none_match);
     }
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -760,7 +835,7 @@ fn capture_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String
                 let _ = std::fs::remove_file(&out_path);
                 if let Ok(bytes) = read {
                     if !bytes.is_empty() {
-                        return Ok((bytes, content_type));
+                        return Ok(FrameOutcome::Frame(bytes, content_type, None));
                     }
                 }
                 last_error = format!("{program} ran but produced no frame");
@@ -1452,7 +1527,7 @@ fn ensure_portal(state: &DesktopState) -> Result<String, String> {
     Err(capture_unavailable())
 }
 
-fn portal_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String> {
+fn portal_frame(state: &DesktopState, if_none_match: Option<&str>) -> Result<FrameOutcome, String> {
     let status = ensure_portal(state)?;
     if let Some(err) = status.strip_prefix("error:") {
         // Error first: a leftover frame must not mask a dead helper
@@ -1460,6 +1535,28 @@ fn portal_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String>
         return Err(format!("GNOME portal: {}", err.trim()));
     }
     let (frame_path, _, _) = portal_paths();
+    // ETag from mtime+size, checked before reading the bytes: the
+    // pump only rewrites the file when PipeWire delivers a new
+    // frame, so an unchanged desktop revalidates for free.
+    let etag = std::fs::metadata(&frame_path).ok().and_then(|m| {
+        let modified = m.modified().ok()?;
+        let nanos = modified
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        Some(format!("\"{nanos}-{}\"", m.len()))
+    });
+    if let (Some(etag), Some(given)) = (&etag, if_none_match) {
+        if given.trim() == etag && status.starts_with("ready") {
+            let stale = std::fs::metadata(&frame_path)
+                .and_then(|m| m.modified())
+                .map(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(30))
+                .unwrap_or(false);
+            if !stale {
+                return Ok(FrameOutcome::NotModified(etag.clone()));
+            }
+        }
+    }
     if let Ok(bytes) = std::fs::read(&frame_path) {
         if bytes.len() > 2 && bytes[0] == 0xff && bytes[1] == 0xd8 {
             // Watchdog: helper alive + status ready + frame file
@@ -1486,7 +1583,7 @@ fn portal_frame(state: &DesktopState) -> Result<(Vec<u8>, &'static str), String>
                         .to_string(),
                 );
             }
-            return Ok((bytes, "image/jpeg"));
+            return Ok(FrameOutcome::Frame(bytes, "image/jpeg", etag));
         }
     }
     if status.starts_with("waiting") {
@@ -1653,6 +1750,16 @@ mod tests {
         assert!(!status.success(), "sleep should have been killed");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn stop_portal_ends_helper_on_logout() {
+        let state = DesktopState::new();
+        *state.portal.lock().unwrap() = Some(fake_helper("cat >/dev/null"));
+        state.stop_portal();
+        assert!(state.portal.lock().unwrap().is_none());
+        assert_eq!(state.live_sessions(), 0);
+    }
+
     #[test]
     fn desktop_key_help_matches_mcp_key_verbs() {
         for verb in ["show", "create", "rotate", "delete"] {
@@ -1681,6 +1788,14 @@ mod tests {
             // A hung frame fetch must not freeze the viewer.
             "AbortController",
             "finally{clearTimeout(timer);busy=false;}",
+            // Cached frame dims: live naturalWidth is 0 mid-decode
+            // and clamping against it teleports the cursor to 0,0.
+            "let fw=0,fh=0",
+            "If-None-Match",
+            // Non-empty logout body plus chunked decoding server
+            // side: an empty POST through the tunnel arrived
+            // chunked and logout never ran.
+            "name=\"logout\"",
         ] {
             assert!(page.contains(needle), "viewer missing {needle}");
         }
