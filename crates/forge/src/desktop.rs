@@ -53,7 +53,7 @@ const LOGIN_WINDOW: Duration = Duration::from_secs(5 * 60);
 /// Live desktop sessions and login-failure bookkeeping. One instance
 /// per HTTP server, shared across connection threads.
 pub struct DesktopState {
-    sessions: Mutex<HashMap<String, Instant>>,
+    sessions: Mutex<HashMap<String, (Instant, Instant)>>,
     failures: Mutex<HashMap<String, Vec<Instant>>>,
     portal: Mutex<Option<PortalHelper>>,
     portal_error: Mutex<Option<(Instant, String)>>,
@@ -72,15 +72,16 @@ impl DesktopState {
     fn create_session(&self) -> String {
         let id = crate::token::random_hex(32);
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.retain(|_, expiry| *expiry > Instant::now());
-        sessions.insert(id.clone(), Instant::now() + SESSION_TTL);
+        let now = Instant::now();
+        sessions.retain(|_, (expiry, _)| *expiry > now);
+        sessions.insert(id.clone(), (now + SESSION_TTL, now));
         id
     }
 
     fn session_valid(&self, id: &str) -> bool {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         match sessions.get(id) {
-            Some(expiry) if *expiry > Instant::now() => true,
+            Some((expiry, _)) if *expiry > Instant::now() => true,
             Some(_) => {
                 sessions.remove(id);
                 false
@@ -89,10 +90,48 @@ impl DesktopState {
         }
     }
 
+    #[cfg(test)]
     fn live_sessions(&self) -> usize {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.retain(|_, expiry| *expiry > Instant::now());
+        sessions.retain(|_, (expiry, _)| *expiry > Instant::now());
         sessions.len()
+    }
+
+    /// Mark a session as actively viewing (frame poll or input).
+    fn touch_session(&self, id: &str) {
+        self.touch_session_at(id, Instant::now());
+    }
+
+    fn touch_session_at(&self, id: &str, at: Instant) {
+        if let Some((_, seen)) = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(id)
+        {
+            *seen = at;
+        }
+    }
+
+    /// Sessions that polled a frame or sent input recently. Logout
+    /// gates the portal stop on this, not on live_sessions: every
+    /// login mints a 12h session and old ones (other browsers,
+    /// earlier tests) stayed "live" for hours, so one viewer's
+    /// logout never stopped the GNOME remote session and the
+    /// indicator stayed on. A viewer actually watching polls
+    /// frames many times a second, so a short window separates
+    /// watching from merely not-yet-expired.
+    fn active_sessions(&self, window: Duration) -> usize {
+        self.active_sessions_at(Instant::now(), window)
+    }
+
+    fn active_sessions_at(&self, now: Instant, window: Duration) -> usize {
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.retain(|_, (expiry, _)| *expiry > now);
+        sessions
+            .values()
+            .filter(|(_, seen)| now.duration_since(*seen) < window)
+            .count()
     }
 
     /// Stop the portal helper gracefully (stdin EOF ->
@@ -290,10 +329,13 @@ pub fn handle(
                 state.drop_session(id);
             }
             audit(peer, "logout");
-            // Last viewer out ends the GNOME remote session too:
-            // logout that only drops the cookie leaves screen
-            // sharing running with nobody watching it.
-            if state.live_sessions() == 0 {
+            // Last active viewer out ends the GNOME remote
+            // session too: logout that only drops the cookie
+            // leaves screen sharing running with nobody watching
+            // it. Gated on recent activity, not session count:
+            // stale 12h sessions from earlier logins blocked the
+            // stop and the indicator stayed on after logout.
+            if state.active_sessions(Duration::from_secs(15)) == 0 {
                 state.stop_portal();
                 audit(peer, "portal_stopped_on_logout");
             }
@@ -307,6 +349,9 @@ pub fn handle(
         ("GET", "/desktop/frame") => {
             if !authed {
                 return DesktopResponse::error(401, "login required");
+            }
+            if let Some(id) = &session {
+                state.touch_session(id);
             }
             match capture_frame(state, if_none_match) {
                 Ok(FrameOutcome::NotModified(etag)) => DesktopResponse {
@@ -343,6 +388,9 @@ pub fn handle(
         ("POST", "/desktop/input") => {
             if !authed {
                 return DesktopResponse::error(401, "login required");
+            }
+            if let Some(id) = &session {
+                state.touch_session(id);
             }
             let text = String::from_utf8_lossy(body);
             match json::parse(&text) {
@@ -422,9 +470,14 @@ body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif;oversc
  background:rgba(28,28,28,.88);padding:.45rem;border-radius:999px;
  box-shadow:0 4px 18px rgba(0,0,0,.55);backdrop-filter:blur(6px)}
 #controls button{border-radius:999px;padding:.5rem 1rem;white-space:nowrap}
-#wrap{position:relative}
-#screen{display:block;width:100vw;height:calc(100dvh - 48px);object-fit:contain;cursor:none;touch-action:none;user-select:none;-webkit-user-select:none}
-:fullscreen #screen{height:100dvh}
+#wrap{position:relative;height:calc(100dvh - 48px);display:flex;align-items:center;justify-content:center;overflow:hidden}
+/* The img element itself is sized to the exact displayed frame
+   rect (layout() below), never object-fit letterboxed inside a
+   full-viewport box: with object-fit the rendered picture offset
+   had to be recomputed in JS and any mismatch (bar height, dvh,
+   fullscreen) put the overlay cursor off the laptop cursor. */
+#screen{display:block;cursor:none;touch-action:none;user-select:none;-webkit-user-select:none}
+:fullscreen #wrap{height:100dvh}
 :fullscreen #bar{position:fixed;top:0;left:0;right:0;z-index:3;opacity:.9}
 #cur{position:absolute;width:18px;height:24px;pointer-events:none;z-index:2;display:none;
  filter:drop-shadow(0 0 2px #000)}
@@ -447,7 +500,7 @@ body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif;oversc
 <svg id="cur" viewBox="0 0 18 24"><path d="M1 1 L1 20 L6 15 L9 22 L12 21 L9 14 L16 14 Z" fill="#fff" stroke="#000"/></svg></div>
 <input id="kb" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
 <script>
-const img=document.getElementById('screen'),msg=document.getElementById('msg'),
+const img=document.getElementById('screen'),wrap=document.getElementById('wrap'),msg=document.getElementById('msg'),
 cur=document.getElementById('cur'),kb=document.getElementById('kb');
 let url=null,busy=false,lastOk=Date.now(),etag=null;
 // Frame dimensions are cached from the last decoded frame and
@@ -456,7 +509,14 @@ let url=null,busy=false,lastOk=Date.now(),etag=null;
 // cursor against -1 teleported it to the top-left corner on every
 // frame while dragging.
 let fw=0,fh=0;
-img.addEventListener('load',()=>{if(img.naturalWidth){fw=img.naturalWidth;fh=img.naturalHeight;drawCur();}});
+img.addEventListener('load',()=>{if(img.naturalWidth){fw=img.naturalWidth;fh=img.naturalHeight;layout();drawCur();}});
+// Size the img to the largest rect of frame aspect that fits the
+// wrap, centered by flex. The img box IS the picture: pointer
+// mapping is then a plain rect scale with no letterbox offset.
+function layout(){if(!fw||!fh)return;const w=wrap.clientWidth,h=wrap.clientHeight;
+  const k=Math.min(w/fw,h/fh);
+  img.style.width=Math.floor(fw*k)+'px';img.style.height=Math.floor(fh*k)+'px';}
+addEventListener('resize',()=>{layout();drawCur();});
 // A hung fetch must never freeze the viewer: every frame request
 // times out, busy always resets, and the new frame is decoded
 // off-screen before swapping so the picture never blanks. An
@@ -508,20 +568,24 @@ async function pump(){
     }
   }finally{inFlight=false;}
 }
-async function post(ev){try{await fetch('/desktop/input',{method:'POST',
-  headers:{'Content-Type':'application/json'},body:JSON.stringify(ev)});}catch(e){}}
+async function post(ev){const ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),3000);
+  try{await fetch('/desktop/input',{method:'POST',signal:ctl.signal,
+  headers:{'Content-Type':'application/json'},body:JSON.stringify(ev)});}
+  catch(e){}finally{clearTimeout(timer);}}
 function view(){const r=img.getBoundingClientRect();
-  const s=(fw&&fh)?Math.max(fw/r.width,fh/r.height):1;
-  return{r,s,ox:(r.width-fw/s)/2,oy:(r.height-fh/s)/2};}
+  const s=(fw&&r.width)?fw/r.width:1;
+  return{r,s};}
 function pos(e){const v=view();
-  return{x:Math.max(0,Math.min(fw-1,Math.round((e.clientX-v.r.left-v.ox)*v.s))),
-         y:Math.max(0,Math.min(fh-1,Math.round((e.clientY-v.r.top-v.oy)*v.s)))};}
+  return{x:Math.max(0,Math.min(fw-1,Math.round((e.clientX-v.r.left)*v.s))),
+         y:Math.max(0,Math.min(fh-1,Math.round((e.clientY-v.r.top)*v.s)))};}
 // Cursor in frame pixels; starts center, drawn as an overlay because
 // GNOME does not embed the cursor in the stream.
 let cx=null,cy=null;
 function drawCur(){if(cx===null||!fw)return;const v=view();
   cur.style.display='block';
-  cur.style.left=(v.ox+cx/v.s)+'px';cur.style.top=(v.oy+cy/v.s)+'px';}
+  cur.style.left=(img.offsetLeft+cx/v.s)+'px';
+  cur.style.top=(img.offsetTop+cy/v.s)+'px';}
 function moveTo(x,y){if(!fw||!fh)return;
   cx=Math.max(0,Math.min(fw-1,x));
   cy=Math.max(0,Math.min(fh-1,y));drawCur();
@@ -1693,6 +1757,30 @@ mod tests {
     }
 
     #[test]
+    fn stale_sessions_do_not_block_portal_stop_on_logout() {
+        // Regression: 18 logins / 15 logouts on the laptop, only
+        // 3 portal stops — stale 12h sessions counted as live
+        // viewers and logout left the GNOME remote session on.
+        let state = DesktopState::new();
+        let _stale = state.create_session();
+        let viewer = state.create_session();
+        // Evaluate an hour in the future (addition never
+        // underflows a monotonic clock; backdating does on a
+        // freshly booted Windows runner). Only the viewer,
+        // touched at that future moment, counts as active.
+        let later = Instant::now() + Duration::from_secs(3600);
+        state.touch_session_at(&viewer, later);
+        assert_eq!(state.live_sessions(), 2);
+        assert_eq!(state.active_sessions_at(later, Duration::from_secs(15)), 1);
+        // The active viewer logs out: no active session remains,
+        // so the logout handler stops the portal even though the
+        // stale session is still unexpired.
+        state.drop_session(&viewer);
+        assert_eq!(state.live_sessions(), 1);
+        assert_eq!(state.active_sessions_at(later, Duration::from_secs(15)), 0);
+    }
+
+    #[test]
     fn login_rate_limit_trips() {
         let state = DesktopState::new();
         for _ in 0..MAX_LOGIN_FAILURES {
@@ -1819,12 +1907,24 @@ mod tests {
             "name=\"logout\"",
             "id=\"left\"",
             "id=\"right\"",
+            // Exact-fit img sizing, no object-fit letterbox math:
+            // the img box is the picture, mapping is a plain
+            // rect scale and the overlay anchors to offsetLeft.
+            "function layout()",
+            "img.offsetLeft",
+            "addEventListener('resize'",
         ] {
             assert!(page.contains(needle), "viewer missing {needle}");
         }
         let bar = page.split("id=\"controls\"").next().unwrap_or("");
         assert!(!bar.contains("id=\"kbd\""), "keyboard button in navbar");
         assert!(PORTAL_HELPER.contains("videoscale"));
+        // No letterbox borders baked into the frame, and the
+        // frame->logical scale is endpoint-exact.
+        assert!(PORTAL_HELPER.contains("add-borders=false"));
+        assert!(PORTAL_HELPER.contains("(logical_w - 1) / (frame_w - 1)"));
+        assert!(PORTAL_HELPER.contains("(logical_h - 1) / (frame_h - 1)"));
+        assert!(!page.contains("object-fit:contain"));
         // Portal input is logical coordinates, not stream pixels:
         // physical pixels under fractional scaling are rejected
         // ("Invalid position") and the pointer snaps top-left.
