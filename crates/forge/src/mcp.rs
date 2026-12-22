@@ -4255,25 +4255,6 @@ impl Server {
                 .map_err(|e| format!("artcraft-call: cannot restart {app}'s MCP server: {e}"))?;
             *session = spawned;
         }
-        // The agent-cursor overlay is a fullscreen window: GNOME
-        // treats it as a fullscreen app and hides panel and dock
-        // for the whole session (Super overview reveals them,
-        // end_session restores them). Disable it before
-        // start_session creates it when the label is known, and
-        // again before end_session so cleanup never resurrects it.
-        let known_label = arguments
-            .get("session")
-            .and_then(Json::as_str)
-            .map(str::to_string);
-        if matches!(tool.as_str(), "start_session" | "end_session") {
-            if let Some(label) = &known_label {
-                let args = json::obj(vec![
-                    ("session", Json::Str(label.clone())),
-                    ("enabled", Json::Bool(false)),
-                ]);
-                let _ = session.call("set_agent_cursor_enabled", &args, timeout);
-            }
-        }
         let call = match session.call(&tool, &arguments, timeout) {
             Ok(call) => call,
             Err(e) => {

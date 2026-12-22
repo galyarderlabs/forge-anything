@@ -309,6 +309,7 @@ def frame_pump(gst):
 
 def pump(gst):
     buf = b""
+    last_frame = None
     while True:
         # read1, not read: BufferedReader.read(n) blocks until n
         # bytes or EOF, so the tail of a frame sat in the buffer
@@ -331,6 +332,12 @@ def pump(gst):
                 break
             frame = buf[start:end + 2]
             buf = buf[end + 2:]
+            if frame == last_frame:
+                # Identical frame (videorate duplicates on a static
+                # desktop): rewriting it would bump mtime and
+                # defeat the viewer's ETag revalidation.
+                continue
+            last_frame = frame
             tmp = FRAME + ".tmp"
             with open(tmp, "wb") as f:
                 f.write(frame)

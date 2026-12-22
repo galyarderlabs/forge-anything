@@ -475,8 +475,20 @@ fn read_request_from<R: BufRead>(
         header_budget -= n as u64;
         Ok(n)
     };
-    if read_line(reader, &mut line)? == 0 {
-        return Err("eof".to_string());
+    match read_line(reader, &mut line) {
+        Ok(0) => return Err("eof".to_string()),
+        Ok(_) => {}
+        // Idle keep-alive timeout between requests is a silent
+        // close, not a malformed request worth a 400.
+        Err(e)
+            if e.contains("timed out")
+                || e.contains("WouldBlock")
+                || e.contains("os error 11")
+                || e.contains("os error 110") =>
+        {
+            return Err("eof".to_string());
+        }
+        Err(e) => return Err(e),
     }
     let mut parts = line.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
@@ -612,8 +624,9 @@ fn read_chunked_body<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, String> {
             }
             return Ok(body);
         }
-        if body.len() + size > MAX_BODY_BYTES {
-            return Err(format!("request body over {MAX_BODY_BYTES} bytes"));
+        match body.len().checked_add(size) {
+            Some(total) if total <= MAX_BODY_BYTES => {}
+            _ => return Err(format!("request body over {MAX_BODY_BYTES} bytes")),
         }
         let start = body.len();
         body.resize(start + size, 0);
