@@ -4,6 +4,25 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.10] - 2026-12-23
+
+### Fixed
+
+- **GNOME's orange remote indicator no longer stays on after
+  `end_session`.** The holder was never cua-driver: with an X11
+  display the driver injects via XTest, and Xwayland
+  (`-enable-ei-portal`) opens its own liboeffis RemoteDesktop
+  portal session for that input — owned by Xwayland for the whole
+  login, and the portal refuses `Close` from any other client, so
+  no cleanup could turn the indicator off. Forge now spawns the
+  driver Wayland-only on GNOME Wayland (no `DISPLAY`/`XAUTHORITY`),
+  so input goes through the driver's own libei/portal session,
+  which closes with it at `end_session`. Verified by listing
+  portal sessions before/during/after a run. An indicator already
+  stuck from an older XTest run clears at the next relogin and
+  does not recur. The priming move also falls back to screen
+  centre, never the top-left hot corner.
+
 ## [4.26.9] - 2026-12-23
 
 ### Fixed
