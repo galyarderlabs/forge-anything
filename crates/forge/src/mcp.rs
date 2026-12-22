@@ -600,6 +600,7 @@ struct State {
     browser: Option<BrowserSession>,
     artcraft: HashMap<(String, bool, String), Arc<Mutex<ArtcraftSession>>>,
     computer: Option<Arc<Mutex<ArtcraftSession>>>,
+    computer_portal: Option<crate::desktop::PortalHelper>,
 }
 
 impl Default for State {
@@ -625,6 +626,7 @@ impl Default for State {
             browser: None,
             artcraft: HashMap::new(),
             computer: None,
+            computer_portal: None,
         }
     }
 }
@@ -4365,6 +4367,37 @@ impl Server {
         // short `narration` line; otherwise a narrator model or a
         // template speaks.
         crate::voice::narrate_step(&tool, &arguments, arg_str(args, "narration").as_deref());
+        // GNOME Wayland: ask for remote interaction upfront, at
+        // start_session, not mid-run when the first foreground
+        // input happens to need it. Forge owns this portal
+        // session; end_session Closes it, which is what turns
+        // the remote-interaction indicator off.
+        if tool == "start_session" {
+            // Serialize check+start+store: concurrent
+            // start_session calls must not spawn two helpers.
+            static PORTAL_START: std::sync::OnceLock<std::sync::Mutex<()>> =
+                std::sync::OnceLock::new();
+            let _guard = PORTAL_START
+                .get_or_init(|| std::sync::Mutex::new(()))
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let have = self
+                .state
+                .lock()
+                .map(|l| l.computer_portal.is_some())
+                .unwrap_or(false);
+            if !have {
+                match crate::desktop::computer_portal_start() {
+                    Ok(Some(helper)) => {
+                        if let Ok(mut locked) = self.state.lock() {
+                            locked.computer_portal = Some(helper);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => return Err(format!("computer-call: {e}")),
+                }
+            }
+        }
         let driver = find_cua_driver().ok_or(
             "computer-call: cua-driver is not installed (looked on PATH, in FORGE_CUA_DRIVER_DIR, and in the usual install locations). Install it from https://cua.ai, then call computer-call again.",
         )?;
@@ -4439,11 +4472,21 @@ impl Server {
                 // driver: shutdown before dropping the handle.
                 session.shutdown();
                 drop(session);
-                let mut locked = self
-                    .state
-                    .lock()
-                    .map_err(|_| "server state is poisoned".to_string())?;
-                locked.computer = None;
+                let portal = {
+                    let mut locked = self
+                        .state
+                        .lock()
+                        .map_err(|_| "server state is poisoned".to_string())?;
+                    locked.computer = None;
+                    if tool == "end_session" {
+                        locked.computer_portal.take()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(helper) = portal {
+                    let _ = helper.stop(std::time::Duration::from_secs(6));
+                }
                 return Err(format!("computer-call: {e}"));
             }
         };
@@ -4453,8 +4496,12 @@ impl Server {
             // die with it. The next computer-call respawns it.
             session.shutdown();
             drop(session);
-            if let Ok(mut locked) = self.state.lock() {
-                locked.computer = None;
+            let portal = self.state.lock().ok().and_then(|mut l| {
+                l.computer = None;
+                l.computer_portal.take()
+            });
+            if let Some(helper) = portal {
+                let _ = helper.stop(std::time::Duration::from_secs(6));
             }
             if call.is_error {
                 crate::voice::narrate_failure(&tool);
@@ -4462,7 +4509,7 @@ impl Server {
             }
             return Ok((
                 format!(
-                    "{}\ncomputer-call: driver process closed; portal capture session released.",
+                    "{}\ncomputer-call: driver process closed; remote interaction session closed.",
                     call.text
                 ),
                 call.image_png,
@@ -9333,7 +9380,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "computer-call",
-            "Drive the operator's real desktop through cua-driver, the cross-platform computer-use driver (macOS, Windows, Linux): list apps and windows, snapshot a window's accessibility tree (get_window_state, element-only: Forge forces include_screenshot=false and blocks get_desktop_state/zoom capture on Wayland unless allow_capture=true, because portal capture can wedge the GNOME panel/dock), click, type_text, press_key, hotkey, scroll, drag, launch_app. Forwards one call to `cua-driver mcp` over stdio and returns its result, image included. The driver is spawned on first use and reused; end_session also closes the driver process so its portal capture session is released, and the next call respawns it. Always end_session when the run is done. Needs tool; call computer-list first to see what the driver offers. Optional narration: one short spoken line for this step, played on the machine when voice narration is configured (config voice-api-base/voice-model); without it a narrator model or template speaks, and unset or muted means silent. Only works when the server runs on the machine with the screen; on Linux Wayland, native windows need the driver's Wayland path and input may need ydotool.",
+            "Drive the operator's real desktop through cua-driver, the cross-platform computer-use driver (macOS, Windows, Linux): list apps and windows, snapshot a window's accessibility tree (get_window_state, element-only: Forge forces include_screenshot=false and blocks get_desktop_state/zoom capture on Wayland unless allow_capture=true, because portal capture can wedge the GNOME panel/dock), click, type_text, press_key, hotkey, scroll, drag, launch_app. Forwards one call to `cua-driver mcp` over stdio and returns its result, image included. The driver is spawned on first use and reused; on GNOME Wayland start_session first requests the remote-interaction permission upfront (approve the dialog on the machine) and end_session closes that portal session and the driver process so the remote indicator turns off, and the next call respawns it. Always end_session when the run is done. Needs tool; call computer-list first to see what the driver offers. Optional narration: one short spoken line for this step, played on the machine when voice narration is configured (config voice-api-base/voice-model); without it a narrator model or template speaks, and unset or muted means silent. Only works when the server runs on the machine with the screen; on Linux Wayland, native windows need the driver's Wayland path and input may need ydotool.",
             vec![
                 (
                     "tool",
