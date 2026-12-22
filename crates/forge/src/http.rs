@@ -458,7 +458,7 @@ fn read_request(
 
 fn read_request_from<R: BufRead>(
     reader: &mut R,
-    mut continue_writer: Option<&mut dyn Write>,
+    continue_writer: Option<&mut dyn Write>,
 ) -> Result<Request, String> {
     let mut header_budget = MAX_HEADER_BYTES;
     let mut line = String::new();
@@ -543,7 +543,7 @@ fn read_request_from<R: BufRead>(
         }
     }
     if expect_continue {
-        if let Some(w) = continue_writer.as_deref_mut() {
+        if let Some(w) = continue_writer {
             let _ = w.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
             let _ = w.flush();
         }
