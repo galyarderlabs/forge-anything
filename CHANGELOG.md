@@ -4,6 +4,22 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.9] - 2026-12-23
+
+### Fixed
+
+- **Computer use no longer covers the GNOME panel/dock, the remote
+  indicator closes with the session, and relogin no longer breaks
+  the driver.** Sessions always run under a known label so the
+  agent-cursor overlay can be addressed; it is disabled after the
+  portal prime and verified hidden, or the session is refused.
+  `end_session` kills the driver's whole process group and stops
+  any cua-driver daemon holding the portal session. The driver
+  and portal helper spawn with a fresh display environment
+  resolved from the runtime dir, so the lingered service's stale
+  XAUTHORITY from before a relogin cannot kill the driver before
+  it requests remote interaction.
+
 ### Added
 
 - **`anatomy` skill: explain an idea as a crafted isometric machine.**
