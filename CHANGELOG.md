@@ -2,6 +2,17 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.26.7] - 2026-12-22
+
+### Fixed
+
+- **Computer-use permission flow; `/desktop` mouse buttons.**
+  On GNOME Wayland `start_session` now requests the
+  remote-interaction permission upfront instead of mid-run, and
+  `end_session` closes that portal session so the indicator
+  turns off. The desktop viewer gains explicit Left/Right mouse
+  buttons and faster, lighter frames.
+
 ## [4.26.6] - 2026-12-22
 
 ### Fixed
