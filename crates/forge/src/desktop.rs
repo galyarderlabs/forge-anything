@@ -437,6 +437,8 @@ body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif;oversc
 <input type="hidden" name="logout" value="1">
 <button type="submit">Log out</button></form></div>
 <div id="controls">
+<button id="left" title="Left mouse button (hold to drag)">Left</button>
+<button id="right" title="Right mouse button">Right</button>
 <button id="kbd">Keyboard</button>
 <button id="full">Fullscreen</button>
 <button id="keys">Ctrl+Alt+Del</button>
@@ -474,7 +476,7 @@ async function frame(){
       const b=await r.blob();const u=URL.createObjectURL(b);
       const pre=new Image();
       await new Promise(res=>{pre.onload=res;pre.onerror=res;pre.src=u;
-        setTimeout(res,1000);});
+        setTimeout(res,300);});
       const old=url;url=u;img.src=u;
       if(old)setTimeout(()=>URL.revokeObjectURL(old),1000);}
   }catch(e){msg.textContent=Date.now()-lastOk>6000?'reconnecting…':'connection lost';}
@@ -482,7 +484,7 @@ async function frame(){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)frame();});
 (async()=>{for(;;){const t=Date.now();await frame();
-  await new Promise(r=>setTimeout(r,Math.max(0,80-(Date.now()-t))));}})();
+  await new Promise(r=>setTimeout(r,Math.max(0,50-(Date.now()-t))));}})();
 // Ordered input pump: one fetch at a time. Moves never queue up:
 // while a post is in flight only the latest move is kept, so a slow
 // tunnel cannot build a backlog of stale positions the pointer then
@@ -572,6 +574,20 @@ document.getElementById('full').onclick=async()=>{
       if(screen.orientation&&screen.orientation.lock){
         try{await screen.orientation.lock('landscape');}catch(e){}}}
   }catch(e){msg.textContent='fullscreen not allowed here';}};
+// Explicit mouse buttons: tap/hold acts at the cursor, for
+// trackpad users who do not want tap gestures. Hold Left and
+// drag on the screen to drag; Right is a plain right-click.
+for(const [id,btn] of [['left',0],['right',2]]){
+  const el=document.getElementById(id);
+  el.addEventListener('pointerdown',e=>{e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    if(cx===null&&fw){cx=fw/2;cy=fh/2;}
+    send({type:'down',x:cx,y:cy,button:btn});});
+  const release=e=>{e.preventDefault();send({type:'up',x:cx,y:cy,button:btn});};
+  el.addEventListener('pointerup',release);
+  el.addEventListener('pointercancel',release);
+  el.addEventListener('contextmenu',e=>e.preventDefault());
+}
 document.getElementById('keys').onclick=()=>send({type:'key',key:'ctrl+alt+Delete'});
 document.getElementById('kbd').onclick=()=>{kb.value=' ';kb.focus();};
 kb.addEventListener('input',()=>{
@@ -1398,7 +1414,7 @@ const DESKTOP_KEY_HELP: &str = "forge-anything desktop-key: show, create, rotate
 /// The user approves the portal dialog on the machine; frames arrive
 /// over PipeWire into a JPEG file, input events go to the helper's
 /// stdin as JSON lines and out through the portal Notify* methods.
-struct PortalHelper {
+pub(crate) struct PortalHelper {
     child: std::process::Child,
     stdin: Option<std::process::ChildStdin>,
     status_path: std::path::PathBuf,
@@ -1410,7 +1426,7 @@ impl PortalHelper {
     /// gst itself. SIGKILL (child.kill) skips that cleanup and
     /// leaves GNOME's remote-desktop indicator stuck on, so kill
     /// is only the fallback after the grace period.
-    fn stop(mut self, grace: Duration) -> Option<std::process::ExitStatus> {
+    pub(crate) fn stop(mut self, grace: Duration) -> Option<std::process::ExitStatus> {
         drop(self.stdin.take());
         let deadline = Instant::now() + grace;
         loop {
@@ -1525,6 +1541,79 @@ fn ensure_portal(state: &DesktopState) -> Result<String, String> {
         return Ok("starting".to_string());
     }
     Err(capture_unavailable())
+}
+
+/// Computer-use permission session (GNOME Wayland): open the
+/// RemoteDesktop portal grant upfront, at start_session, instead
+/// of letting it pop up mid-run on the first foreground input.
+/// Blocks until the operator approves or denies the dialog (or
+/// the wait times out). Returns None off GNOME Wayland, where no
+/// such prompt exists. The caller owns the helper and must stop
+/// it at end_session: stdin EOF -> Session.Close is what turns
+/// GNOME's remote-interaction indicator off.
+pub(crate) fn computer_portal_start() -> Result<Option<PortalHelper>, String> {
+    if !portal_applies() {
+        return Ok(None);
+    }
+    if !which("python3") {
+        return Err(capture_unavailable());
+    }
+    let dir = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join("forge-anything"))
+        .unwrap_or_else(std::env::temp_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let script = dir.join("portal-helper.py");
+    std::fs::write(&script, PORTAL_HELPER)
+        .map_err(|e| format!("cannot write portal helper: {e}"))?;
+    let status_path = dir.join("computer-portal.status");
+    let _ = std::fs::remove_file(&status_path);
+    let log_dir = dir.join("logs");
+    let _ = std::fs::create_dir_all(&log_dir);
+    let stderr = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_dir.join("computer-portal.log"))
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
+    let mut child = Command::new("python3")
+        .arg(&script)
+        .arg(dir.join("computer-frame.jpg"))
+        .arg(&status_path)
+        .arg(dir.join("computer-portal.token"))
+        .arg("remote-only")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(stderr)
+        .spawn()
+        .map_err(|e| format!("cannot start portal helper: {e}"))?;
+    let stdin = child.stdin.take().ok_or("portal helper has no stdin")?;
+    let helper = PortalHelper {
+        child,
+        stdin: Some(stdin),
+        status_path: status_path.clone(),
+    };
+    // The dialog is the operator's to approve; give it minutes,
+    // not the per-call timeout. Denial surfaces as the helper's
+    // error line and fails start_session in plain words.
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        let status = std::fs::read_to_string(&status_path).unwrap_or_default();
+        let status = status.trim();
+        if status.starts_with("ready") {
+            audit("local", "computer_portal_granted");
+            return Ok(Some(helper));
+        }
+        if let Some(err) = status.strip_prefix("error:") {
+            let err = err.trim().to_string();
+            let _ = helper.stop(Duration::from_secs(3));
+            return Err(format!("GNOME remote interaction was not granted: {err}"));
+        }
+        if Instant::now() > deadline {
+            let _ = helper.stop(Duration::from_secs(3));
+            return Err("timed out waiting for the GNOME remote interaction dialog to be approved on this machine".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 fn portal_frame(state: &DesktopState, if_none_match: Option<&str>) -> Result<FrameOutcome, String> {
@@ -1796,6 +1885,8 @@ mod tests {
             // side: an empty POST through the tunnel arrived
             // chunked and logout never ran.
             "name=\"logout\"",
+            "id=\"left\"",
+            "id=\"right\"",
         ] {
             assert!(page.contains(needle), "viewer missing {needle}");
         }
@@ -1809,6 +1900,7 @@ mod tests {
         assert!(PORTAL_HELPER.contains("logical_w - 1"));
         // read1: BufferedReader.read(n) held frame tails hostage.
         assert!(PORTAL_HELPER.contains("read1(65536)"));
+        assert!(PORTAL_HELPER.contains("remote-only"));
     }
 
     #[test]

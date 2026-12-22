@@ -7,6 +7,11 @@
 import json, os, queue, shutil, signal, subprocess, sys, threading
 
 FRAME, STATUS, TOKEN_FILE = sys.argv[1], sys.argv[2], sys.argv[3]
+# remote-only: computer-use permission session. No ScreenCast, no
+# frames: just the RemoteDesktop grant, requested upfront at
+# start_session and Closed at end_session, so GNOME asks once at
+# the start and the remote-interaction indicator ends with it.
+REMOTE_ONLY = len(sys.argv) > 4 and sys.argv[4] == "remote-only"
 
 def status(msg):
     try:
@@ -24,7 +29,7 @@ except Exception as e:
     status("error: python3-gi (PyGObject) is not installed: %s" % e)
     sys.exit(2)
 
-if not shutil.which("gst-launch-1.0"):
+if not REMOTE_ONLY and not shutil.which("gst-launch-1.0"):
     status("error: gst-launch-1.0 is not installed (gstreamer, with pipewiresrc)")
     sys.exit(2)
 
@@ -171,6 +176,16 @@ def run():
     dev_opts = {"types": GLib.Variant("u", 3)}  # keyboard | pointer
     request("org.freedesktop.portal.RemoteDesktop", "SelectDevices",
             lambda tok: GLib.Variant("(oa{sv})", (session, opts(tok, dev_opts))))
+    if REMOTE_ONLY:
+        status("waiting: approve the remote interaction dialog on this machine")
+        request("org.freedesktop.portal.RemoteDesktop", "Start",
+                lambda tok: GLib.Variant("(osa{sv})", (session, "", opts(tok))),
+                timeout=300)
+        status("ready: remote interaction granted")
+        for _line in sys.stdin:
+            if SHUTDOWN.is_set():
+                break
+        return
     src_opts = {"types": GLib.Variant("u", 1),  # monitor
                 "multiple": GLib.Variant("b", False),
                 # No cursor_mode: GNOME advertises
@@ -237,11 +252,11 @@ def run():
         ["gst-launch-1.0", "-q",
          "pipewiresrc", "fd=%d" % pw_fd, "path=%d" % node_id,
          "!", "queue", "leaky=downstream", "max-size-buffers=1",
-         "!", "videorate", "!", "video/x-raw,framerate=10/1",
+         "!", "videorate", "!", "video/x-raw,framerate=15/1",
          ] + (["!", "videoscale", "!",
                "video/x-raw,width=%d,height=%d" % (frame_w, frame_h)]
               if frame_w and frame_h else []) + [
-         "!", "videoconvert", "!", "jpegenc", "quality=32",
+         "!", "videoconvert", "!", "jpegenc", "quality=28",
          "!", "fdsink", "fd=1"],
         stdout=subprocess.PIPE, stderr=gst_log, pass_fds=(pw_fd,))
     STATE["gst"] = gst

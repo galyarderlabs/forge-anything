@@ -295,8 +295,11 @@ capture tools (`get_desktop_state`, `zoom`) are refused on
 Wayland unless the call passes `allow_capture=true` — portal
 screencast capture on GNOME (fractional scaling) correlates with
 cogl assertion floods and the shell panel/dock vanishing.
-`end_session` also closes the cua-driver process so its portal
-capture session and cursor overlay are released; the next call
+On GNOME Wayland, `start_session` first requests the
+remote-interaction permission upfront — approve the dialog on the
+machine before the run acts, instead of it appearing mid-run.
+`end_session` closes that portal session (the remote-interaction
+indicator turns off) and the cua-driver process; the next call
 respawns it. Always `end_session` when a run is done.
 
 Settings are stored in `~/.config/forge-anything/config.env`
@@ -548,6 +551,8 @@ mouse and keyboard, not a touchscreen: a real mouse moves the cursor
 and clicks (left/middle/right) where it points; on a phone the screen
 is a trackpad — drag to move the cursor, tap to click where the
 cursor is, two-finger tap for right-click, two-finger drag to scroll,
+or use the explicit **Left** / **Right** mouse buttons in the
+bottom controller bar (hold Left and drag on the screen to drag),
 press-and-hold then drag to drag things. The controls — Keyboard,
 Fullscreen, Ctrl+Alt+Del — sit in a controller bar centered at the
 bottom of the screen; the top bar is just the name and Log out.
