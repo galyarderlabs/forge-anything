@@ -2,6 +2,20 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.26.8] - 2026-12-22
+
+### Fixed
+
+- **One GNOME remote-interaction dialog per computer-use run.**
+  A portal grant belongs to the process that opened it, so Forge
+  asking upfront in its own helper only added a second dialog when
+  cua-driver's first foreground click/Enter opened its own session.
+  Forge's helper is gone; `start_session` now primes the driver's
+  own portal session with a harmless pointer move to its current
+  position, so the single dialog appears upfront and later input
+  reuses it. `end_session` shuts the driver down, closing its
+  portal session and turning the indicator off.
+
 ## [4.26.7] - 2026-12-22
 
 ### Fixed
