@@ -1761,7 +1761,11 @@ mod tests {
         {
             let mut sessions = state.sessions.lock().unwrap();
             let entry = sessions.get_mut(&stale).unwrap();
-            entry.1 = Instant::now() - Duration::from_secs(3600);
+            // Backdate from the expiry, not Instant::now():
+            // subtracting an hour from now panics on a Windows
+            // runner whose monotonic clock started at boot
+            // minutes ago.
+            entry.1 = entry.0 - SESSION_TTL - Duration::from_secs(3600);
         }
         state.touch_session(&viewer);
         assert_eq!(state.live_sessions(), 2);
