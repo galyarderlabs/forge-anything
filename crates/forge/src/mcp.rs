@@ -7858,7 +7858,6 @@ fn stop_cua_daemon(driver: &Path) {
 /// indicator stays stuck on; SIGTERM sent immediately would race
 /// (and, with no TERM handler, pre-empt) its EOF cleanup. Windows
 /// has no SIGTERM; there it keeps the plain kill.
-
 fn terminate_child(
     child: &mut Child,
     stdin: Option<ChildStdin>,
