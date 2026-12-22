@@ -217,8 +217,15 @@ def run():
     frame_h = 0
     if frame_w and phys_h:
         frame_h = max(2, round(frame_w * phys_h / phys_w / 2) * 2)
-    scale_x = (logical_w / frame_w) if frame_w and logical_w else 1.0
-    scale_y = (logical_h / frame_h) if frame_h and logical_h else scale_x
+    # Endpoint-exact mapping: frame pixel 0 -> logical 0 and the
+    # last frame pixel -> the last logical pixel, so the overlay
+    # cursor and the laptop cursor agree at the edges too, not
+    # just proportionally (logical/frame left the bottom/right
+    # a pixel short and drifted against the rounded frame size).
+    scale_x = ((logical_w - 1) / (frame_w - 1)
+               if frame_w > 1 and logical_w > 1 else 1.0)
+    scale_y = ((logical_h - 1) / (frame_h - 1)
+               if frame_h > 1 and logical_h > 1 else scale_x)
     new_token = res.get("restore_token") or ""
     if new_token:
         fd = os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -238,7 +245,7 @@ def run():
          "pipewiresrc", "fd=%d" % pw_fd, "path=%d" % node_id,
          "!", "queue", "leaky=downstream", "max-size-buffers=1",
          "!", "videorate", "!", "video/x-raw,framerate=15/1",
-         ] + (["!", "videoscale", "!",
+         ] + (["!", "videoscale", "add-borders=false", "!",
                "video/x-raw,width=%d,height=%d" % (frame_w, frame_h)]
               if frame_w and frame_h else []) + [
          "!", "videoconvert", "!", "jpegenc", "quality=28",
