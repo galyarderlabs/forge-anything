@@ -2,6 +2,20 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [4.26.6] - 2026-12-22
+
+### Fixed
+
+- **`/desktop` logout, cursor, and lag; computer-use panel/indicator.**
+  Chunked request bodies are decoded (the tunnel forwards the
+  empty logout POST chunked, which was rejected and left the user
+  logged in), logout stops the GNOME portal session when the last
+  viewer leaves, the viewer no longer clamps the cursor against a
+  mid-decode frame size (pointer teleported top-left), frames are
+  smaller with ETag revalidation over keep-alive connections, and
+  cua-driver runs `--direct` so end_session actually ends its
+  portal session and cursor overlay instead of a daemon proxy.
+
 ## [4.26.5] - 2026-12-21
 
 ### Fixed
