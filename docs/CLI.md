@@ -295,12 +295,15 @@ capture tools (`get_desktop_state`, `zoom`) are refused on
 Wayland unless the call passes `allow_capture=true` — portal
 screencast capture on GNOME (fractional scaling) correlates with
 cogl assertion floods and the shell panel/dock vanishing.
-On GNOME Wayland, `start_session` first requests the
-remote-interaction permission upfront — approve the dialog on the
-machine before the run acts, instead of it appearing mid-run.
-`end_session` closes that portal session (the remote-interaction
-indicator turns off) and the cua-driver process; the next call
-respawns it. Always `end_session` when a run is done.
+On GNOME Wayland, `start_session` primes cua-driver's own
+remote-interaction portal session upfront — approve the one dialog
+on the machine before the run acts, and later clicks and keys reuse
+that same session instead of asking again mid-run. (A portal grant
+belongs to the process that opened it, so Forge cannot ask on the
+driver's behalf; that only produced a second dialog.)
+`end_session` closes the cua-driver process, which closes its
+portal session and turns the remote-interaction indicator off; the
+next call respawns it. Always `end_session` when a run is done.
 
 Settings are stored in `~/.config/forge-anything/config.env`
 (`%APPDATA%\forge-anything\config.env` on Windows,
