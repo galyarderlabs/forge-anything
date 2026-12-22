@@ -4373,6 +4373,14 @@ impl Server {
         // session; end_session Closes it, which is what turns
         // the remote-interaction indicator off.
         if tool == "start_session" {
+            // Serialize check+start+store: concurrent
+            // start_session calls must not spawn two helpers.
+            static PORTAL_START: std::sync::OnceLock<std::sync::Mutex<()>> =
+                std::sync::OnceLock::new();
+            let _guard = PORTAL_START
+                .get_or_init(|| std::sync::Mutex::new(()))
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let have = self
                 .state
                 .lock()
