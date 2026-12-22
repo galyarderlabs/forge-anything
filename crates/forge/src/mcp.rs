@@ -600,7 +600,6 @@ struct State {
     browser: Option<BrowserSession>,
     artcraft: HashMap<(String, bool, String), Arc<Mutex<ArtcraftSession>>>,
     computer: Option<Arc<Mutex<ArtcraftSession>>>,
-    computer_portal: Option<crate::desktop::PortalHelper>,
 }
 
 impl Default for State {
@@ -626,7 +625,6 @@ impl Default for State {
             browser: None,
             artcraft: HashMap::new(),
             computer: None,
-            computer_portal: None,
         }
     }
 }
@@ -4367,37 +4365,6 @@ impl Server {
         // short `narration` line; otherwise a narrator model or a
         // template speaks.
         crate::voice::narrate_step(&tool, &arguments, arg_str(args, "narration").as_deref());
-        // GNOME Wayland: ask for remote interaction upfront, at
-        // start_session, not mid-run when the first foreground
-        // input happens to need it. Forge owns this portal
-        // session; end_session Closes it, which is what turns
-        // the remote-interaction indicator off.
-        if tool == "start_session" {
-            // Serialize check+start+store: concurrent
-            // start_session calls must not spawn two helpers.
-            static PORTAL_START: std::sync::OnceLock<std::sync::Mutex<()>> =
-                std::sync::OnceLock::new();
-            let _guard = PORTAL_START
-                .get_or_init(|| std::sync::Mutex::new(()))
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let have = self
-                .state
-                .lock()
-                .map(|l| l.computer_portal.is_some())
-                .unwrap_or(false);
-            if !have {
-                match crate::desktop::computer_portal_start() {
-                    Ok(Some(helper)) => {
-                        if let Ok(mut locked) = self.state.lock() {
-                            locked.computer_portal = Some(helper);
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(e) => return Err(format!("computer-call: {e}")),
-                }
-            }
-        }
         let driver = find_cua_driver().ok_or(
             "computer-call: cua-driver is not installed (looked on PATH, in FORGE_CUA_DRIVER_DIR, and in the usual install locations). Install it from https://cua.ai, then call computer-call again.",
         )?;
@@ -4472,20 +4439,8 @@ impl Server {
                 // driver: shutdown before dropping the handle.
                 session.shutdown();
                 drop(session);
-                let portal = {
-                    let mut locked = self
-                        .state
-                        .lock()
-                        .map_err(|_| "server state is poisoned".to_string())?;
+                if let Ok(mut locked) = self.state.lock() {
                     locked.computer = None;
-                    if tool == "end_session" {
-                        locked.computer_portal.take()
-                    } else {
-                        None
-                    }
-                };
-                if let Some(helper) = portal {
-                    let _ = helper.stop(std::time::Duration::from_secs(6));
                 }
                 return Err(format!("computer-call: {e}"));
             }
@@ -4496,12 +4451,8 @@ impl Server {
             // die with it. The next computer-call respawns it.
             session.shutdown();
             drop(session);
-            let portal = self.state.lock().ok().and_then(|mut l| {
-                l.computer = None;
-                l.computer_portal.take()
-            });
-            if let Some(helper) = portal {
-                let _ = helper.stop(std::time::Duration::from_secs(6));
+            if let Ok(mut locked) = self.state.lock() {
+                locked.computer = None;
             }
             if call.is_error {
                 crate::voice::narrate_failure(&tool);
@@ -4535,7 +4486,7 @@ impl Server {
                     let end = call.text[start..].find('"')? + start;
                     Some(call.text[start..end].to_string())
                 });
-            if let Some(label) = label {
+            if let Some(label) = &label {
                 let args = json::obj(vec![
                     ("session", Json::Str(label.clone())),
                     ("enabled", Json::Bool(false)),
@@ -4549,6 +4500,71 @@ impl Server {
                         || state.text.contains("\"visible\": true")
                     {
                         let _ = session.call("set_agent_cursor_enabled", &args, timeout);
+                    }
+                }
+            }
+            // GNOME Wayland: ONE remote-interaction dialog, owned
+            // by the driver itself. A portal grant belongs to the
+            // D-Bus client that opened it and cannot be handed to
+            // another process, so Forge asking upfront in its own
+            // helper only added a second dialog when the driver's
+            // first foreground input opened its own session.
+            // Instead, prime the driver's portal now: move the
+            // real pointer to where it already is. That harmless
+            // desktop-scope move makes the driver create its
+            // RemoteDesktop/libei session at start_session, the
+            // operator approves once, and every later click/Enter
+            // reuses that same session until end_session shuts
+            // the driver down and the indicator turns off.
+            if crate::desktop::portal_applies() {
+                let mut prime_args = vec![("scope", Json::Str("desktop".to_string()))];
+                if let Some(label) = &label {
+                    prime_args.push(("session", Json::Str(label.clone())));
+                }
+                let pos_args = match &label {
+                    Some(label) => json::obj(vec![("session", Json::Str(label.clone()))]),
+                    None => json::obj(vec![]),
+                };
+                let (x, y) = session
+                    .call("get_cursor_position", &pos_args, timeout)
+                    .ok()
+                    .and_then(|c| parse_cursor_position(&c.text))
+                    .unwrap_or((1.0, 1.0));
+                prime_args.push(("x", Json::Num(x)));
+                prime_args.push(("y", Json::Num(y)));
+                // The dialog is the operator's to approve; give
+                // it minutes, not the per-call timeout.
+                match session.call("move_cursor", &json::obj(prime_args), 180) {
+                    Ok(c) if !c.is_error => {}
+                    Ok(c) => {
+                        let lower = c.text.to_ascii_lowercase();
+                        if lower.contains("denied")
+                            || lower.contains("permission")
+                            || lower.contains("portal")
+                        {
+                            session.shutdown();
+                            drop(session);
+                            if let Ok(mut locked) = self.state.lock() {
+                                locked.computer = None;
+                            }
+                            return Err(format!(
+                                "computer-call: GNOME remote interaction was not granted: {}",
+                                c.text
+                            ));
+                        }
+                        // A driver without desktop-scope move
+                        // still does element work; its first
+                        // foreground input will ask then.
+                    }
+                    Err(e) => {
+                        session.shutdown();
+                        drop(session);
+                        if let Ok(mut locked) = self.state.lock() {
+                            locked.computer = None;
+                        }
+                        return Err(format!(
+                            "computer-call: waiting for the GNOME remote interaction dialog failed: {e}"
+                        ));
                     }
                 }
             }
@@ -7547,6 +7563,22 @@ fn is_wayland_session() -> bool {
             || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland"))
 }
 
+/// Cursor position from a cua-driver get_cursor_position result:
+/// structuredContent carries {"x":..,"y":..}; the text form may
+/// too. Best effort — priming falls back to (1,1).
+fn parse_cursor_position(text: &str) -> Option<(f64, f64)> {
+    fn num(text: &str, key: &str) -> Option<f64> {
+        let marker = format!("\"{key}\":");
+        let start = text.find(&marker)? + marker.len();
+        let rest = text[start..].trim_start();
+        let end = rest
+            .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-')))
+            .unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    }
+    Some((num(text, "x")?, num(text, "y")?))
+}
+
 fn find_cua_driver() -> Option<PathBuf> {
     let names = [
         "cua-driver",
@@ -9380,7 +9412,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "computer-call",
-            "Drive the operator's real desktop through cua-driver, the cross-platform computer-use driver (macOS, Windows, Linux): list apps and windows, snapshot a window's accessibility tree (get_window_state, element-only: Forge forces include_screenshot=false and blocks get_desktop_state/zoom capture on Wayland unless allow_capture=true, because portal capture can wedge the GNOME panel/dock), click, type_text, press_key, hotkey, scroll, drag, launch_app. Forwards one call to `cua-driver mcp` over stdio and returns its result, image included. The driver is spawned on first use and reused; on GNOME Wayland start_session first requests the remote-interaction permission upfront (approve the dialog on the machine) and end_session closes that portal session and the driver process so the remote indicator turns off, and the next call respawns it. Always end_session when the run is done. Needs tool; call computer-list first to see what the driver offers. Optional narration: one short spoken line for this step, played on the machine when voice narration is configured (config voice-api-base/voice-model); without it a narrator model or template speaks, and unset or muted means silent. Only works when the server runs on the machine with the screen; on Linux Wayland, native windows need the driver's Wayland path and input may need ydotool.",
+            "Drive the operator's real desktop through cua-driver, the cross-platform computer-use driver (macOS, Windows, Linux): list apps and windows, snapshot a window's accessibility tree (get_window_state, element-only: Forge forces include_screenshot=false and blocks get_desktop_state/zoom capture on Wayland unless allow_capture=true, because portal capture can wedge the GNOME panel/dock), click, type_text, press_key, hotkey, scroll, drag, launch_app. Forwards one call to `cua-driver mcp` over stdio and returns its result, image included. The driver is spawned on first use and reused; on GNOME Wayland start_session primes the driver's own remote-interaction portal session upfront, so the operator approves one dialog at the start and later clicks/keys reuse it, and end_session closes the driver process so the remote indicator turns off, and the next call respawns it. Always end_session when the run is done. Needs tool; call computer-list first to see what the driver offers. Optional narration: one short spoken line for this step, played on the machine when voice narration is configured (config voice-api-base/voice-model); without it a narrator model or template speaks, and unset or muted means silent. Only works when the server runs on the machine with the screen; on Linux Wayland, native windows need the driver's Wayland path and input may need ydotool.",
             vec![
                 (
                     "tool",
@@ -11407,6 +11439,15 @@ const MCP_HELP: &str = "forge-anything mcp: run the Forge Anything MCP server.\n
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn cursor_position_parses_structured_content() {
+        assert_eq!(
+            parse_cursor_position("structuredContent: {\"x\":640.5,\"y\":400}"),
+            Some((640.5, 400.0))
+        );
+        assert_eq!(parse_cursor_position("no position"), None);
+    }
 
     #[test]
     fn rewrite_sudo_feeds_only_literal_command_position_sudo() {

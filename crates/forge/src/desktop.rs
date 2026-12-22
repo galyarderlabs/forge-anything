@@ -714,7 +714,7 @@ fn gnome_session() -> bool {
 }
 
 /// GNOME on Wayland: capture/input only through the portal.
-fn portal_applies() -> bool {
+pub(crate) fn portal_applies() -> bool {
     cfg!(target_os = "linux") && wayland_session() && gnome_session()
 }
 
@@ -1543,81 +1543,6 @@ fn ensure_portal(state: &DesktopState) -> Result<String, String> {
     Err(capture_unavailable())
 }
 
-/// Computer-use permission session (GNOME Wayland): open the
-/// RemoteDesktop portal grant upfront, at start_session, instead
-/// of letting it pop up mid-run on the first foreground input.
-/// Blocks until the operator approves or denies the dialog (or
-/// the wait times out). Returns None off GNOME Wayland, where no
-/// such prompt exists. The caller owns the helper and must stop
-/// it at end_session: stdin EOF -> Session.Close is what turns
-/// GNOME's remote-interaction indicator off.
-pub(crate) fn computer_portal_start() -> Result<Option<PortalHelper>, String> {
-    if !portal_applies() {
-        return Ok(None);
-    }
-    if !which("python3") {
-        return Err(capture_unavailable());
-    }
-    let dir = std::env::var_os("HOME")
-        .map(|h| std::path::PathBuf::from(h).join("forge-anything"))
-        .unwrap_or_else(std::env::temp_dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let script = dir.join("portal-helper.py");
-    if std::fs::read_to_string(&script).ok().as_deref() != Some(PORTAL_HELPER) {
-        std::fs::write(&script, PORTAL_HELPER)
-            .map_err(|e| format!("cannot write portal helper: {e}"))?;
-    }
-    let status_path = dir.join("computer-portal.status");
-    let _ = std::fs::remove_file(&status_path);
-    let log_dir = dir.join("logs");
-    let _ = std::fs::create_dir_all(&log_dir);
-    let stderr = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_dir.join("computer-portal.log"))
-        .map(Stdio::from)
-        .unwrap_or_else(|_| Stdio::null());
-    let mut child = Command::new("python3")
-        .arg(&script)
-        .arg(dir.join("computer-frame.jpg"))
-        .arg(&status_path)
-        .arg(dir.join("computer-portal.token"))
-        .arg("remote-only")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(stderr)
-        .spawn()
-        .map_err(|e| format!("cannot start portal helper: {e}"))?;
-    let stdin = child.stdin.take().ok_or("portal helper has no stdin")?;
-    let helper = PortalHelper {
-        child,
-        stdin: Some(stdin),
-        status_path: status_path.clone(),
-    };
-    // The dialog is the operator's to approve; give it minutes,
-    // not the per-call timeout. Denial surfaces as the helper's
-    // error line and fails start_session in plain words.
-    let deadline = Instant::now() + Duration::from_secs(180);
-    loop {
-        let status = std::fs::read_to_string(&status_path).unwrap_or_default();
-        let status = status.trim();
-        if status.starts_with("ready") {
-            audit("local", "computer_portal_granted");
-            return Ok(Some(helper));
-        }
-        if let Some(err) = status.strip_prefix("error:") {
-            let err = err.trim().to_string();
-            let _ = helper.stop(Duration::from_secs(3));
-            return Err(format!("GNOME remote interaction was not granted: {err}"));
-        }
-        if Instant::now() > deadline {
-            let _ = helper.stop(Duration::from_secs(3));
-            return Err("timed out waiting for the GNOME remote interaction dialog to be approved on this machine".to_string());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
 fn portal_frame(state: &DesktopState, if_none_match: Option<&str>) -> Result<FrameOutcome, String> {
     let status = ensure_portal(state)?;
     if let Some(err) = status.strip_prefix("error:") {
@@ -1902,7 +1827,7 @@ mod tests {
         assert!(PORTAL_HELPER.contains("logical_w - 1"));
         // read1: BufferedReader.read(n) held frame tails hostage.
         assert!(PORTAL_HELPER.contains("read1(65536)"));
-        assert!(PORTAL_HELPER.contains("remote-only"));
+        assert!(!PORTAL_HELPER.contains("remote-only"));
     }
 
     #[test]
