@@ -4417,13 +4417,33 @@ impl Server {
             // relogin and the driver died before it could ask
             // for remote interaction. Resolve the live
             // session's values at spawn time instead.
-            let env = fresh_display_env();
+            //
+            // GNOME Wayland: Wayland-only, no DISPLAY. With an
+            // X11 display the driver injects via XTest, and
+            // Xwayland (-enable-ei-portal) then opens its OWN
+            // RemoteDesktop portal session (liboeffis) to carry
+            // that input. That session belongs to Xwayland,
+            // which lives for the whole login: end_session
+            // killed the driver cleanly and the orange remote
+            // indicator still stayed on, and nobody else may
+            // Close another client's portal session (the
+            // portal answers Access denied). Without DISPLAY
+            // the driver takes its libei/portal path, the
+            // session is the driver's own, and it dies with
+            // the driver at end_session. Verified live by
+            // listing portal sessions before/during/after.
+            let (env, remove) =
+                computer_driver_env(crate::desktop::portal_applies(), fresh_display_env());
             let direct = vec!["mcp".to_string(), "--direct".to_string()];
-            match ArtcraftSession::spawn_with_env(&driver, &direct, timeout, &env) {
+            match ArtcraftSession::spawn_with_env(&driver, &direct, timeout, &env, &remove) {
                 Ok(s) => Ok(s),
-                Err(_) => {
-                    ArtcraftSession::spawn_with_env(&driver, &["mcp".to_string()], timeout, &env)
-                }
+                Err(_) => ArtcraftSession::spawn_with_env(
+                    &driver,
+                    &["mcp".to_string()],
+                    timeout,
+                    &env,
+                    &remove,
+                ),
             }
         };
         let session = {
@@ -4547,11 +4567,21 @@ impl Server {
                     Some(label) => json::obj(vec![("session", Json::Str(label.clone()))]),
                     None => json::obj(vec![]),
                 };
+                // Wayland has no cursor position to read back
+                // before the first move, so priming moves to
+                // screen centre — never the top-left hot corner.
                 let (x, y) = session
                     .call("get_cursor_position", &pos_args, timeout)
                     .ok()
                     .and_then(|c| parse_cursor_position(&c.text))
-                    .unwrap_or((1.0, 1.0));
+                    .or_else(|| {
+                        session
+                            .call("get_screen_size", &pos_args, timeout)
+                            .ok()
+                            .and_then(|c| parse_screen_size(&c.text))
+                            .map(|(w, h)| (w / 2.0, h / 2.0))
+                    })
+                    .unwrap_or((320.0, 240.0));
                 prime_args.push(("x", Json::Num(x)));
                 prime_args.push(("y", Json::Num(y)));
                 // The dialog is the operator's to approve; give
@@ -7627,9 +7657,32 @@ fn is_wayland_session() -> bool {
             || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland"))
 }
 
+/// Environment for the cua-driver child: (set, remove). On
+/// GNOME Wayland the driver must be Wayland-only — an X11
+/// DISPLAY makes it inject via XTest, Xwayland then opens its
+/// own liboeffis RemoteDesktop portal session for that input,
+/// and that session (owned by Xwayland, alive for the whole
+/// login, not closable by anyone else) keeps GNOME's remote
+/// indicator on long after end_session. No DISPLAY means the
+/// driver's own libei/portal session, which closes with it.
+fn computer_driver_env(
+    gnome_wayland: bool,
+    fresh: Vec<(String, String)>,
+) -> (Vec<(String, String)>, Vec<&'static str>) {
+    if !gnome_wayland {
+        return (fresh, Vec::new());
+    }
+    let mut env: Vec<(String, String)> = fresh
+        .into_iter()
+        .filter(|(k, _)| k == "WAYLAND_DISPLAY")
+        .collect();
+    env.push(("CUA_DRIVER_RS_ENABLE_WAYLAND".to_string(), "1".to_string()));
+    (env, vec!["DISPLAY", "XAUTHORITY"])
+}
+
 /// Cursor position from a cua-driver get_cursor_position result:
 /// structuredContent carries {"x":..,"y":..}; the text form may
-/// too. Best effort — priming falls back to (1,1).
+/// too. Best effort — priming falls back to screen centre.
 fn parse_cursor_position(text: &str) -> Option<(f64, f64)> {
     fn num(text: &str, key: &str) -> Option<f64> {
         let marker = format!("\"{key}\":");
@@ -7641,6 +7694,23 @@ fn parse_cursor_position(text: &str) -> Option<(f64, f64)> {
         rest[..end].parse().ok()
     }
     Some((num(text, "x")?, num(text, "y")?))
+}
+
+/// Screen size from a cua-driver get_screen_size result, for
+/// the priming move when no cursor position is readable.
+fn parse_screen_size(text: &str) -> Option<(f64, f64)> {
+    fn num(text: &str, key: &str) -> Option<f64> {
+        let marker = format!("\"{key}\":");
+        let start = text.find(&marker)? + marker.len();
+        let rest = text[start..].trim_start();
+        let end = rest
+            .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-')))
+            .unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    }
+    let w = num(text, "width")?;
+    let h = num(text, "height")?;
+    (w > 0.0 && h > 0.0).then_some((w, h))
 }
 
 fn find_cua_driver() -> Option<PathBuf> {
@@ -7940,7 +8010,7 @@ impl ArtcraftSession {
     /// with "mcp"). The child's stderr is inherited: its diagnostics
     /// land in the server log, where the operator can see them.
     fn spawn(cli: &Path, argv: &[String], timeout_secs: u64) -> Result<Self, String> {
-        Self::spawn_with_env(cli, argv, timeout_secs, &[])
+        Self::spawn_with_env(cli, argv, timeout_secs, &[], &[])
     }
 
     fn spawn_with_env(
@@ -7948,6 +8018,7 @@ impl ArtcraftSession {
         argv: &[String],
         timeout_secs: u64,
         env: &[(String, String)],
+        remove_env: &[&str],
     ) -> Result<Self, String> {
         // Own process group on unix (setsid): a driver that
         // spawns a daemon/helper holding the portal session must
@@ -7963,6 +8034,9 @@ impl ArtcraftSession {
         };
         #[cfg(not(unix))]
         let mut cmd = Command::new(cli);
+        for key in remove_env {
+            cmd.env_remove(key);
+        }
         let mut child = cmd
             .args(argv)
             .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
@@ -11658,6 +11732,35 @@ mod tests {
             Some((640.5, 400.0))
         );
         assert_eq!(parse_cursor_position("no position"), None);
+        assert_eq!(
+            parse_screen_size("{\"width\":1200,\"height\":675}"),
+            Some((1200.0, 675.0))
+        );
+        assert_eq!(parse_screen_size("no size"), None);
+    }
+
+    #[test]
+    fn gnome_wayland_driver_env_is_wayland_only() {
+        // An X11 DISPLAY would route input through XTest and
+        // Xwayland's own liboeffis portal session, which no
+        // end_session can close — the stuck orange indicator.
+        let fresh = vec![
+            ("XAUTHORITY".to_string(), "/run/user/1000/auth".to_string()),
+            ("WAYLAND_DISPLAY".to_string(), "wayland-0".to_string()),
+            ("DISPLAY".to_string(), ":0".to_string()),
+        ];
+        let (env, remove) = computer_driver_env(true, fresh.clone());
+        assert_eq!(
+            env,
+            vec![
+                ("WAYLAND_DISPLAY".to_string(), "wayland-0".to_string()),
+                ("CUA_DRIVER_RS_ENABLE_WAYLAND".to_string(), "1".to_string()),
+            ]
+        );
+        assert_eq!(remove, vec!["DISPLAY", "XAUTHORITY"]);
+        let (env, remove) = computer_driver_env(false, fresh.clone());
+        assert_eq!(env, fresh);
+        assert!(remove.is_empty());
     }
 
     #[test]

@@ -301,9 +301,17 @@ on the machine before the run acts, and later clicks and keys reuse
 that same session instead of asking again mid-run. (A portal grant
 belongs to the process that opened it, so Forge cannot ask on the
 driver's behalf; that only produced a second dialog.)
+Forge also spawns the driver Wayland-only there (no X11 `DISPLAY`):
+with a display, the driver injects via XTest and Xwayland opens
+its own portal session for that input — a session owned by
+Xwayland for the whole login, which no `end_session` can close,
+leaving GNOME's orange remote indicator stuck on.
 `end_session` closes the cua-driver process, which closes its
 portal session and turns the remote-interaction indicator off; the
 next call respawns it. Always `end_session` when a run is done.
+An indicator already stuck from an older XTest run is that
+Xwayland session; it clears at the next relogin and does not
+recur.
 
 Settings are stored in `~/.config/forge-anything/config.env`
 (`%APPDATA%\forge-anything\config.env` on Windows,
