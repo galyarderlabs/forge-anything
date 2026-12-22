@@ -99,13 +99,17 @@ impl DesktopState {
 
     /// Mark a session as actively viewing (frame poll or input).
     fn touch_session(&self, id: &str) {
+        self.touch_session_at(id, Instant::now());
+    }
+
+    fn touch_session_at(&self, id: &str, at: Instant) {
         if let Some((_, seen)) = self
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get_mut(id)
         {
-            *seen = Instant::now();
+            *seen = at;
         }
     }
 
@@ -118,7 +122,10 @@ impl DesktopState {
     /// frames many times a second, so a short window separates
     /// watching from merely not-yet-expired.
     fn active_sessions(&self, window: Duration) -> usize {
-        let now = Instant::now();
+        self.active_sessions_at(Instant::now(), window)
+    }
+
+    fn active_sessions_at(&self, now: Instant, window: Duration) -> usize {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions.retain(|_, (expiry, _)| *expiry > now);
         sessions
@@ -1755,27 +1762,22 @@ mod tests {
         // 3 portal stops — stale 12h sessions counted as live
         // viewers and logout left the GNOME remote session on.
         let state = DesktopState::new();
-        let stale = state.create_session();
+        let _stale = state.create_session();
         let viewer = state.create_session();
-        // Backdate the stale session's activity past the window.
-        {
-            let mut sessions = state.sessions.lock().unwrap();
-            let entry = sessions.get_mut(&stale).unwrap();
-            // Backdate from the expiry, not Instant::now():
-            // subtracting an hour from now panics on a Windows
-            // runner whose monotonic clock started at boot
-            // minutes ago.
-            entry.1 = entry.0 - SESSION_TTL - Duration::from_secs(3600);
-        }
-        state.touch_session(&viewer);
+        // Evaluate an hour in the future (addition never
+        // underflows a monotonic clock; backdating does on a
+        // freshly booted Windows runner). Only the viewer,
+        // touched at that future moment, counts as active.
+        let later = Instant::now() + Duration::from_secs(3600);
+        state.touch_session_at(&viewer, later);
         assert_eq!(state.live_sessions(), 2);
-        assert_eq!(state.active_sessions(Duration::from_secs(15)), 1);
+        assert_eq!(state.active_sessions_at(later, Duration::from_secs(15)), 1);
         // The active viewer logs out: no active session remains,
         // so the logout handler stops the portal even though the
         // stale session is still unexpired.
         state.drop_session(&viewer);
         assert_eq!(state.live_sessions(), 1);
-        assert_eq!(state.active_sessions(Duration::from_secs(15)), 0);
+        assert_eq!(state.active_sessions_at(later, Duration::from_secs(15)), 0);
     }
 
     #[test]
