@@ -2,6 +2,18 @@
 
 All notable changes to Forge Anything will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **`anatomy` skill: explain an idea as a crafted isometric machine.**
+  Adopted from [wheresryan22/anatomy](https://github.com/wheresryan22/anatomy)
+  (MIT, vendored at upstream `1482e84`): detailed interactive isometric
+  SVG figures with many small solid parts, four-tone shading, optional
+  WebGL shaders inside the drawing, a beta true-3D mode, and printable
+  A4 sheets. Kit, references, and scripts ship in
+  `.agents/skills/anatomy/`; upstream examples stay upstream.
+
 ## [4.26.8] - 2026-12-22
 
 ### Fixed

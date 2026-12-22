@@ -7,6 +7,7 @@
   "agent-desktop": ".agents/skills/agent-desktop/SKILL.md",
   "ai-research": ".agents/skills/ai-research/SKILL.md",
   "analytics-tracking": ".agents/skills/analytics-tracking/SKILL.md",
+  "anatomy": ".agents/skills/anatomy/SKILL.md",
   "anti-slop-audit": ".agents/skills/anti-slop-audit/SKILL.md",
   "anti-slop-constraint": ".agents/skills/anti-slop-constraint/SKILL.md",
   "api-and-interface-design": ".agents/skills/api-and-interface-design/SKILL.md",
