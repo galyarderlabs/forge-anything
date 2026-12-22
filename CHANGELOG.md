@@ -4,6 +4,23 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.11] - 2026-12-23
+
+### Fixed
+
+- **`/desktop` logout stops the GNOME remote session again.**
+  The stop was gated on live sessions, and every login mints a
+  12-hour session, so stale sessions from earlier logins counted
+  as viewers and the indicator stayed on after logout. It is now
+  gated on sessions that polled a frame or sent input in the last
+  15 seconds.
+- **`/desktop` pointer lands where the overlay cursor is.** The
+  viewer image is sized to the exact displayed frame rect instead
+  of `object-fit` letterboxing inside a full-viewport box, the
+  frame-to-logical scale is endpoint-exact, `videoscale` no
+  longer bakes in borders, and input posts time out so moves
+  cannot trail behind a hung request.
+
 ## [4.26.10] - 2026-12-23
 
 ### Fixed
