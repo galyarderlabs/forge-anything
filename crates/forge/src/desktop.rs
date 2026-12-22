@@ -90,6 +90,7 @@ impl DesktopState {
         }
     }
 
+    #[cfg(test)]
     fn live_sessions(&self) -> usize {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions.retain(|_, (expiry, _)| *expiry > Instant::now());
