@@ -550,7 +550,10 @@ is a trackpad — drag to move the cursor, tap to click where the
 cursor is, two-finger tap for right-click, two-finger drag to scroll,
 press-and-hold then drag to drag things. The controls — Keyboard,
 Fullscreen, Ctrl+Alt+Del — sit in a controller bar centered at the
-bottom of the screen; the top bar is just the name and Log out. The
+bottom of the screen; the top bar is just the name and Log out.
+Logging out ends the browser session and, when no viewer remains,
+the GNOME portal screen-sharing session too, so the remote-desktop
+indicator turns off. The
 Keyboard button opens the phone keyboard; a hardware keyboard types
 directly. Fullscreen locks landscape where the browser allows.
 
