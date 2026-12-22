@@ -1522,6 +1522,11 @@ fn ensure_portal(state: &DesktopState) -> Result<String, String> {
             .map(Stdio::from)
             .unwrap_or_else(|_| Stdio::null());
         let mut child = Command::new("python3")
+            .envs(
+                crate::mcp::fresh_display_env()
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str())),
+            )
             .arg(&script)
             .arg(&frame_path)
             .arg(&status_path)

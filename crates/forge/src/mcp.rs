@@ -600,6 +600,7 @@ struct State {
     browser: Option<BrowserSession>,
     artcraft: HashMap<(String, bool, String), Arc<Mutex<ArtcraftSession>>>,
     computer: Option<Arc<Mutex<ArtcraftSession>>>,
+    computer_label: Option<String>,
 }
 
 impl Default for State {
@@ -625,6 +626,7 @@ impl Default for State {
             browser: None,
             artcraft: HashMap::new(),
             computer: None,
+            computer_label: None,
         }
     }
 }
@@ -4343,6 +4345,39 @@ impl Server {
         // cogl assertion floods and the shell panel/dock vanishing
         // (fractional scaling). The element tree is the grounding
         // that matters; capture is opt-in per call.
+        // Always run under a known session label: without one the
+        // driver uses an implicit session whose agent-cursor
+        // overlay Forge cannot address to disable, and that
+        // fullscreen overlay hides the GNOME panel/dock for the
+        // whole run. Inject our label into start/end when the
+        // caller omitted it, and remember it for cleanup.
+        if matches!(tool.as_str(), "start_session" | "end_session")
+            && arguments.get("session").and_then(Json::as_str).is_none()
+        {
+            let stored = self
+                .state
+                .lock()
+                .ok()
+                .and_then(|l| l.computer_label.clone());
+            let label = stored.unwrap_or_else(|| {
+                format!(
+                    "forge-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0)
+                )
+            });
+            if let Json::Obj(pairs) = &mut arguments {
+                pairs.push(("session".to_string(), Json::Str(label.clone())));
+            }
+            if tool == "start_session" {
+                if let Ok(mut locked) = self.state.lock() {
+                    locked.computer_label = Some(label);
+                }
+            }
+        }
         let allow_capture = matches!(args.get("allow_capture"), Some(Json::Bool(true)));
         if tool == "get_window_state" && !allow_capture {
             if let Json::Obj(pairs) = &mut arguments {
@@ -4376,10 +4411,19 @@ impl Server {
         // stuck on after it. Older drivers without the flag fall
         // back to plain mcp.
         let spawn_driver = |timeout: u64| -> Result<ArtcraftSession, String> {
+            // Fresh display env per spawn: the Forge service
+            // outlives logout (linger), so its inherited
+            // XAUTHORITY/WAYLAND_DISPLAY go stale at every
+            // relogin and the driver died before it could ask
+            // for remote interaction. Resolve the live
+            // session's values at spawn time instead.
+            let env = fresh_display_env();
             let direct = vec!["mcp".to_string(), "--direct".to_string()];
-            match ArtcraftSession::spawn(&driver, &direct, timeout) {
+            match ArtcraftSession::spawn_with_env(&driver, &direct, timeout, &env) {
                 Ok(s) => Ok(s),
-                Err(_) => ArtcraftSession::spawn(&driver, &["mcp".to_string()], timeout),
+                Err(_) => {
+                    ArtcraftSession::spawn_with_env(&driver, &["mcp".to_string()], timeout, &env)
+                }
             }
         };
         let session = {
@@ -4453,7 +4497,13 @@ impl Server {
             drop(session);
             if let Ok(mut locked) = self.state.lock() {
                 locked.computer = None;
+                locked.computer_label = None;
             }
+            // A fallback (non---direct) driver proxies to a
+            // daemon that can hold the portal session after the
+            // proxy dies; stop it too so the GNOME remote
+            // indicator actually turns off.
+            stop_cua_daemon(&driver);
             if call.is_error {
                 crate::voice::narrate_failure(&tool);
                 return Err(call.text);
@@ -4471,38 +4521,10 @@ impl Server {
             return Err(call.text);
         }
         if tool == "start_session" {
-            // Disable the agent-cursor overlay: its X11 overlay
-            // window on GNOME Wayland correlates with the same
-            // cogl assertion floods as capture. Best effort; the
-            // session label comes from the arguments or the
-            // start_session result's structuredContent.
             let label = arguments
                 .get("session")
                 .and_then(Json::as_str)
-                .map(str::to_string)
-                .or_else(|| {
-                    let marker = "\"session\":\"";
-                    let start = call.text.find(marker)? + marker.len();
-                    let end = call.text[start..].find('"')? + start;
-                    Some(call.text[start..end].to_string())
-                });
-            if let Some(label) = &label {
-                let args = json::obj(vec![
-                    ("session", Json::Str(label.clone())),
-                    ("enabled", Json::Bool(false)),
-                ]);
-                let _ = session.call("set_agent_cursor_enabled", &args, timeout);
-                // Verify, do not assume: a still-visible overlay
-                // hides the GNOME panel/dock for the whole run.
-                let state_args = json::obj(vec![("session", Json::Str(label.clone()))]);
-                if let Ok(state) = session.call("get_agent_cursor_state", &state_args, timeout) {
-                    if state.text.contains("\"visible\":true")
-                        || state.text.contains("\"visible\": true")
-                    {
-                        let _ = session.call("set_agent_cursor_enabled", &args, timeout);
-                    }
-                }
-            }
+                .map(str::to_string);
             // GNOME Wayland: ONE remote-interaction dialog, owned
             // by the driver itself. A portal grant belongs to the
             // D-Bus client that opened it and cannot be handed to
@@ -4566,6 +4588,48 @@ impl Server {
                             "computer-call: waiting for the GNOME remote interaction dialog failed: {e}"
                         ));
                     }
+                }
+            }
+            // Disable the agent-cursor overlay LAST, after the
+            // prime: priming can (re)create it, and its fullscreen
+            // window is what hides the GNOME panel/dock for the
+            // whole run (Super reveals them, end restores them).
+            // Verify visible=false; a session whose overlay will
+            // not hide is torn down rather than left covering
+            // the shell.
+            if let Some(label) = &label {
+                let args = json::obj(vec![
+                    ("session", Json::Str(label.clone())),
+                    ("enabled", Json::Bool(false)),
+                ]);
+                let state_args = json::obj(vec![("session", Json::Str(label.clone()))]);
+                let mut hidden = false;
+                for _ in 0..3 {
+                    let _ = session.call("set_agent_cursor_enabled", &args, timeout);
+                    match session.call("get_agent_cursor_state", &state_args, timeout) {
+                        Ok(state)
+                            if !state.text.contains("\"visible\":true")
+                                && !state.text.contains("\"visible\": true") =>
+                        {
+                            hidden = true;
+                            break;
+                        }
+                        _ => std::thread::sleep(Duration::from_millis(200)),
+                    }
+                }
+                if !hidden && crate::desktop::portal_applies() {
+                    session.shutdown();
+                    drop(session);
+                    if let Ok(mut locked) = self.state.lock() {
+                        locked.computer = None;
+                        locked.computer_label = None;
+                    }
+                    stop_cua_daemon(&driver);
+                    return Err(
+                        "computer-call: the driver's agent-cursor overlay would not hide; \
+                         refusing the session so it cannot cover the GNOME panel and dock"
+                            .to_string(),
+                    );
                 }
             }
         }
@@ -7685,6 +7749,106 @@ struct ArtcraftCall {
     is_error: bool,
 }
 
+/// Resolve the live graphical session's display environment.
+/// The Forge service outlives logout (linger), so inherited
+/// XAUTHORITY (a per-login mutter file) and WAYLAND_DISPLAY go
+/// stale at every relogin; a driver spawned with them dies
+/// before asking for remote interaction. Pick the newest
+/// mutter Xwayland auth file and a live wayland socket from
+/// the runtime dir instead. Empty on non-Linux / no session.
+pub(crate) fn fresh_display_env() -> Vec<(String, String)> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| {
+            let uid = fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|t| {
+                    t.lines()
+                        .find(|l| l.starts_with("Uid:"))
+                        .and_then(|l| l.split_whitespace().nth(1).map(str::to_string))
+                })
+                .unwrap_or_else(|| "1000".to_string());
+            format!("/run/user/{uid}")
+        });
+        let dir = Path::new(&runtime);
+        let mut env = Vec::new();
+        if let Some(auth) = newest_matching(dir, ".mutter-Xwaylandauth.") {
+            env.push(("XAUTHORITY".to_string(), auth.display().to_string()));
+        }
+        // Wayland socket: keep the inherited name only while
+        // its socket file exists; otherwise take a live one.
+        let inherited = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+        if inherited.is_empty() || !dir.join(&inherited).exists() {
+            if let Some(sock) = newest_matching(dir, "wayland-") {
+                if let Some(name) = sock.file_name().and_then(|n| n.to_str()) {
+                    if !name.ends_with(".lock") {
+                        env.push(("WAYLAND_DISPLAY".to_string(), name.to_string()));
+                    }
+                }
+            }
+        }
+        if std::env::var("DISPLAY").is_err() && Path::new("/tmp/.X11-unix/X0").exists() {
+            env.push(("DISPLAY".to_string(), ":0".to_string()));
+        }
+        env
+    }
+}
+
+/// Newest file in `dir` whose name starts with `prefix`.
+#[cfg(target_os = "linux")]
+fn newest_matching(dir: &Path, prefix: &str) -> Option<PathBuf> {
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.starts_with(prefix) || name.ends_with(".lock") {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        if best.as_ref().is_none_or(|(t, _)| modified > *t) {
+            best = Some((modified, entry.path()));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Stop a cua-driver daemon (the non---direct proxy target) so
+/// no process keeps the portal RemoteDesktop session, and its
+/// GNOME indicator, alive after end_session. Bounded: a hung
+/// stop is killed after a few seconds.
+fn stop_cua_daemon(driver: &Path) {
+    let Ok(mut child) = Command::new(driver)
+        .arg("stop")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+        }
+    }
+}
+
 /// Gracefully stop a child MCP server, staged so each step gets
 /// its chance before the next, harsher one: close its stdin (stdio
 /// EOF is the MCP shutdown signal) and wait, then SIGTERM it on
@@ -7720,11 +7884,34 @@ fn terminate_child(
         }
         // No libc dependency in this crate; the system kill(1) is
         // part of every unix base install. Best-effort.
-        let _ = Command::new("kill")
-            .args(["-TERM", &child.id().to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        // Negative pid: the whole process group (setsid spawn),
+        // so daemon children holding the portal session get the
+        // TERM too. Falls back to the single pid.
+        // Only a setsid spawn leads its own group; a plain
+        // child's pid is not a pgid and `-pid` would signal an
+        // unrelated group or fail.
+        let is_leader = Command::new("ps")
+            .args(["-o", "pgid=", "-p", &child.id().to_string()])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|t| t.trim().parse::<u32>().ok())
+            .is_some_and(|pgid| pgid == child.id());
+        let group = format!("-{}", child.id());
+        let termed = is_leader
+            && Command::new("kill")
+                .args(["-TERM", &group])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|st| st.success());
+        if !termed {
+            let _ = Command::new("kill")
+                .args(["-TERM", &child.id().to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
         if let Some(status) = wait_until(child, Instant::now() + (grace - eof_wait)) {
             return Some(status);
         }
@@ -7753,8 +7940,32 @@ impl ArtcraftSession {
     /// with "mcp"). The child's stderr is inherited: its diagnostics
     /// land in the server log, where the operator can see them.
     fn spawn(cli: &Path, argv: &[String], timeout_secs: u64) -> Result<Self, String> {
-        let mut child = Command::new(cli)
+        Self::spawn_with_env(cli, argv, timeout_secs, &[])
+    }
+
+    fn spawn_with_env(
+        cli: &Path,
+        argv: &[String],
+        timeout_secs: u64,
+        env: &[(String, String)],
+    ) -> Result<Self, String> {
+        // Own process group on unix (setsid): a driver that
+        // spawns a daemon/helper holding the portal session must
+        // die as a group on shutdown, or GNOME's remote
+        // indicator stays on after end_session.
+        #[cfg(unix)]
+        let mut cmd = if Path::new("/usr/bin/setsid").exists() {
+            let mut c = Command::new("/usr/bin/setsid");
+            c.arg(cli);
+            c
+        } else {
+            Command::new(cli)
+        };
+        #[cfg(not(unix))]
+        let mut cmd = Command::new(cli);
+        let mut child = cmd
             .args(argv)
+            .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -11604,6 +11815,21 @@ mod tests {
         let status = terminate_child(&mut child, stdin, Duration::from_millis(300)).unwrap();
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(!status.success(), "stubborn driver should be killed");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn newest_matching_picks_latest_auth_and_skips_lock() {
+        let dir = scratch_dir("xauth");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".mutter-Xwaylandauth.OLD"), "x").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(dir.join(".mutter-Xwaylandauth.NEW"), "x").unwrap();
+        std::fs::write(dir.join("wayland-0.lock"), "x").unwrap();
+        let picked = newest_matching(&dir, ".mutter-Xwaylandauth.").unwrap();
+        assert!(picked.ends_with(".mutter-Xwaylandauth.NEW"), "{picked:?}");
+        assert!(newest_matching(&dir, "wayland-").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn scratch_dir(name: &str) -> PathBuf {
