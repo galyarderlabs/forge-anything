@@ -7808,7 +7808,23 @@ fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
             format!("unix:path={runtime}/bus"),
         );
     }
-    let out = cmd.output().ok()?;
+    // Bounded: a wedged AT-SPI bus must not hang the call.
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = cmd.spawn().ok()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let out = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break child.wait_with_output().ok()?,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
     if !out.status.success() {
         return None;
     }
