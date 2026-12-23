@@ -4,6 +4,15 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.13] - 2026-12-23
+
+### Fixed
+
+- **GNOME keyboard fallback no longer claims unverified success.**
+  `type_text` through the AT-SPI fallback is gated on the entry
+  value actually containing the typed text; a mis-targeted click
+  or unreadable entry now surfaces as failure instead of success.
+
 ## [4.26.12] - 2026-12-23
 
 ### Fixed
