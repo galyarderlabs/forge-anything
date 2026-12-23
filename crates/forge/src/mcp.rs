@@ -7756,7 +7756,12 @@ def walk(o, depth=0):
             if c:
                 r = c.get_extents(Atspi.CoordType.SCREEN)
                 if r.width > 0 and r.height > 0:
-                    return (r.x, r.y, r.width, r.height)
+                    value = ''
+                    try:
+                        value = o.get_text_iface().get_text(0, -1) or ''
+                    except Exception:
+                        pass
+                    return (r.x, r.y, r.width, r.height, value)
         for i in range(o.get_child_count()):
             found = walk(o.get_child_at_index(i), depth + 1)
             if found:
@@ -7779,10 +7784,11 @@ for i in range(desktop.get_child_count()):
     if pid == target:
         entry = walk(app)
         if entry:
-            print('entry', *entry)
+            print('entry', *entry[:4])
+            print('entryvalue\t' + entry[4].replace('\n', ' '))
 "#;
 
-type AtspiProbe = (bool, Option<(f64, f64, f64, f64)>);
+type AtspiProbe = (bool, Option<(f64, f64, f64, f64)>, String);
 
 fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
     let mut cmd = Command::new("python3");
@@ -7831,6 +7837,7 @@ fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
     let text = String::from_utf8_lossy(&out.stdout);
     let mut active = false;
     let mut entry = None;
+    let mut entry_value = String::new();
     for line in text.lines() {
         let parts: Vec<&str> = line.split_whitespace().collect();
         match parts.as_slice() {
@@ -7843,10 +7850,14 @@ fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
                     h.parse().ok()?,
                 ));
             }
-            _ => {}
+            _ => {
+                if let Some(v) = line.strip_prefix("entryvalue\t") {
+                    entry_value = v.to_string();
+                }
+            }
         }
     }
-    Some((active, entry))
+    Some((active, entry, entry_value))
 }
 
 /// Whether a driver refusal is the GNOME no-trusted-adapter
@@ -7871,20 +7882,53 @@ fn gnome_keyboard_fallback(
     }
     let pid = arg_i64(arguments, "pid")
         .or_else(|| arguments.get("target").and_then(|t| arg_i64(t, "pid")))?;
-    let (active, entry) = atspi_probe(pid)?;
-    // Focus proof: a real pointer click on the target app's
-    // entry (extents from AT-SPI, physical pixels scaled to
-    // the driver's logical desktop frame), or the target
-    // already owning the active window for a bare key.
-    if tool == "type_text" {
-        let (x, y, w, h) = entry?;
-        let label = arguments.get("session").and_then(Json::as_str);
-        let mut size_args = vec![];
-        if let Some(label) = label {
-            size_args.push(("session", Json::Str(label.to_string())));
+    let (active, entry, _) = atspi_probe(pid)?;
+    let label = arguments
+        .get("session")
+        .and_then(Json::as_str)
+        .map(str::to_string);
+    // Same call at desktop scope: the driver's libei session
+    // types into the focus Forge proves, no X11 involved.
+    let desktop_call = |session: &mut ArtcraftSession| -> Option<ArtcraftCall> {
+        let mut pairs: Vec<(String, Json)> = match arguments {
+            Json::Obj(pairs) => pairs
+                .iter()
+                .filter(|(k, _)| {
+                    !matches!(
+                        k.as_str(),
+                        "pid" | "window_id" | "element_token" | "target" | "scope"
+                    )
+                })
+                .cloned()
+                .collect(),
+            _ => return None,
+        };
+        pairs.push(("scope".to_string(), Json::Str("desktop".to_string())));
+        let call = session.call(tool, &Json::Obj(pairs), timeout).ok()?;
+        (!call.is_error).then_some(call)
+    };
+    let click_entry = |session: &mut ArtcraftSession, divisor: f64| -> bool {
+        let Some((x, y, w, h)) = entry else {
+            return false;
+        };
+        let mut args = vec![
+            ("scope", Json::Str("desktop".to_string())),
+            ("x", Json::Num((x + w / 2.0) / divisor)),
+            ("y", Json::Num((y + h / 2.0) / divisor)),
+            ("delivery_mode", Json::Str("foreground".to_string())),
+        ];
+        if let Some(label) = &label {
+            args.push(("session", Json::Str(label.clone())));
         }
-        let scale = session
-            .call("get_screen_size", &json::obj(size_args), timeout)
+        matches!(session.call("click", &json::obj(args), timeout), Ok(c) if !c.is_error)
+    };
+    let scale = {
+        let mut args = vec![];
+        if let Some(label) = &label {
+            args.push(("session", Json::Str(label.clone())));
+        }
+        session
+            .call("get_screen_size", &json::obj(args), timeout)
             .ok()
             .and_then(|c| {
                 let marker = "\"scale_factor\":";
@@ -7896,50 +7940,65 @@ fn gnome_keyboard_fallback(
                 rest[..end].parse::<f64>().ok()
             })
             .filter(|s| *s > 0.0)
-            .unwrap_or(1.0);
-        let mut click_args = vec![
-            ("scope", Json::Str("desktop".to_string())),
-            ("x", Json::Num((x + w / 2.0) / scale)),
-            ("y", Json::Num((y + h / 2.0) / scale)),
-            ("delivery_mode", Json::Str("foreground".to_string())),
-        ];
-        if let Some(label) = label {
-            click_args.push(("session", Json::Str(label.to_string())));
+            .unwrap_or(1.0)
+    };
+    // Focus proof: a real pointer click on the target app's
+    // entry (extents from AT-SPI). Extents are physical pixels
+    // on some apps and logical on others, so type_text tries
+    // scaled then raw coordinates and verifies the entry value
+    // through AT-SPI before claiming success. A bare key
+    // clicks the entry when there is one, else needs the
+    // target already owning the active window.
+    let mut verified = false;
+    let call = if tool == "type_text" {
+        entry?;
+        let text = arguments
+            .get("text")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let mut last = None;
+        for divisor in [scale, 1.0] {
+            if divisor == 1.0 && scale == 1.0 && last.is_some() {
+                break;
+            }
+            if !click_entry(session, divisor) {
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            last = desktop_call(session);
+            if last.is_none() {
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            if let Some((_, _, value)) = atspi_probe(pid) {
+                if !text.is_empty() && value.contains(&text) {
+                    verified = true;
+                    break;
+                }
+            }
         }
-        let click = session
-            .call("click", &json::obj(click_args), timeout)
-            .ok()?;
-        if click.is_error {
+        last?
+    } else {
+        if entry.is_some() {
+            if !click_entry(session, scale) {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        } else if !active {
             return None;
         }
-        std::thread::sleep(Duration::from_millis(300));
-    } else if !active {
-        return None;
-    }
-    // Same call at desktop scope: the driver's libei session
-    // types into the focus Forge just proved, no X11 involved.
-    let mut pairs: Vec<(String, Json)> = match arguments {
-        Json::Obj(pairs) => pairs
-            .iter()
-            .filter(|(k, _)| {
-                !matches!(
-                    k.as_str(),
-                    "pid" | "window_id" | "element_token" | "target" | "scope"
-                )
-            })
-            .cloned()
-            .collect(),
-        _ => return None,
+        desktop_call(session)?
     };
-    pairs.push(("scope".to_string(), Json::Str("desktop".to_string())));
-    let call = session.call(tool, &Json::Obj(pairs), timeout).ok()?;
-    if call.is_error {
-        return None;
-    }
     Some(ArtcraftCall {
         text: format!(
-            "{}\ncomputer-call: GNOME keyboard fallback used (driver has no trusted Wayland adapter here; Forge proved focus via AT-SPI and typed through the driver's own portal session, no Xwayland).",
-            call.text
+            "{}\ncomputer-call: GNOME keyboard fallback used (driver has no trusted Wayland adapter here; Forge proved focus via AT-SPI{} and typed through the driver's own portal session, no Xwayland).",
+            call.text,
+            if verified {
+                " and verified the entry value"
+            } else {
+                ""
+            }
         ),
         image_png: call.image_png,
         is_error: false,
