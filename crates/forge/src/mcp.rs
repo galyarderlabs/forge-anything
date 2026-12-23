@@ -4496,7 +4496,7 @@ impl Server {
                 let _ = session.call("set_agent_cursor_enabled", &args, timeout);
             }
         }
-        let call = match session.call(&tool, &arguments, timeout) {
+        let mut call = match session.call(&tool, &arguments, timeout) {
             Ok(call) => call,
             Err(e) => {
                 // Even a failed end_session must release the
@@ -4535,6 +4535,26 @@ impl Server {
                 ),
                 call.image_png,
             ));
+        }
+        if call.is_error {
+            // GNOME Wayland without the driver's WinRects Shell
+            // helper: foreground keyboard refuses (no trusted
+            // compositor adapter to confirm the target window)
+            // and AT-SPI text writes refuse on canvas/egui
+            // entries. The driver's own libei session can still
+            // click and type at desktop scope; what it cannot do
+            // is prove focus. Forge proves it instead: AT-SPI
+            // extents of the target app's entry for a real
+            // pointer click that focuses it, or the active
+            // window's pid for a bare key. No X11 display is
+            // involved, so Xwayland never opens its own portal
+            // session and the remote indicator still dies with
+            // the driver at end_session.
+            if let Some(fallback) =
+                gnome_keyboard_fallback(&mut session, &tool, &arguments, &call.text, timeout)
+            {
+                call = fallback;
+            }
         }
         if call.is_error {
             crate::voice::narrate_failure(&tool);
@@ -7711,6 +7731,203 @@ fn parse_screen_size(text: &str) -> Option<(f64, f64)> {
     let w = num(text, "width")?;
     let h = num(text, "height")?;
     (w > 0.0 && h > 0.0).then_some((w, h))
+}
+
+/// AT-SPI probe for the GNOME keyboard fallback: prints
+/// `active <pid>` for the app whose window is active and
+/// `entry <x> <y> <w> <h>` (screen extents, physical pixels)
+/// for the first entry of the app with the given pid.
+const ATSPI_PROBE: &str = r#"
+import sys
+import gi
+gi.require_version('Atspi', '2.0')
+from gi.repository import Atspi
+Atspi.init()
+target = int(sys.argv[1])
+desktop = Atspi.get_desktop(0)
+def states(o):
+    return [s.value_nick for s in o.get_state_set().get_states()]
+def walk(o, depth=0):
+    if depth > 14:
+        return None
+    try:
+        if o.get_role_name() in ('entry', 'text', 'password text'):
+            c = o.get_component_iface()
+            if c:
+                r = c.get_extents(Atspi.CoordType.SCREEN)
+                if r.width > 0 and r.height > 0:
+                    return (r.x, r.y, r.width, r.height)
+        for i in range(o.get_child_count()):
+            found = walk(o.get_child_at_index(i), depth + 1)
+            if found:
+                return found
+    except Exception:
+        pass
+    return None
+for i in range(desktop.get_child_count()):
+    app = desktop.get_child_at_index(i)
+    try:
+        pid = app.get_process_id()
+    except Exception:
+        continue
+    for j in range(app.get_child_count()):
+        try:
+            if 'active' in states(app.get_child_at_index(j)):
+                print('active', pid)
+        except Exception:
+            pass
+    if pid == target:
+        entry = walk(app)
+        if entry:
+            print('entry', *entry)
+"#;
+
+type AtspiProbe = (bool, Option<(f64, f64, f64, f64)>);
+
+fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
+    let mut cmd = Command::new("python3");
+    cmd.arg("-c").arg(ATSPI_PROBE).arg(pid.to_string());
+    for (k, v) in fresh_display_env() {
+        cmd.env(k, v);
+    }
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+        let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| {
+            let uid = std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|t| {
+                    t.lines()
+                        .find(|l| l.starts_with("Uid:"))
+                        .and_then(|l| l.split_whitespace().nth(1).map(str::to_string))
+                })
+                .unwrap_or_else(|| "1000".to_string());
+            format!("/run/user/{uid}")
+        });
+        cmd.env("XDG_RUNTIME_DIR", &runtime);
+        cmd.env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={runtime}/bus"),
+        );
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut active = false;
+    let mut entry = None;
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        match parts.as_slice() {
+            ["active", p] if p.parse::<i64>().ok() == Some(pid) => active = true,
+            ["entry", x, y, w, h] => {
+                entry = Some((
+                    x.parse().ok()?,
+                    y.parse().ok()?,
+                    w.parse().ok()?,
+                    h.parse().ok()?,
+                ));
+            }
+            _ => {}
+        }
+    }
+    Some((active, entry))
+}
+
+/// Whether a driver refusal is the GNOME no-trusted-adapter
+/// keyboard refusal the desktop-scope fallback can cover.
+fn gnome_keyboard_refusal(tool: &str, error: &str) -> bool {
+    matches!(tool, "type_text" | "press_key" | "hotkey")
+        && (error.contains("trusted Wayland")
+            || error.contains("foreground_unavailable")
+            || error.contains("background_unavailable")
+            || error.contains("EditableText"))
+}
+
+fn gnome_keyboard_fallback(
+    session: &mut ArtcraftSession,
+    tool: &str,
+    arguments: &Json,
+    error: &str,
+    timeout: u64,
+) -> Option<ArtcraftCall> {
+    if !crate::desktop::portal_applies() || !gnome_keyboard_refusal(tool, error) {
+        return None;
+    }
+    let pid = arg_i64(arguments, "pid")
+        .or_else(|| arguments.get("target").and_then(|t| arg_i64(t, "pid")))?;
+    let (active, entry) = atspi_probe(pid)?;
+    // Focus proof: a real pointer click on the target app's
+    // entry (extents from AT-SPI, physical pixels scaled to
+    // the driver's logical desktop frame), or the target
+    // already owning the active window for a bare key.
+    if tool == "type_text" {
+        let (x, y, w, h) = entry?;
+        let label = arguments.get("session").and_then(Json::as_str);
+        let mut size_args = vec![];
+        if let Some(label) = label {
+            size_args.push(("session", Json::Str(label.to_string())));
+        }
+        let scale = session
+            .call("get_screen_size", &json::obj(size_args), timeout)
+            .ok()
+            .and_then(|c| {
+                let marker = "\"scale_factor\":";
+                let start = c.text.find(marker)? + marker.len();
+                let rest = c.text[start..].trim_start();
+                let end = rest
+                    .find(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
+                    .unwrap_or(rest.len());
+                rest[..end].parse::<f64>().ok()
+            })
+            .filter(|s| *s > 0.0)
+            .unwrap_or(1.0);
+        let mut click_args = vec![
+            ("scope", Json::Str("desktop".to_string())),
+            ("x", Json::Num((x + w / 2.0) / scale)),
+            ("y", Json::Num((y + h / 2.0) / scale)),
+            ("delivery_mode", Json::Str("foreground".to_string())),
+        ];
+        if let Some(label) = label {
+            click_args.push(("session", Json::Str(label.to_string())));
+        }
+        let click = session
+            .call("click", &json::obj(click_args), timeout)
+            .ok()?;
+        if click.is_error {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    } else if !active {
+        return None;
+    }
+    // Same call at desktop scope: the driver's libei session
+    // types into the focus Forge just proved, no X11 involved.
+    let mut pairs: Vec<(String, Json)> = match arguments {
+        Json::Obj(pairs) => pairs
+            .iter()
+            .filter(|(k, _)| {
+                !matches!(
+                    k.as_str(),
+                    "pid" | "window_id" | "element_token" | "target" | "scope"
+                )
+            })
+            .cloned()
+            .collect(),
+        _ => return None,
+    };
+    pairs.push(("scope".to_string(), Json::Str("desktop".to_string())));
+    let call = session.call(tool, &Json::Obj(pairs), timeout).ok()?;
+    if call.is_error {
+        return None;
+    }
+    Some(ArtcraftCall {
+        text: format!(
+            "{}\ncomputer-call: GNOME keyboard fallback used (driver has no trusted Wayland adapter here; Forge proved focus via AT-SPI and typed through the driver's own portal session, no Xwayland).",
+            call.text
+        ),
+        image_png: call.image_png,
+        is_error: false,
+    })
 }
 
 fn find_cua_driver() -> Option<PathBuf> {
@@ -11761,6 +11978,24 @@ mod tests {
         let (env, remove) = computer_driver_env(false, fresh.clone());
         assert_eq!(env, fresh);
         assert!(remove.is_empty());
+    }
+
+    #[test]
+    fn gnome_keyboard_refusal_matches_driver_wording() {
+        assert!(gnome_keyboard_refusal(
+            "type_text",
+            "foreground_unavailable: no trusted Wayland compositor adapter can confirm exact target window"
+        ));
+        assert!(gnome_keyboard_refusal(
+            "press_key",
+            "background_unavailable: no focus-free backend"
+        ));
+        assert!(gnome_keyboard_refusal(
+            "type_text",
+            "EditableText.InsertText failed: editing operation is not supported"
+        ));
+        assert!(!gnome_keyboard_refusal("click", "foreground_unavailable"));
+        assert!(!gnome_keyboard_refusal("type_text", "window not found"));
     }
 
     #[test]
