@@ -4,6 +4,21 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.12] - 2026-12-23
+
+### Fixed
+
+- **Computer-use keyboard works on GNOME Wayland again.**
+  Foreground `type_text`/`press_key` refused when cua-driver
+  had no trusted compositor adapter (its WinRects Shell helper
+  not loaded), and AT-SPI text writes refuse on egui/canvas
+  entries. Forge now proves focus itself via AT-SPI — entry
+  extents for a real pointer click, active-window pid for bare
+  keys — and retries through the driver's own libei portal
+  session at desktop scope. Still no X11 display, so Xwayland
+  never opens its own portal session and the remote indicator
+  dies with the driver at `end_session`.
+
 ## [4.26.11] - 2026-12-23
 
 ### Fixed
