@@ -7978,6 +7978,13 @@ fn gnome_keyboard_fallback(
                 }
             }
         }
+        // Success is gated on verification: a mis-targeted click
+        // must not report success when the entry value never
+        // matched (or is unreadable). Returning None lets the
+        // caller surface the driver's own error instead.
+        if !text.is_empty() && !verified {
+            return None;
+        }
         last?
     } else {
         if entry.is_some() {
