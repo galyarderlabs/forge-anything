@@ -187,6 +187,29 @@ const groups = [
     </div>
   </section>
 
+  <section class="wrap block open-source" aria-labelledby="open-source-title">
+    <div class="os-head" data-reveal>
+      <h2 id="open-source-title">Open source</h2>
+      <p>GPL-3.0-or-later. Run it, change it, make it yours.</p>
+      <a class="btn btn-primary os-star" href="https://github.com/galyarderlabs/forge-anything">Star on GitHub</a>
+    </div>
+    <div class="repo-card" data-reveal>
+      <div class="repo-head">
+        <a class="repo-name" href="https://github.com/galyarderlabs/forge-anything">galyarderlabs/forge-anything</a>
+        <span class="license-badge">GPL-3.0+</span>
+      </div>
+      <div class="commit-list" data-commit-list aria-label="Recent commits, live from GitHub">
+        {commits.map(([hash, subject, date]) => (
+          <a class="commit-row" href={`https://github.com/galyarderlabs/forge-anything/commit/${hash}`}>
+            <span class="commit-dot" aria-hidden="true"></span>
+            <span class="commit-subject">{subject}</span>
+            <time>{date}</time>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+
   <section class="wrap block faq" aria-labelledby="faq-title">
     <div class="faq-head" data-reveal>
       <p class="section-kicker">FAQ</p>
@@ -203,32 +226,6 @@ const groups = [
     </div>
   </section>
 
-  <section class="wrap block open-source" aria-labelledby="open-source-title">
-    <div class="head-row" data-reveal>
-      <div>
-        <p class="section-kicker">Open source</p>
-        <h2 id="open-source-title">Run it. Change it.<br /><em>Make it yours.</em></h2>
-      </div>
-      <p>GPL-3.0-or-later, developed in the open. The recent work is linked, not summarized into a claim.</p>
-    </div>
-    <div class="repo-card" data-reveal>
-      <div class="repo-head">
-        <a class="repo-name" href="https://github.com/galyarderlabs/forge-anything">galyarderlabs/forge-anything</a>
-        <span class="license-badge">GPL-3.0-or-later</span>
-        <a class="repo-star" href="https://github.com/galyarderlabs/forge-anything">Star on GitHub <span aria-hidden="true">↗</span></a>
-      </div>
-      <div class="commit-list" data-commit-list aria-label="Recent commits, live from GitHub">
-        {commits.map(([hash, subject, date]) => (
-          <a class="commit-row" href={`https://github.com/galyarderlabs/forge-anything/commit/${hash}`}>
-            <code>{hash.slice(0, 7)}</code>
-            <span>{subject}</span>
-            <time>{date}</time>
-          </a>
-        ))}
-      </div>
-    </div>
-  </section>
-
   <section class="cta" id="install" aria-label="Install Forge">
     <div class="cta-card" data-reveal>
       <picture class="cta-bg" aria-hidden="true">
@@ -241,10 +238,6 @@ const groups = [
       </div>
       <div class="cta-action">
         <InstallCommand command={installCmd} />
-        <div class="actions">
-          <a class="btn btn-light" href={`${base}install/`}>Install guide</a>
-          <a class="btn btn-outline-light" href="https://github.com/galyarderlabs/forge-anything">Star on GitHub</a>
-        </div>
       </div>
       <ul class="cta-facts" aria-label="Forge facts">
         <li><strong>v4.26.15</strong><span>Current release</span></li>
@@ -316,14 +309,16 @@ const groups = [
           const a = document.createElement('a');
           a.className = 'commit-row';
           a.href = c.html_url;
-          const code = document.createElement('code');
-          code.textContent = String(c.sha).slice(0, 7);
+          const dot = document.createElement('span');
+          dot.className = 'commit-dot';
+          dot.setAttribute('aria-hidden', 'true');
           const span = document.createElement('span');
+          span.className = 'commit-subject';
           span.textContent = String(c.commit.message).split('\n')[0];
           const time = document.createElement('time');
           time.textContent = new Date(c.commit.author.date)
             .toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-          a.append(code, span, time);
+          a.append(dot, span, time);
           return a;
         }));
       })
