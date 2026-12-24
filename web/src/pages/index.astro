@@ -5,7 +5,7 @@ import '../styles/landing.css';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
-const fig = (name: string) => `${base}figures/${name}.svg?v=anim2`;
+const fig = (name: string) => `${base}figures/${name}.svg?v=fix1`;
 const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const slides = [
@@ -25,7 +25,6 @@ const stages = [
 
 const groups = [
   { name: 'The method', items: [
-    ['skills', 'Skills', 'A proven method per job, with exit criteria.'],
     ['agents', 'Agents', 'One agent per recurring job, memory included.'],
     ['commands', 'Commands', '/plan, /tdd, /review, /ship. Same everywhere.'],
     ['hooks', 'Hooks', 'Every session starts oriented, map injected once.'],
@@ -76,13 +75,13 @@ const groups = [
       </div>
       <div class="hero-stage" data-hero>
         <div class="flow-card" data-parallax="6">
-          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=anim2`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
+          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix1`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
           <ol class="stage-chips" aria-label="intention, goal, shipped, earned, hopeback">
             <li>intention</li><li>goal</li><li>shipped</li><li>earned</li><li>hopeback</li>
           </ol>
         </div>
-        <figure class="float-card float-a" data-parallax="18" aria-hidden="true"><img src={fig('skills')} alt="" width="760" height="520" loading="eager" /></figure>
-        <figure class="float-card float-b" data-parallax="26" aria-hidden="true"><img src={fig('verify')} alt="" width="760" height="520" loading="eager" /></figure>
+        <figure class="float-card float-a" data-parallax="18"><img src={fig('skills')} alt="" width="640" height="480" loading="eager" /><figcaption>Skills · the method</figcaption></figure>
+        <figure class="float-card float-b" data-parallax="26"><img src={fig('verify')} alt="" width="640" height="480" loading="eager" /><figcaption>Verify · proof first</figcaption></figure>
       </div>
     </div>
     <div class="harness-strip" aria-label="Works with Claude Code, Codex, Cursor, OpenCode, Copilot CLI, Hermes, Antigravity, OMP, and any chatbot through MCP">
@@ -107,7 +106,7 @@ const groups = [
       <div class="showcase-panels">
         {slides.map((s, i) => (
           <article class="showcase-panel" role="tabpanel" id={`panel-${s.id}`} aria-labelledby={`tab-${s.id}`} data-panel={i} hidden={i !== 0}>
-            <figure class="panel-figure"><img src={fig(s.id)} alt={s.alt} width="760" height="520" loading="lazy" decoding="async" /></figure>
+            <figure class="panel-figure"><img src={fig(s.id)} alt={s.alt} width="640" height="480" loading="lazy" decoding="async" /></figure>
             <div class="panel-text">
               <h2>{s.title}</h2>
               <p>{s.body}</p>
@@ -134,7 +133,7 @@ const groups = [
   <section class="wrap block" aria-labelledby="catalog">
     <div class="head-row" data-reveal>
       <h2 id="catalog">Every piece,<br />one <em>machine.</em></h2>
-      <p>Twenty machines, each with one job, each running on its own. The line under it is what it does for you.</p>
+      <p>Nineteen more machines, each with one job, each running on its own. Skills already ran above. The line under it is what it does for you.</p>
     </div>
     {groups.map((group) => (
       <div class="catalog-group">
@@ -142,7 +141,7 @@ const groups = [
         <div class="fig-grid">
           {group.items.map(([src, title, value]) => (
             <article class="fig-card" data-reveal>
-              <figure class="plate"><img src={fig(src)} alt={`${title} machine`} width="760" height="520" loading="lazy" decoding="async" /></figure>
+              <figure class="plate"><img src={fig(src)} alt={`${title} machine`} width="640" height="480" loading="lazy" decoding="async" /></figure>
               <h4>{title}</h4>
               <p>{value}</p>
             </article>

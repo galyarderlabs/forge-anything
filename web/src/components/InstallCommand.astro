@@ -1,10 +1,16 @@
 ---
 interface Props { command: string; }
 const { command } = Astro.props;
+// Break opportunities only after slashes and before the pipe, so the
+// command wraps at path boundaries and never mid-word.
+const display = command
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/\//g, '/<wbr />')
+  .replace(/ \| /g, ' <wbr />| ');
 ---
 <div class="install-cmd">
   <span class="prompt" aria-hidden="true">$</span>
-  <code>{command}</code>
+  <code set:html={display}></code>
   <button class="copy-btn" type="button" data-copy={command}>Copy</button>
   <span class="visually-hidden" role="status" data-copy-status></span>
 </div>
