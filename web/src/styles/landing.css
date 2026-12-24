@@ -102,40 +102,40 @@
 .showcase { padding: var(--space-8) var(--gutter) 0; }
 .showcase-card {
   max-width: 1240px; margin: 0 auto; background: var(--ink); color: #c9c7c0;
-  border-radius: 36px; padding: clamp(1.4rem, 4vw, 3.5rem);
-  display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
-  gap: clamp(1.5rem, 3vw, 3rem); overflow: hidden; position: relative; align-items: stretch;
+  border-radius: 36px; padding: clamp(1.2rem, 2.6vw, 2.25rem);
+  display: grid; grid-template-columns: minmax(0, 3.5fr) minmax(0, 8.5fr);
+  gap: clamp(1.5rem, 3vw, 2.75rem); overflow: hidden; position: relative; align-items: center;
 }
 .showcase-card::before {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background: radial-gradient(42rem 24rem at 85% -6rem, rgb(15 118 110 / 0.4), transparent 70%);
 }
-.showcase-list { position: relative; display: flex; flex-direction: column; gap: 0.4rem; align-self: stretch; min-height: 100%; }
+.showcase-list { position: relative; display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
 .showcase-tab {
   appearance: none; background: none; border: 0; cursor: pointer; text-align: left;
-  font: inherit; color: #8f8d86; padding: 1rem 1.1rem; border-radius: 18px;
-  display: flex; flex-direction: column; justify-content: center; gap: 0.25rem; min-height: 44px; flex: 1 1 0;
+  font: inherit; color: #8f8d86; padding: 0.8rem 1rem; border-radius: 16px;
+  display: flex; flex-direction: column; justify-content: center; gap: 0.2rem; min-height: 44px;
   transition: background 200ms var(--ease-hover), color 200ms var(--ease-hover);
 }
 .showcase-tab[aria-selected="true"] { background: rgb(247 245 241 / 0.07); color: var(--white); }
 .tab-kicker { font-family: var(--mono); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: #5eead4; }
-.tab-title { font-size: 1.18rem; font-weight: 550; line-height: 1.3; }
+.tab-title { font-size: 1.08rem; font-weight: 550; line-height: 1.3; }
 .tab-progress { display: block; height: 2px; margin-top: 0.55rem; background: rgb(247 245 241 / 0.14); border-radius: 2px; overflow: hidden; }
 .tab-progress i { display: block; height: 100%; background: #2dd4bf; transform: scaleX(0); transform-origin: 0 50%; }
 .showcase-panels { position: relative; min-width: 0; }
-.showcase-panel { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: clamp(1.5rem, 3vw, 2.5rem); align-items: stretch; height: 100%; }
+.showcase-panel { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: clamp(1.5rem, 3vw, 2.5rem); align-items: center; min-width: 0; }
 .showcase-panel[hidden] { display: none; }
 .panel-figure {
   border-radius: 24px; overflow: hidden; border: 1px solid rgb(247 245 241 / 0.16);
   background: linear-gradient(160deg, var(--accent-tint), var(--plate-card) 58%);
   box-shadow: 0 36px 72px -28px rgb(0 0 0 / 0.65);
 }
-.panel-figure { aspect-ratio: 4 / 3; }
+.panel-figure { aspect-ratio: 4 / 3; width: 100%; max-width: 100%; min-width: 0; align-self: center; }
 .panel-figure img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.panel-text { margin-top: 0; max-width: 38rem; display: flex; flex-direction: column; justify-content: center; }
+.panel-text { margin-top: 0; max-width: 38rem; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
 .panel-text h2 { color: var(--white); font-size: clamp(1.9rem, 3.4vw, 2.9rem); }
 .panel-text p { font-size: var(--text-lede); line-height: 1.6; margin: var(--space-4) 0 0; }
-.panel-text .more { display: inline-block; margin-top: var(--space-6); font-weight: 600; color: #5eead4; text-decoration: none; padding: 0.35rem 0; }
+.panel-text .more { display: inline-block; margin-top: var(--space-4); font-weight: 600; color: #5eead4; text-decoration: none; padding: 0.35rem 0; }
 
 section.block { padding-top: clamp(3.25rem, 5.5vw, 4.5rem); }
 .catalog-group { margin-top: clamp(2rem, 4vw, 3rem); }
@@ -148,8 +148,8 @@ section.block { padding-top: clamp(3.25rem, 5.5vw, 4.5rem); }
 .head-row h2 em, .split h2 em, .cta h2 em { font-style: italic; color: var(--accent-ink); }
 .head-row p { font-size: var(--text-lede); line-height: 1.6; margin: 0; max-width: 30rem; justify-self: end; }
 
-.stages { align-items: start; }
-.stages li { background: var(--surface); border: 1px solid var(--rule); border-top: 3px solid var(--accent); border-radius: 20px; padding: var(--space-6); box-shadow: var(--shadow-card); }
+.stages { align-items: start; gap: var(--space-4); }
+.stages li { align-self: start; height: auto; background: var(--surface); border: 1px solid var(--rule); border-top: 3px solid var(--accent); border-radius: 20px; padding: var(--space-4); box-shadow: var(--shadow-card); }
 
 .catalog-group { margin-top: var(--space-12); }
 .catalog-group > h3 {
@@ -166,16 +166,16 @@ section.block { padding-top: clamp(3.25rem, 5.5vw, 4.5rem); }
    wide empty plate, no dead space under the text. */
 .fig-grid[data-count="6"] > .fig-card:nth-child(n+5),
 .fig-grid[data-count="3"] > .fig-card:first-child {
-  display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  grid-template-areas: "plate title" "plate body"; column-gap: var(--space-4);
-  align-items: center;
+  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  grid-template-areas: "plate title" "plate body"; column-gap: var(--space-6);
+  align-items: center; padding: var(--space-4);
 }
 .fig-grid[data-count="6"] > .fig-card:nth-child(n+5) .plate,
-.fig-grid[data-count="3"] > .fig-card:first-child .plate { grid-area: plate; aspect-ratio: 4 / 3; height: 100%; }
+.fig-grid[data-count="3"] > .fig-card:first-child .plate { grid-area: plate; aspect-ratio: 4 / 3; width: 100%; min-width: 0; align-self: center; }
 .fig-grid[data-count="6"] > .fig-card:nth-child(n+5) h4,
-.fig-grid[data-count="3"] > .fig-card:first-child h4 { grid-area: title; align-self: end; white-space: normal; }
+.fig-grid[data-count="3"] > .fig-card:first-child h4 { grid-area: title; align-self: end; white-space: normal; font-size: 1.3rem; margin: 0; }
 .fig-grid[data-count="6"] > .fig-card:nth-child(n+5) p,
-.fig-grid[data-count="3"] > .fig-card:first-child p { grid-area: body; align-self: start; min-height: 0; }
+.fig-grid[data-count="3"] > .fig-card:first-child p { grid-area: body; align-self: start; min-height: 0; margin: var(--space-2) 0 0; font-size: 1.02rem; }
 .fig-grid > .fig-card:nth-child(even) .plate { background: linear-gradient(160deg, var(--surface), var(--plate-card) 58%); }
 .fig-card { display: flex; flex-direction: column; padding: var(--space-3); border-radius: 20px; transition: transform 260ms var(--ease-out), box-shadow 260ms var(--ease-hover); }
 .fig-card .plate { border-radius: 14px; overflow: hidden; background: linear-gradient(160deg, var(--accent-tint), var(--plate-card) 58%); }
