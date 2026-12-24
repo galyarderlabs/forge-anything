@@ -316,3 +316,7 @@ section.block { padding-inline: var(--gutter); }
   .install-cmd code { overflow: hidden; overflow-wrap: anywhere !important; }
 }
 .install-cmd .cmd-nowrap { white-space: nowrap; }
+
+/* Slim one-row navbar (64px desktop, 60px mobile): hero no longer
+   needs the two-row pill's clearance. */
+@media (max-width: 640px) { .hero { padding-top: 6.25rem; } }
