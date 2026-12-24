@@ -6,7 +6,7 @@ import SectionHead from '../components/SectionHead.astro';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
-const fig = (name: string) => `${base}figures/${name}.svg?v=taste1`;
+const fig = (name: string) => `${base}figures/${name}.svg?v=anim1`;
 const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const stages = [
@@ -21,44 +21,44 @@ const groups = [
   {
     name: 'The method',
     items: [
-      { fig: 'Fig 2', title: 'Skills', src: 'skills', readout: '16 drawers · 1 open', alt: 'A card-catalog cabinet of skill drawers, one drawer open with its skill card standing lit', value: 'A proven method per job, with exit criteria. Your agent stops improvising work that is already solved.', href: `${repo}/.agents/skills`, link: 'Browse the skills' },
-      { fig: 'Fig 3', title: 'Agents', src: 'agents', readout: '3 desks · 3 files each', alt: 'Three agent workstations, each with a screen and the agent three files stacked beside it', value: 'One agent per recurring job. Judgment in SOUL.md, memory in MEMORY.md, and no agent grades its own work.', href: `${repo}/.agents/agents`, link: 'Meet the agents' },
-      { fig: 'Fig 4', title: 'Commands', src: 'commands', readout: '5 levers · 1 pulled', alt: 'A dispatch console of command levers, one lever pulled, cables running to junction boxes', value: 'Start work with one line. /plan, /tdd, /review, /ship, the same on every harness.', href: `${repo}/docs/commands.md`, link: 'Every command' },
-      { fig: 'Fig 17', title: 'Hooks', src: 'hooks', readout: '1 map per session', alt: 'A session turnstile with a dispenser handing out one lit bootstrap map', value: 'Every session starts oriented. The bootstrap map is injected once, so the agent reads the map first.' },
-      { fig: 'Fig 18', title: 'Planning', src: 'planning', readout: '4 task cards', alt: 'A drafting table with a plan sheet under a lamp and task cards fanned across it', value: 'Goals break into checkable tasks before building starts. Subagents take the pieces in parallel.' },
+      { title: 'Skills', src: 'skills', alt: 'A card-catalog cabinet of skill drawers, one drawer open with its skill card standing lit', value: 'A proven method per job, with exit criteria. Your agent stops improvising work that is already solved.', href: `${repo}/.agents/skills`, link: 'Browse the skills' },
+      { title: 'Agents', src: 'agents', alt: 'Three agent workstations, each with a screen and the agent three files stacked beside it', value: 'One agent per recurring job. Judgment in SOUL.md, memory in MEMORY.md, and no agent grades its own work.', href: `${repo}/.agents/agents`, link: 'Meet the agents' },
+      { title: 'Commands', src: 'commands', alt: 'A dispatch console of command levers, one lever pulled, cables running to junction boxes', value: 'Start work with one line. /plan, /tdd, /review, /ship, the same on every harness.', href: `${repo}/docs/commands.md`, link: 'Every command' },
+      { title: 'Hooks', src: 'hooks', alt: 'A session turnstile with a dispenser handing out one lit bootstrap map', value: 'Every session starts oriented. The bootstrap map is injected once, so the agent reads the map first.' },
+      { title: 'Planning', src: 'planning', alt: 'A drafting table with a plan sheet under a lamp and task cards fanned across it', value: 'Goals break into checkable tasks before building starts. Subagents take the pieces in parallel.' },
     ],
   },
   {
     name: 'Delivery',
     items: [
-      { fig: 'Fig 5', title: 'Scaffold', src: 'scaffold', readout: '2 floors framed', alt: 'A building frame on a fresh plot, department bays marked on the slab', value: 'A clean project structure in one command. Seventeen departments, ready before the first task.', href: `${base}install/`, link: 'Scaffold a project' },
-      { fig: 'Fig 6', title: 'CLI', src: 'cli', readout: '1 binary', alt: 'A bench machine for the forge-anything CLI with subcommand drawers and a terminal screen', value: 'One prebuilt binary. It scaffolds, serves, deploys, verifies, and upgrades itself. No Rust toolchain.', href: `${repo}/docs/CLI.md`, link: 'CLI reference' },
-      { fig: 'Fig 7', title: 'MCP server', src: 'mcp', readout: '6 ports', alt: 'A manifold hub with pipes running out to port sockets on every side', value: 'The system reaches any agent through one server: tools, workflow, and the skills themselves.', href: `${repo}/docs/MCP.md`, link: 'The MCP tools' },
-      { fig: 'Fig 8', title: 'Harness plugins', src: 'plugins', readout: '8 sockets', alt: 'A plug board with eight sockets, plugs seated, cables running down to each harness', value: 'Native plugins for Claude Code, Codex, Cursor, OpenCode, Copilot CLI, Hermes, and more. One install each.', href: `${repo}/docs/INTEGRATION.md`, link: 'Integration guide' },
-      { fig: 'Fig 9', title: 'Chatbot', src: 'chatbot', readout: '3 tool arms', alt: 'A chat bubble with an MCP socket plugged into its side and tool arms reaching out', value: 'No plugin system? A plain chatbot becomes agentic through the MCP. Gemini, Claude, ChatGPT.', href: `${base}chatbot/`, link: 'Connect a chatbot' },
-      { fig: 'Fig 16', title: 'Deploy', src: 'deploy', readout: '1 tunnel', alt: 'A server rack with a tunnel pipe rising to a cloud and a watchdog lamp', value: 'Your MCP on the internet through your own Cloudflare account. Your tunnel, your token, your machine.', href: `${repo}/docs/DEPLOY.md`, link: 'Deploy guide' },
-      { fig: 'Fig 19', title: 'Upgrade', src: 'upgrade', readout: 'checksum sealed', alt: 'A jack lifting the running binary block, a sealed release crate beside it', value: 'Releases are checksum-verified before they swap in. Upgrading is one command.' },
+      { title: 'Scaffold', src: 'scaffold', alt: 'A building frame on a fresh plot, department bays marked on the slab', value: 'A clean project structure in one command. Seventeen departments, ready before the first task.', href: `${base}install/`, link: 'Scaffold a project' },
+      { title: 'CLI', src: 'cli', alt: 'A bench machine for the forge-anything CLI with subcommand drawers and a terminal screen', value: 'One prebuilt binary. It scaffolds, serves, deploys, verifies, and upgrades itself. No Rust toolchain.', href: `${repo}/docs/CLI.md`, link: 'CLI reference' },
+      { title: 'MCP server', src: 'mcp', alt: 'A manifold hub with pipes running out to port sockets on every side', value: 'The system reaches any agent through one server: tools, workflow, and the skills themselves.', href: `${repo}/docs/MCP.md`, link: 'The MCP tools' },
+      { title: 'Harness plugins', src: 'plugins', alt: 'A plug board with eight sockets, plugs seated, cables running down to each harness', value: 'Native plugins for Claude Code, Codex, Cursor, OpenCode, Copilot CLI, Hermes, and more. One install each.', href: `${repo}/docs/INTEGRATION.md`, link: 'Integration guide' },
+      { title: 'Chatbot', src: 'chatbot', alt: 'A chat bubble with an MCP socket plugged into its side and tool arms reaching out', value: 'No plugin system? A plain chatbot becomes agentic through the MCP. Gemini, Claude, ChatGPT.', href: `${base}chatbot/`, link: 'Connect a chatbot' },
+      { title: 'Deploy', src: 'deploy', alt: 'A server rack with a tunnel pipe rising to a cloud and a watchdog lamp', value: 'Your MCP on the internet through your own Cloudflare account. Your tunnel, your token, your machine.', href: `${repo}/docs/DEPLOY.md`, link: 'Deploy guide' },
+      { title: 'Upgrade', src: 'upgrade', alt: 'A jack lifting the running binary block, a sealed release crate beside it', value: 'Releases are checksum-verified before they swap in. Upgrading is one command.' },
     ],
   },
   {
     name: 'The machine',
     items: [
-      { fig: 'Fig 10', title: 'Computer use', src: 'desktop', readout: '2 screens, one desktop', alt: 'A desktop workstation with a cursor on a button and a phone showing the same desktop', value: 'The agent drives the desktop on your machine, element by element, on macOS, Windows, and Linux. /desktop serves it to your browser.' },
-      { fig: 'Fig 11', title: 'Browser', src: 'browser', readout: '1 persistent profile', alt: 'A browser window with tabs and an address bar, a profile vault beside it', value: 'A visible browser with a persistent profile. Log in once; the session survives.' },
-      { fig: 'Fig 20', title: 'Files and shell', src: 'files', readout: '1 patch, exact fit', alt: 'A patch bench where a replacement piece lowers into a document gap', value: 'Atomic patches instead of rewrites. The piece that changes is the piece that was wrong, nothing else.' },
-      { fig: 'Fig 21', title: 'Media', src: 'media', readout: '1 print out', alt: 'A camera on a tripod and a printer tray with a finished image sliding out', value: 'Images, video, and 3D from the same workflow. The asset ships with the work.' },
-      { fig: 'Fig 22', title: 'Voice', src: 'voice', readout: '5 sound bars', alt: 'A speaker horn on a stand with sound bars rising beside it', value: 'Computer use narrates itself. You hear each step while it happens.' },
-      { fig: 'Fig 12', title: 'Memory', src: 'memory', readout: 'curated drawers', alt: 'An archive cabinet of curated drawers with a snapshot camera beside it', value: 'What one session learns, the next one finds. Curated memory, snapshots, searchable history.' },
-      { fig: 'Fig 23', title: 'Schedule', src: 'schedule', readout: '5 day cards', alt: 'A clock machine with a calendar drum of day cards and a bell on top', value: 'Recurring work runs on schedule and reports back. Heartbeats check the open loops while you are away.' },
+      { title: 'Computer use', src: 'desktop', alt: 'A desktop workstation with a cursor on a button and a phone showing the same desktop', value: 'The agent drives the desktop on your machine, element by element, on macOS, Windows, and Linux. /desktop serves it to your browser.' },
+      { title: 'Browser', src: 'browser', alt: 'A browser window with tabs and an address bar, a profile vault beside it', value: 'A visible browser with a persistent profile. Log in once; the session survives.' },
+      { title: 'Files and shell', src: 'files', alt: 'A patch bench where a replacement piece lowers into a document gap', value: 'Atomic patches instead of rewrites. The piece that changes is the piece that was wrong, nothing else.' },
+      { title: 'Media', src: 'media', alt: 'A camera on a tripod and a printer tray with a finished image sliding out', value: 'Images, video, and 3D from the same workflow. The asset ships with the work.' },
+      { title: 'Voice', src: 'voice', alt: 'A speaker horn on a stand with sound bars rising beside it', value: 'Computer use narrates itself. You hear each step while it happens.' },
+      { title: 'Memory', src: 'memory', alt: 'An archive cabinet of curated drawers with a snapshot camera beside it', value: 'What one session learns, the next one finds. Curated memory, snapshots, searchable history.' },
+      { title: 'Schedule', src: 'schedule', alt: 'A clock machine with a calendar drum of day cards and a bell on top', value: 'Recurring work runs on schedule and reports back. Heartbeats check the open loops while you are away.' },
     ],
   },
   {
     name: 'Company and proof',
     items: [
-      { fig: 'Fig 14', title: 'Departments', src: 'departments', readout: '6 floors shown · 17 departments', alt: 'A tower of department floors with an executive roof plate', value: 'Engineering is one of seventeen. Product, finance, legal, growth, life: the same flow runs all of it.', href: `${base}how-it-works/`, link: 'How it works' },
-      { fig: 'Fig 15', title: 'Company import', src: 'company', readout: '4 folders in the crate', alt: 'An open company package crate on rollers, carried onto a fresh project plot', value: 'A whole agent company moves as one validated package. Not a pile of prompts to reassemble.' },
-      { fig: 'Fig 13', title: 'Security', src: 'security', readout: '1 approval gate', alt: 'An approval gate with a turnstile, a stamp press, and an undo lever', value: 'Public, financial, and production actions wait for your approval. Anything taken can be undone byte for byte.' },
-      { fig: 'Fig 24', title: 'Verify', src: 'verify', readout: '1 gauge · pass lamp', alt: 'A test rig with a dial gauge over the workpiece and a pass lamp lit', value: 'No claim counts without proof you can check. Tests, builds, and evidence gate every ship.' },
+      { title: 'Departments', src: 'departments', alt: 'A tower of department floors with an executive roof plate', value: 'Engineering is one of seventeen. Product, finance, legal, growth, life: the same flow runs all of it.', href: `${base}how-it-works/`, link: 'How it works' },
+      { title: 'Company import', src: 'company', alt: 'An open company package crate on rollers, carried onto a fresh project plot', value: 'A whole agent company moves as one validated package. Not a pile of prompts to reassemble.' },
+      { title: 'Security', src: 'security', alt: 'An approval gate with a turnstile, a stamp press, and an undo lever', value: 'Public, financial, and production actions wait for your approval. Anything taken can be undone byte for byte.' },
+      { title: 'Verify', src: 'verify', alt: 'A test rig with a dial gauge over the workpiece and a pass lamp lit', value: 'No claim counts without proof you can check. Tests, builds, and evidence gate every ship.' },
     ],
   },
 ];
@@ -87,8 +87,8 @@ const groups = [
       <div class="flow-stage">
         <iframe
           class="flow-frame"
-          src={`${base}figures/forge-flow.html?v=taste1`}
-          title="Fig 1: The Forge flow as a bench forge line. Drag to scrub intention, goal, shipped, earned, hopeback."
+          src={`${base}figures/forge-flow.html?v=anim1`}
+          title="The Forge flow machine, running intention to hopeback"
           loading="eager"
         ></iframe>
       </div>
@@ -113,8 +113,7 @@ const groups = [
           <p>You say what done means. Skills carry the method for each job, agents carry the judgment, commands start the work. The draft becomes a plan with exit criteria, and the agent stops improvising work that is already solved.</p>
           <a class="more" href={`${repo}/.agents/skills`}>Browse the skills <span aria-hidden="true">→</span></a>
         </div>
-        <FeatureFigure fig="Fig 2" title="Skills" src={fig('skills')} readout="16 drawers · 1 open"
-          alt="A card-catalog cabinet of skill drawers, one drawer open with its skill card standing lit" />
+        <FeatureFigure src={fig('skills')} alt="A card-catalog cabinet of skill drawers, one drawer open with its skill card standing lit" />
       </article>
       <article class="chapter flip reveal">
         <div class="chapter-text">
@@ -122,8 +121,7 @@ const groups = [
           <p>Claude Code, Codex, Cursor, OpenCode, or a plain chatbot with no plugin system at all. The whole system reaches it through one MCP server: the tools, the workflow, and the skills themselves.</p>
           <a class="more" href={`${base}install/`}>Install Forge <span aria-hidden="true">→</span></a>
         </div>
-        <FeatureFigure fig="Fig 7" title="MCP server" src={fig('mcp')} readout="6 ports"
-          alt="A manifold hub with pipes running out to port sockets on every side" />
+        <FeatureFigure src={fig('mcp')} alt="A manifold hub with pipes running out to port sockets on every side" />
       </article>
       <article class="chapter chapter-wide reveal">
         <div class="chapter-text">
@@ -131,8 +129,7 @@ const groups = [
           <p>Tests before fixes. Evidence before completion. Public, financial, and production actions wait for your approval, and anything taken can be undone byte for byte. No claim counts without proof you can check.</p>
           <a class="more" href={`${repo}/docs/end-to-end-example.md`}>See one mission run <span aria-hidden="true">→</span></a>
         </div>
-        <FeatureFigure fig="Fig 24" title="Verify" src={fig('verify')} readout="1 gauge · pass lamp"
-          alt="A test rig with a dial gauge over the workpiece and a pass lamp lit" />
+        <FeatureFigure src={fig('verify')} alt="A test rig with a dial gauge over the workpiece and a pass lamp lit" />
       </article>
     </section>
 
@@ -161,7 +158,7 @@ const groups = [
           <div class="fig-grid">
             {group.items.map((item) => (
               <div class="fig-card reveal">
-                <FeatureFigure fig={item.fig} title={item.title} src={fig(item.src)} alt={item.alt} readout={item.readout} />
+                <FeatureFigure src={fig(item.src)} alt={item.alt} />
                 <h3>{item.title}</h3>
                 <p>{item.value}</p>
                 {item.href && <a class="more" href={item.href}>{item.link} <span aria-hidden="true">→</span></a>}

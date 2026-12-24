@@ -1,20 +1,13 @@
 ---
 interface Props {
-  fig: string;
-  title: string;
   src: string;
   alt: string;
-  caption?: string;
-  readout?: string;
   eager?: boolean;
 }
-const { fig, title, src, alt, caption, readout, eager = false } = Astro.props;
+const { src, alt, eager = false } = Astro.props;
 ---
 <figure>
   <div class="plate">
-    <div class="plate-head"><span class="fig">{fig}</span><span>{title}</span></div>
     <img src={src} alt={alt} width="760" height="520" loading={eager ? 'eager' : 'lazy'} decoding="async" />
-    {readout && <div class="plate-foot"><span>{readout}</span></div>}
   </div>
-  {caption && <figcaption class="caption">{caption}</figcaption>}
 </figure>

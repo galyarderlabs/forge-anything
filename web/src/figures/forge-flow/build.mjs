@@ -316,13 +316,13 @@ function draw() {
   el('needle').setAttribute('transform', 'rotate(' + ang + ' ' + needleC[0] + ' ' + needleC[1] + ')');
   const earned = (cycle - 1) * EARN + EARN * smooth(0.66, 0.76, t);
   const hope = (cycle - 1) * HOPE + HOPE * smooth(0.84, 0.98, t);
-  readout.textContent = stageOf(t) + ' · cycle ' + cycle + ' · earned ' + earned.toFixed(1) + ' · given back ' + hope.toFixed(1);
+  if (readout) readout.textContent = '';
 }
 function tick(now) {
   const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60;
   last = now; clock += dt;
   if (touring && clock - lastTouch > 1.4) {
-    t += dt / 14; // one full cycle in 14 s, calm
+    t += dt / 9; // one full cycle in 9 s: movement reads at a glance
     if (t >= 1) { t -= 1; cycle++; }
     target = t;
   } else if (still.matches) { t = target; }
@@ -366,25 +366,20 @@ root.addEventListener('keydown', (e) => {
 });
 draw();
 `;
+// No plate chrome (operator, 24 Dec 2026): no Fig label, no title, no
+// drag hint, no readout. The machine runs on its own and speaks alone.
 const plate = (bodySvg) => K.plateHtml({
-  fig: 'Fig 1',
-  title: 'The Forge flow',
-  hint: 'drag to run the line · arrows step the stages',
-  readout: 'intention · cycle 1 · earned 0.0 · given back 0.0',
-  keys: [{ mark: 'lit', label: 'the workpiece' }],
-  caption: '3 of every 10 earned ride back as hopeback.',
-  body: bodySvg,
+  fig: '', title: '', hint: '', readout: '', keys: [], body: bodySvg,
 });
 const MOBILE_CSS = `<style>
 :root{color-scheme:light}
+.iso-plate-corners,.iso-legend{display:none}
+.iso-plate{padding:8px}
 @media (max-width:640px){
   .iso-page{width:100%;margin:0}
   .iso-figure{margin:0}
-  .iso-plate{padding:46px 10px 58px;box-shadow:none;overflow:hidden}
+  .iso-plate{padding:4px;box-shadow:none;overflow:hidden}
   .iso-plate .iso-svg{width:100%;max-width:100%;margin-left:0}
-  .iso-plate-corners{inset:16px 14px}
-  .iso-plate-corner{font-size:11px}
-  .iso-legend{padding:10px 14px 14px;font-size:13px}
 }
 </style>`;
 writeFileSync(new URL('../../../public/figures/forge-flow.html', import.meta.url),
