@@ -32,23 +32,24 @@ const nav = [
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
-    <link rel="icon" href={`${base}assets/favicon.webp`} type="image/webp" />
+    <link rel="icon" href={`${base}assets/favicon.webp?v=fix1`} type="image/webp" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Forge Anything" />
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
-    <meta property="og:image" content={new URL(`${base}assets/banner.webp`, Astro.site)} />
+    <meta property="og:image" content={new URL(`${base}assets/banner.webp?v=fix1`, Astro.site)} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#f7f5f1" />
     <meta name="color-scheme" content="light" />
+    <meta http-equiv="cache-control" content="no-cache" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
     <header class="site-header">
       <div class="nav-pill">
         <a class="brand" href={base} aria-label="Forge Anything home">
-          <img src={`${base}assets/logo.webp`} alt="" width="30" height="30" />
+          <img src={`${base}assets/logo.webp?v=fix1`} alt="" width="30" height="30" />
           <span>Forge Anything<i>.</i></span>
         </a>
         <nav class="site-nav" aria-label="Main">
@@ -69,7 +70,7 @@ const nav = [
         <div class="footer-grid">
           <div class="footer-brand">
             <a class="brand" href={base} aria-label="Forge Anything home">
-              <img src={`${base}assets/logo.webp`} alt="" width="34" height="34" />
+              <img src={`${base}assets/logo.webp?v=fix1`} alt="" width="34" height="34" />
               <span>Forge Anything<i>.</i></span>
             </a>
             <p>The system around your AI agent. Intention to hopeback, proven at every stage.</p>

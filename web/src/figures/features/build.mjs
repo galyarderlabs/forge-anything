@@ -860,6 +860,30 @@ function animate(name, svg) {
   return svg.replace('</svg>', css + '</svg>');
 }
 
+// ---- crop to content: the kit viewBox is 760x520 but the machine
+// occupies the middle, so uncropped figures float small in white.
+// Crop per figure to its drawn bounds, expanded to a fixed 4:3 so
+// every plate on the page shares one aspect and the object fills it.
+function cropToContent(svg) {
+  const pts = [];
+  for (const d of svg.matchAll(/\bd="([^"]+)"/g)) {
+    const nums = [...d[1].matchAll(/-?\d+\.?\d*/g)].map((m) => Number(m[0]));
+    for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
+  }
+  if (!pts.length) return svg;
+  const pad = 16;
+  let minX = Math.min(...pts.map((p) => p[0])) - pad;
+  let maxX = Math.max(...pts.map((p) => p[0])) + pad;
+  let minY = Math.min(...pts.map((p) => p[1])) - pad;
+  let maxY = Math.max(...pts.map((p) => p[1])) + pad;
+  const aspect = 4 / 3;
+  let w = maxX - minX, h = maxY - minY;
+  if (w / h < aspect) { const nw = h * aspect; minX -= (nw - w) / 2; w = nw; }
+  else { const nh = w / aspect; minY -= (nh - h) / 2; h = nh; }
+  const vb = [minX, minY, w, h].map((n) => n.toFixed(1)).join(' ');
+  return svg.replace(/viewBox="[^"]+"/, `viewBox="${vb}"`);
+}
+
 // ---- write + audit every figure
 let failed = 0;
 const only = process.env.FIG;
@@ -867,7 +891,7 @@ for (const [name, make] of Object.entries(figures)) {
   if (only && name !== only) continue;
   const made = make();
   const { parts, failures, report } = made;
-  const svg = animate(name, made.svg);
+  const svg = cropToContent(animate(name, made.svg));
   writeFileSync(new URL(`${name}.svg`, out), svg);
   console.log(`${name}: parts ${parts}, bytes ${svg.length}, audit failures ${failures}`);
   if (failures) { failed++; console.log(report); }

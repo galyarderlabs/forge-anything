@@ -378,13 +378,34 @@ html,body{margin:0;background:#fbfbfa;overflow:hidden}
 .iso-page{width:100%;margin:0}
 .iso-figure{margin:0}
 .iso-plate{padding:0;box-shadow:none;overflow:hidden;background:#fbfbfa}
-/* The machine occupies the middle of its viewBox; scale into the empty
-   margins so it fills the hero frame instead of floating in white. */
-.iso-plate .iso-svg{width:100%;max-width:none;margin:0;transform:scale(1.32);transform-origin:50% 46%}
+/* The svg viewBox is cropped to the machine (see cropViewBox), so it
+   fills the hero frame edge to edge instead of floating in white. */
+.iso-plate .iso-svg{width:100%;max-width:none;margin:0;display:block}
 </style>`;
+// Crop the plate svg to the machine's drawn bounds, expanded to 4:3 to
+// match the hero frame aspect. Moving parts stay inside the base plate,
+// which the static bounds already cover; pad keeps strokes off the edge.
+const cropViewBox = (html) => {
+  const pts = [];
+  const svgOnly = html.slice(0, html.indexOf('</svg>'));
+  for (const d of svgOnly.matchAll(/\bd="([^"]+)"/g)) {
+    const nums = [...d[1].matchAll(/-?\d+\.?\d*/g)].map((m) => Number(m[0]));
+    for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
+  }
+  const pad = 14, aspect = 4 / 3;
+  let minX = Math.min(...pts.map((p) => p[0])) - pad;
+  let maxX = Math.max(...pts.map((p) => p[0])) + pad;
+  let minY = Math.min(...pts.map((p) => p[1])) - pad;
+  let maxY = Math.max(...pts.map((p) => p[1])) + pad;
+  let w = maxX - minX, h = maxY - minY;
+  if (w / h < aspect) { const nw = h * aspect; minX -= (nw - w) / 2; w = nw; }
+  else { const nh = w / aspect; minY -= (nh - h) / 2; h = nh; }
+  const vb = [minX, minY, w, h].map((n) => n.toFixed(1)).join(' ');
+  return html.replace(/viewBox="[^"]+"/, `viewBox="${vb}"`);
+};
 writeFileSync(new URL('../../../public/figures/forge-flow.html', import.meta.url),
-  K.pageHtml({ title: 'The Forge flow', theme: 'light', body: plate(svgDark), script: kitScript() + live, width: 820 })
-    .replace('</head>', MOBILE_CSS + '</head>'));
+  cropViewBox(K.pageHtml({ title: 'The Forge flow', theme: 'light', body: plate(svgDark), script: kitScript() + live, width: 820 })
+    .replace('</head>', MOBILE_CSS + '</head>')));
 writeFileSync(new URL('./forge-flow-dark.html', import.meta.url),
   K.pageHtml({ title: 'The Forge flow', body: plate(svgDark), script: kitScript() + live, width: 820 }));
 writeFileSync(new URL('./forge-flow.svg', import.meta.url), svgLone);
