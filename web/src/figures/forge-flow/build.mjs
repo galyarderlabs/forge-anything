@@ -270,10 +270,10 @@ R.items.sort((a, b) => a.key - b.key);
 const body = R.items.map((i) => i.svg).join('\n');
 const label = 'A bench forge line explaining the Forge flow: a raw billet of intention rides a rail carriage through a press that shapes it to the goal, a gate that crates it shipped, a balance that weighs what it earned, and a return carrier that sends part of the earnings back to the hopper as hopeback feedstock for the next intention.';
 const svgDark = K.figureSvg({ width: W, height: H, label, body, standalone: 'light' })
-  .replace('</svg>', `<style>.iso[data-theme="light"]{--anatomy-hi:#17181c;--anatomy-mid:#2e2f36;--anatomy-lo:#4b4c54;--anatomy-faint:#8f8f87;--anatomy-shade-0:#83837b;--anatomy-shade-1:#a3a39b;--anatomy-shade-2:#c0c0b8;--anatomy-shade-3:#dbdbd3;--anatomy-face:#e6e6de;--anatomy-top:#f0f0e8;--anatomy-lit:#0f766e;--anatomy-lit-top:#bfe8df;--anatomy-lit-shade:#7fc4b8;--anatomy-weight:1.5px}</style></svg>`);
+  .replace('</svg>', `<style>.iso[data-theme="light"]{--anatomy-hi:#101116;--anatomy-mid:#22232a;--anatomy-lo:#3a3b44;--anatomy-faint:#6f6f66;--anatomy-shade-0:#4c4c45;--anatomy-shade-1:#6b6b62;--anatomy-shade-2:#8d8d82;--anatomy-shade-3:#aeaea2;--anatomy-face:#bcbcb0;--anatomy-top:#cbcabd;--anatomy-lit:#0b5a54;--anatomy-lit-top:#14b8a6;--anatomy-lit-shade:#0f766e;--anatomy-weight:1.7px}</style></svg>`);
 const svgLight = K.figureSvg({ width: W, height: H, label, body, standalone: 'light' });
 const svgLone = K.figureSvg({ width: W, height: H, label, body, standalone: 'light' })
-  .replace('</svg>', `<style>.iso[data-theme="light"]{--anatomy-hi:#17181c;--anatomy-mid:#2e2f36;--anatomy-lo:#4b4c54;--anatomy-faint:#8f8f87;--anatomy-shade-0:#83837b;--anatomy-shade-1:#a3a39b;--anatomy-shade-2:#c0c0b8;--anatomy-shade-3:#dbdbd3;--anatomy-face:#e6e6de;--anatomy-top:#f0f0e8;--anatomy-lit:#0f766e;--anatomy-lit-top:#bfe8df;--anatomy-lit-shade:#7fc4b8;--anatomy-weight:1.5px}</style></svg>`);
+  .replace('</svg>', `<style>.iso[data-theme="light"]{--anatomy-hi:#101116;--anatomy-mid:#22232a;--anatomy-lo:#3a3b44;--anatomy-faint:#6f6f66;--anatomy-shade-0:#4c4c45;--anatomy-shade-1:#6b6b62;--anatomy-shade-2:#8d8d82;--anatomy-shade-3:#aeaea2;--anatomy-face:#bcbcb0;--anatomy-top:#cbcabd;--anatomy-lit:#0b5a54;--anatomy-lit-top:#14b8a6;--anatomy-lit-shade:#0f766e;--anatomy-weight:1.7px}</style></svg>`);
 
 // ---- live page -------------------------------------------------------------
 const live = `
