@@ -576,3 +576,22 @@ main{position:relative;z-index:0}
   .site-nav a.nav-cta{margin-left:auto}
   .footer-word{white-space:normal}
 }
+
+/* Mobile 390px verified pass: the nav row scrolled sideways and the
+   Install CTA sat off-screen at x=377-468; footer links were 36px
+   tap targets and the footer wordmark wrapped into dead space. */
+@media (max-width: 640px) {
+  .site-nav { flex-wrap: nowrap; overflow: visible; gap: 0.55rem; }
+  .site-nav a { font-size: 0.88rem; min-height: 44px; display: inline-flex; align-items: center; }
+  .site-nav a:nth-child(4) { display: none; } /* GitHub: footer + CTA carry it */
+  .site-nav a.nav-cta { margin-left: auto; padding-inline: 0.95rem; }
+  .nav-pill { padding: 6px 8px 6px 14px; }
+  .brand img { width: 26px; height: 26px; }
+  .footer-grid nav a { min-height: 44px; }
+  .footer-base a { display: inline-flex; align-items: center; min-height: 44px; }
+  .footer-word { font-size: clamp(2rem, 11.5vw, 2.6rem); white-space: nowrap; margin-top: var(--space-8); }
+  .footer-card { padding: 1.6rem 1.4rem; }
+}
+@media (max-width: 640px) {
+  .footer-word { font-size: 9vw; }
+}

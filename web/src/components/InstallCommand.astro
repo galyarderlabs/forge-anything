@@ -2,14 +2,16 @@
 interface Props { command: string; }
 const { command } = Astro.props;
 // Break opportunities only after slashes and before the pipe, so the
-// command wraps at path boundaries and never mid-word. Hyphens become
-// non-breaking hyphens: a plain hyphen is itself a soft-wrap
-// opportunity, which is how the CTA box broke forge-/anything even
-// with the wbr hints in place.
+// command wraps at path boundaries and never mid-word. Hyphens stay
+// plain ASCII: the non-breaking hyphen entity rendered as a dot in
+// the operator's phone font (forge.anything, curl .fsSL). The one
+// token that must not split at its hyphen, forge-anything, is held
+// together with a nowrap span instead.
 const display = command
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  .replace(/-/g, '&#8209;')
   .replace(/\//g, '/<wbr />')
+  .replace(' galyarderlabs/', ' <wbr />galyarderlabs/')
+  .replace(/forge-anything/g, '<span class="cmd-nowrap">forge-anything</span>')
   .replace(/ \| /g, '&nbsp;| ')
   .replace('raw.githubusercontent.com/', 'raw.githubusercontent.com/<br /><span class="cmd-cont">')
   .replace(/^(.*<span class="cmd-cont">.*)$/, '$1</span>');
