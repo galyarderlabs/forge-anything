@@ -99,7 +99,7 @@ figures.commands = () => buildFigure(
       const topY = pulled ? 2 : -16, topZ = pulled ? 108 : 116;
       cyl('lever.pivot', x, -6, 6, 75, 7, 'mid', 20);
       wire(panel, [x, -6, 80], [x, topY, topZ], pulled ? 'lit' : 'hi');
-      ball('lever.knob', [x, topY, topZ + 7], 8, pulled ? 'hi' : 'hi');
+      ball('lever.knob', [x, topY, topZ + 7], 8, pulled ? 'lit' : 'hi');
       slab('lever.label', { x: x - 11, y: 16, w: 22, d: 10, r: 2 }, 72, 3, 'lo', 0.3);
       line(K.lineOnTop([x - 7, 21], [x + 7 - (i % 3) * 3, 21], 75.3, P), 'hi', { free: 'end' });
     });
@@ -483,7 +483,7 @@ figures.plugins = () => buildFigure(
       dots(K.pointsAt([[x, -2, z + 11.4]], P), 1.8, idx === 0 ? 'lit' : 'mid');
       slab('socket.label', { x: x - 14, y: -13, w: 28, d: 3, r: 2 }, z - 14, 7, 'hi', 0.3);
       if (idx < 6) {
-        cyl('plug.body', x, 20, 9, z + 1, 12, idx === 0 ? 'hi' : 'mid', 26);
+        cyl('plug.body', x, 20, 9, z + 1, 12, idx === 0 ? 'lit' : 'mid', 26);
         wire(plate, [x, 28, z + 6], [x - 10 + (idx % 3) * 10, 44, 34], idx === 0 ? 'hi' : 'mid');
       }
     }
@@ -814,12 +814,60 @@ figures.upgrade = () => buildFigure(
     dots(K.pointsAt([[54, -3, 87.4]], P), 2.6, 'lo');
   });
 
+
+// ---- autoplay mechanism animation (operator, 24 Dec 2026: figures must
+// move on their own, no drag, no labels). Each figure's lit subject is
+// the moving part; cables flow, lamps pulse. Pure CSS inside the SVG,
+// transform/opacity only, reduced-motion stills it. The motion is the
+// mechanism: drawer slides, lever swings, gauge settles, print feeds.
+const MOTION = {
+  skills:     ['translate(-7px,4px)', 'drawer card slides out and back'],
+  agents:     ['translateY(-7px)', 'file stack lifts off the desk'],
+  commands:   ['rotate(-4deg)', 'dispatch lever swings'],
+  hooks:      ['translate(-6px,5px)', 'bootstrap map hands out'],
+  planning:   ['translateY(-6px)', 'task card rises off the sheet'],
+  scaffold:   ['translateY(-8px)', 'frame floor rises into place'],
+  cli:        ['translate(-6px,4px)', 'subcommand drawer opens'],
+  mcp:        ['scale(1.06)', 'hub breathes as ports answer'],
+  plugins:    ['translateY(5px)', 'plug seats into the board'],
+  chatbot:    ['translateY(-7px)', 'chat bubble floats, tool arms reach'],
+  deploy:     ['translateY(-8px)', 'tunnel pipe rises to the cloud'],
+  upgrade:    ['translateY(-9px)', 'jack lifts the binary block'],
+  desktop:    ['translate(6px,-4px)', 'cursor travels to the button'],
+  browser:    ['translateY(-6px)', 'window lifts, profile stays'],
+  files:      ['translateY(7px)', 'patch piece lowers into the gap'],
+  media:      ['translate(7px,4px)', 'print slides out of the tray'],
+  voice:      ['scale(1.08)', 'sound bars swell'],
+  memory:     ['translate(-6px,4px)', 'archive drawer opens'],
+  schedule:   ['rotate(5deg)', 'clock drum ticks forward'],
+  departments:['translateY(-7px)', 'top floor settles onto the tower'],
+  company:    ['translate(8px,4px)', 'crate rolls onto the plot'],
+  security:   ['translateY(6px)', 'approval stamp presses down'],
+  verify:     ['rotate(-5deg)', 'gauge needle settles on pass'],
+};
+function animate(name, svg) {
+  const [move] = MOTION[name] || ['translateY(-6px)'];
+  const css = `<style>
+@media (prefers-reduced-motion: no-preference){
+.iso-solid[data-lit]{transform-box:fill-box;transform-origin:50% 85%;animation:mech 3.6s cubic-bezier(.32,.72,0,1) infinite alternate}
+@keyframes mech{0%,18%{transform:none}55%,82%{transform:${move}}100%{transform:none}}
+.iso-dots{animation:lamp 2.4s ease-in-out infinite alternate}
+@keyframes lamp{from{opacity:.45}to{opacity:1}}
+.iso-line:not(.iso-edge):not(.iso-bevel):not(.iso-crease){stroke-dasharray:5 4;animation:flow 1.6s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-9}}
+}
+</style>`;
+  return svg.replace('</svg>', css + '</svg>');
+}
+
 // ---- write + audit every figure
 let failed = 0;
 const only = process.env.FIG;
 for (const [name, make] of Object.entries(figures)) {
   if (only && name !== only) continue;
-  const { svg, parts, failures, report } = make();
+  const made = make();
+  const { parts, failures, report } = made;
+  const svg = animate(name, made.svg);
   writeFileSync(new URL(`${name}.svg`, out), svg);
   console.log(`${name}: parts ${parts}, bytes ${svg.length}, audit failures ${failures}`);
   if (failures) { failed++; console.log(report); }
