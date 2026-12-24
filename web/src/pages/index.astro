@@ -5,7 +5,7 @@ import '../styles/landing.css';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
-const fig = (name: string) => `${base}figures/${name}.svg?v=fix10`;
+const fig = (name: string) => `${base}figures/${name}.svg?v=fix11`;
 const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const slides = [
@@ -21,6 +21,22 @@ const stages = [
   ['Shipped', 'Built, checked against evidence, put in front of people.'],
   ['Earned', 'Priced, sold, collected. Income is a stage.'],
   ['Hopeback', 'Part of the earning returns. The next intention starts there.'],
+];
+
+const faqs = [
+  ['Is Forge just a skill collection?', 'No. Skills are one layer. Forge also carries agents with judgment and memory, departments that own outcomes, a scaffold, a CLI, harness plugins, and an MCP server with the tools to do the work.'],
+  ['Which harnesses does it reach?', 'Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, Hermes, and Mistral Vibe. Each gets a native plugin; where a harness has no native form for a feature, the integration docs say what the equivalent is.'],
+  ['Can a plain chatbot use it, with no harness?', 'Yes, if the chatbot plan allows custom MCP servers. Forge runs on your machine and deploy puts it behind your own Cloudflare tunnel, so Gemini, Claude, or ChatGPT can connect to the same tools and workflow.'],
+  ['Where does my data go, and who can call Forge?', 'The local stdio server opens no socket. Remote access runs through your own machine and Cloudflare account, behind a bearer token. That token matters: anyone holding it can call tools that read and write files and run shell commands, so keep it secret.'],
+  ['Is it ready to run production unattended?', 'No, and it is not built that way. Public, financial, and production actions wait for human approval, and completion needs evidence. Use Forge to move faster with the operator still in command, not to remove the operator.'],
+  ['What does it cost, and what is the license?', 'Forge itself is free software under GPL-3.0-or-later. You can run, study, modify, and redistribute it under that license. It comes without warranty.'],
+];
+
+const commits = [
+  ['fb59a12b6b3e1c03b6e0cfe713787aa9b520b2fc', 'release: 4.26.15', 'Dec 24'],
+  ['64f583f7b9cc7c101812b68808eb5b5e11e94d72', 'fix: overlay hidden check uses position null on driver 0.84', 'Dec 24'],
+  ['f58302ae6b701213199fde959a52f996045c1e24', 'fix: live GNOME session detection, desktop websocket, foreground input', 'Dec 24'],
+  ['859fa6531892bd2c9667c8a5c7cdddc7b4a9e2d7', 'fix(computer-use): gate type_text success on AT-SPI verification', 'Dec 23'],
 ];
 
 const groups = [
@@ -78,7 +94,7 @@ const groups = [
       </div>
       <div class="hero-stage" data-hero>
         <div class="flow-card" data-parallax="6">
-          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix10`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
+          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix11`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
           <ol class="stage-chips" aria-label="intention, goal, shipped, earned, hopeback">
             <li>intention</li><li>goal</li><li>shipped</li><li>earned</li><li>hopeback</li>
           </ol>
@@ -172,6 +188,48 @@ const groups = [
     </div>
   </section>
 
+  <section class="wrap block faq" aria-labelledby="faq-title">
+    <div class="faq-head" data-reveal>
+      <p class="section-kicker">FAQ</p>
+      <h2 id="faq-title">Questions,<br />answered <em>plainly.</em></h2>
+      <p>No roadmap promises. What Forge is, where it runs, and where the operator stays in command.</p>
+    </div>
+    <div class="faq-list" data-reveal>
+      {faqs.map(([question, answer]) => (
+        <details class="faq-item">
+          <summary>{question}<span aria-hidden="true">+</span></summary>
+          <p>{answer}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <section class="wrap block open-source" aria-labelledby="open-source-title">
+    <div class="head-row" data-reveal>
+      <div>
+        <p class="section-kicker">Open source</p>
+        <h2 id="open-source-title">Run it. Change it.<br />Make it <em>yours.</em></h2>
+      </div>
+      <p>GPL-3.0-or-later, developed in the open. The recent work is linked, not summarized into a claim.</p>
+    </div>
+    <div class="repo-card" data-reveal>
+      <div class="repo-head">
+        <a class="repo-name" href="https://github.com/galyarderlabs/forge-anything">galyarderlabs/forge-anything</a>
+        <span class="license-badge">GPL-3.0-or-later</span>
+        <a class="repo-star" href="https://github.com/galyarderlabs/forge-anything">Star on GitHub <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="commit-list" aria-label="Recent substantive commits">
+        {commits.map(([hash, subject, date]) => (
+          <a class="commit-row" href={`https://github.com/galyarderlabs/forge-anything/commit/${hash}`}>
+            <code>{hash.slice(0, 7)}</code>
+            <span>{subject}</span>
+            <time>{date}</time>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+
   <section class="cta" id="install" aria-label="Install Forge">
     <div class="cta-card" data-reveal>
       <div class="cta-copy">
@@ -185,6 +243,12 @@ const groups = [
           <a class="btn btn-outline-light" href="https://github.com/galyarderlabs/forge-anything">Star on GitHub</a>
         </div>
       </div>
+      <ul class="cta-facts" aria-label="Forge facts">
+        <li><strong>v4.26.15</strong><span>Current release</span></li>
+        <li><strong>GPL-3.0-or-later</strong><span>Free software</span></li>
+        <li><strong>9 harnesses</strong><span>Plus chatbot MCP</span></li>
+        <li><strong>Your machine</strong><span>Approval gates stay yours</span></li>
+      </ul>
     </div>
   </section>
 
