@@ -217,7 +217,7 @@ const groups = [
         <span class="license-badge">GPL-3.0-or-later</span>
         <a class="repo-star" href="https://github.com/galyarderlabs/forge-anything">Star on GitHub <span aria-hidden="true">↗</span></a>
       </div>
-      <div class="commit-list" aria-label="Recent substantive commits">
+      <div class="commit-list" data-commit-list aria-label="Recent commits, live from GitHub">
         {commits.map(([hash, subject, date]) => (
           <a class="commit-row" href={`https://github.com/galyarderlabs/forge-anything/commit/${hash}`}>
             <code>{hash.slice(0, 7)}</code>
@@ -304,6 +304,30 @@ const groups = [
         chips.forEach((chip, i) => chip.classList.toggle('is-active', i === idx));
       });
     }
+
+    // Commit history is live: latest four from the GitHub API replace
+    // the static fallback rows, so the card never goes stale.
+    fetch('https://api.github.com/repos/galyarderlabs/forge-anything/commits?per_page=4')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((list) => {
+        const box = document.querySelector('[data-commit-list]');
+        if (!box || !Array.isArray(list) || !list.length) return;
+        box.replaceChildren(...list.map((c: any) => {
+          const a = document.createElement('a');
+          a.className = 'commit-row';
+          a.href = c.html_url;
+          const code = document.createElement('code');
+          code.textContent = String(c.sha).slice(0, 7);
+          const span = document.createElement('span');
+          span.textContent = String(c.commit.message).split('\n')[0];
+          const time = document.createElement('time');
+          time.textContent = new Date(c.commit.author.date)
+            .toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+          a.append(code, span, time);
+          return a;
+        }));
+      })
+      .catch(() => {});
 
     const tabs = [...document.querySelectorAll<HTMLElement>('[data-slide]')];
     const panels = [...document.querySelectorAll<HTMLElement>('[data-panel]')];
