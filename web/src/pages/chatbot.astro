@@ -7,19 +7,16 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
 
 <Base
   title="Connect a chatbot"
-  description="Any chatbot that speaks MCP can use Forge Anything: the MCP carries the tools and the workflow, and the chatbot is just the chat window. Install once, deploy through your own Cloudflare account, connect, approve, and ask it to work."
+  description="Any chatbot that speaks MCP can use Forge Anything: connect a chatbot to the MCP and it can read files, run shell commands, and work the flow."
   current="chatbot"
 >
   <div class="wrap">
     <div class="page-head">
-      <p class="eyebrow">Chatbot</p>
+      <p class="label">Chatbot</p>
       <h1>A plain chatbot, made agentic.</h1>
       <p class="lede">
-        Any chatbot that speaks MCP can use Forge Anything: the MCP carries
-        the tools and the workflow, and the chatbot is just the chat window.
-        Install it once, put it on the internet, connect the chatbot, approve
-        it, and ask it to work. The chatbot never installs the skills; it uses
-        the MCP.
+        Connect a chatbot to the MCP and it can read files, run shell
+        commands, and work the flow. It never installs the skills.
       </p>
     </div>
 
@@ -40,13 +37,10 @@ forge-anything --version</code></pre>
           <div>
             <h3>Give the MCP an address the chatbot can reach</h3>
             <p>
-              Chatbots run in their company's cloud, so the server must be
-              reachable from the internet over HTTPS. <code>deploy</code> does
-              the whole thing through your own Cloudflare account: it logs in
-              once in your browser, creates the tunnel, sets the DNS record
-              for your domain, generates the bearer token, and installs the
-              MCP server and the tunnel as services that keep running after
-              the terminal closes.
+              Chatbots run in their company's cloud, so the server needs an
+              HTTPS address. <code>deploy</code> sets up the tunnel, DNS, and
+              bearer token through your own Cloudflare account, as services
+              that keep running.
             </p>
             <pre><code>forge-anything deploy --domain mcp.&lt;your-domain&gt; --dry-run
 forge-anything deploy --domain mcp.&lt;your-domain&gt;</code></pre>
@@ -75,10 +69,9 @@ forge-anything deploy --domain mcp.&lt;your-domain&gt;</code></pre>
           <div>
             <h3>Ask it to work</h3>
             <p>
-              The chatbot now has the essential tools for an agentic company
-              or a personal assistant: files and shell, browser and desktop
-              control, memory, planning, scheduling, and the workflow that
-              carries all of it, intention to hopeback.
+              Files and shell, browser and desktop, memory, planning,
+              scheduling, and the flow over them: intention to
+              hopeback.
             </p>
           </div>
         </li>

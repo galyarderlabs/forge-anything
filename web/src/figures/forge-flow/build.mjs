@@ -374,11 +374,11 @@ const plate = (bodySvg) => K.plateHtml({
     { mark: 'raised', label: 'stations: intention, goal, shipped, earned' },
     { mark: 'flat', label: 'hopeback returns along the back rail' },
   ],
-  caption: 'Intention enters as raw stock. The press shapes it against the goal die, the gate crates it shipped, the balance weighs what it earned, and the return carrier sends 3 of every 10 earned back to the hopper as feedstock, so the next intention starts from what the last one gave back.',
+  caption: 'Drag to run the line. In this model, 3 of every 10 earned ride the return carrier back to the hopper.',
   body: bodySvg,
 });
 writeFileSync(new URL('../../../public/figures/forge-flow.html', import.meta.url),
-  K.pageHtml({ title: 'The Forge flow', theme: 'light', body: plate(svgLight), script: kitScript() + live, width: 820 }));
+  K.pageHtml({ title: 'The Forge flow', body: plate(svgDark), script: kitScript() + live, width: 820 }));
 writeFileSync(new URL('./forge-flow-dark.html', import.meta.url),
   K.pageHtml({ title: 'The Forge flow', body: plate(svgDark), script: kitScript() + live, width: 820 }));
 writeFileSync(new URL('./forge-flow.svg', import.meta.url), svgLone);

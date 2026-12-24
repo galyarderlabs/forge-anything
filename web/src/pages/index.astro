@@ -7,371 +7,181 @@ import SectionHead from '../components/SectionHead.astro';
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
 const fig = (name: string) => `${base}figures/${name}.svg`;
+const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const stages = [
-  { n: '01', name: 'Ideas', body: 'An intention worth keeping enters, with the story of why it matters. A product, a service, a system for your own life.' },
-  { n: '02', name: 'Goal', body: 'The ambition made checkable. Say what you want in plain words, and what done looks like; the work gets a plan.' },
-  { n: '03', name: 'Ship', body: 'Plan it, build it, check every claim against evidence, put it in front of people. Distribution is where the build loop ends.' },
-  { n: '04', name: 'Earn', body: 'Price it, sell it, collect it, reconcile it. Work that cannot earn is a hobby; income is a stage with real numbers.' },
-  { n: '05', name: 'Give back', body: 'Return what you earned (skills, content, tools, time, money), so the next person has hope to start and the cycle restarts.' },
+  { n: '01', name: 'Intention', body: 'An idea worth keeping, with the reason it matters.' },
+  { n: '02', name: 'Goal', body: 'The ambition made checkable. Done has a definition before work starts.' },
+  { n: '03', name: 'Shipped', body: 'Built, checked against evidence, put in front of people.' },
+  { n: '04', name: 'Earned', body: 'Priced, sold, collected. Income is a stage, with real numbers.' },
+  { n: '05', name: 'Hopeback', body: 'Part of what was earned returns as skills, tools, time, or money. The next intention starts there.' },
 ];
 
-const departments = [
-  'Executive', 'Product', 'Engineering', 'Creative', 'Growth', 'Security',
-  'Infrastructure', 'Finance', 'Legal', 'Knowledge', 'Operations',
-  'Customer Success', 'People', 'Data', 'Trading', 'External Relations', 'Life',
+const groups = [
+  {
+    name: 'The method',
+    items: [
+      { fig: 'Fig 2', title: 'Skills', src: 'skills', readout: '16 drawers · 1 open', alt: 'A card-catalog cabinet of skill drawers, one drawer open with its skill card standing lit', value: 'A proven method per job, with exit criteria. Your agent stops improvising work that is already solved.', href: `${repo}/.agents/skills`, link: 'Browse the skills' },
+      { fig: 'Fig 3', title: 'Agents', src: 'agents', readout: '3 desks · 3 files each', alt: 'Three agent workstations, each with a screen and the agent three files stacked beside it', value: 'One agent per recurring job. Judgment in SOUL.md, memory in MEMORY.md, and no agent grades its own work.', href: `${repo}/.agents/agents`, link: 'Meet the agents' },
+      { fig: 'Fig 4', title: 'Commands', src: 'commands', readout: '5 levers · 1 pulled', alt: 'A dispatch console of command levers, one lever pulled, cables running to junction boxes', value: 'Start work with one line. /plan, /tdd, /review, /ship, the same on every harness.', href: `${repo}/docs/commands.md`, link: 'Every command' },
+      { fig: 'Fig 17', title: 'Hooks', src: 'hooks', readout: '1 map per session', alt: 'A session turnstile with a dispenser handing out one lit bootstrap map', value: 'Every session starts oriented. The bootstrap map is injected once, so the agent reads the map first.' },
+      { fig: 'Fig 18', title: 'Planning', src: 'planning', readout: '4 task cards', alt: 'A drafting table with a plan sheet under a lamp and task cards fanned across it', value: 'Goals break into checkable tasks before building starts. Subagents take the pieces in parallel.' },
+    ],
+  },
+  {
+    name: 'Delivery',
+    items: [
+      { fig: 'Fig 5', title: 'Scaffold', src: 'scaffold', readout: '2 floors framed', alt: 'A building frame on a fresh plot, department bays marked on the slab', value: 'A clean project structure in one command. Seventeen departments, ready before the first task.', href: `${base}install/`, link: 'Scaffold a project' },
+      { fig: 'Fig 6', title: 'CLI', src: 'cli', readout: '1 binary', alt: 'A bench machine for the forge-anything CLI with subcommand drawers and a terminal screen', value: 'One prebuilt binary. It scaffolds, serves, deploys, verifies, and upgrades itself. No Rust toolchain.', href: `${repo}/docs/CLI.md`, link: 'CLI reference' },
+      { fig: 'Fig 7', title: 'MCP server', src: 'mcp', readout: '6 ports', alt: 'A manifold hub with pipes running out to port sockets on every side', value: 'The system reaches any agent through one server: tools, workflow, and the skills themselves.', href: `${repo}/docs/MCP.md`, link: 'The MCP tools' },
+      { fig: 'Fig 8', title: 'Harness plugins', src: 'plugins', readout: '8 sockets', alt: 'A plug board with eight sockets, plugs seated, cables running down to each harness', value: 'Native plugins for Claude Code, Codex, Cursor, OpenCode, Copilot CLI, Hermes, and more. One install each.', href: `${repo}/docs/INTEGRATION.md`, link: 'Integration guide' },
+      { fig: 'Fig 9', title: 'Chatbot', src: 'chatbot', readout: '3 tool arms', alt: 'A chat bubble with an MCP socket plugged into its side and tool arms reaching out', value: 'No plugin system? A plain chatbot becomes agentic through the MCP. Gemini, Claude, ChatGPT.', href: `${base}chatbot/`, link: 'Connect a chatbot' },
+      { fig: 'Fig 16', title: 'Deploy', src: 'deploy', readout: '1 tunnel', alt: 'A server rack with a tunnel pipe rising to a cloud and a watchdog lamp', value: 'Your MCP on the internet through your own Cloudflare account. Your tunnel, your token, your machine.', href: `${repo}/docs/DEPLOY.md`, link: 'Deploy guide' },
+      { fig: 'Fig 19', title: 'Upgrade', src: 'upgrade', readout: 'checksum sealed', alt: 'A jack lifting the running binary block, a sealed release crate beside it', value: 'Releases are checksum-verified before they swap in. Upgrading is one command.' },
+    ],
+  },
+  {
+    name: 'The machine',
+    items: [
+      { fig: 'Fig 10', title: 'Computer use', src: 'desktop', readout: '2 screens, one desktop', alt: 'A desktop workstation with a cursor on a button and a phone showing the same desktop', value: 'The agent drives the desktop on your machine, element by element, on macOS, Windows, and Linux. /desktop serves it to your browser.' },
+      { fig: 'Fig 11', title: 'Browser', src: 'browser', readout: '1 persistent profile', alt: 'A browser window with tabs and an address bar, a profile vault beside it', value: 'A visible browser with a persistent profile. Log in once; the session survives.' },
+      { fig: 'Fig 20', title: 'Files and shell', src: 'files', readout: '1 patch, exact fit', alt: 'A patch bench where a replacement piece lowers into a document gap', value: 'Atomic patches instead of rewrites. The piece that changes is the piece that was wrong, nothing else.' },
+      { fig: 'Fig 21', title: 'Media', src: 'media', readout: '1 print out', alt: 'A camera on a tripod and a printer tray with a finished image sliding out', value: 'Images, video, and 3D from the same workflow. The asset ships with the work.' },
+      { fig: 'Fig 22', title: 'Voice', src: 'voice', readout: '5 sound bars', alt: 'A speaker horn on a stand with sound bars rising beside it', value: 'Computer use narrates itself. You hear each step while it happens.' },
+      { fig: 'Fig 12', title: 'Memory', src: 'memory', readout: 'curated drawers', alt: 'An archive cabinet of curated drawers with a snapshot camera beside it', value: 'What one session learns, the next one finds. Curated memory, snapshots, searchable history.' },
+      { fig: 'Fig 23', title: 'Schedule', src: 'schedule', readout: '5 day cards', alt: 'A clock machine with a calendar drum of day cards and a bell on top', value: 'Recurring work runs on schedule and reports back. Heartbeats check the open loops while you are away.' },
+    ],
+  },
+  {
+    name: 'Company and proof',
+    items: [
+      { fig: 'Fig 14', title: 'Departments', src: 'departments', readout: '6 floors shown · 17 departments', alt: 'A tower of department floors with an executive roof plate', value: 'Engineering is one of seventeen. Product, finance, legal, growth, life: the same flow runs all of it.', href: `${base}how-it-works/`, link: 'How it works' },
+      { fig: 'Fig 15', title: 'Company import', src: 'company', readout: '4 folders in the crate', alt: 'An open company package crate on rollers, carried onto a fresh project plot', value: 'A whole agent company moves as one validated package. Not a pile of prompts to reassemble.' },
+      { fig: 'Fig 13', title: 'Security', src: 'security', readout: '1 approval gate', alt: 'An approval gate with a turnstile, a stamp press, and an undo lever', value: 'Public, financial, and production actions wait for your approval. Anything taken can be undone byte for byte.' },
+      { fig: 'Fig 24', title: 'Verify', src: 'verify', readout: '1 gauge · pass lamp', alt: 'A test rig with a dial gauge over the workpiece and a pass lamp lit', value: 'No claim counts without proof you can check. Tests, builds, and evidence gate every ship.' },
+    ],
+  },
 ];
 ---
 
 <Base
   title="Forge Anything"
-  description="Forge Anything is the whole system around an AI agent: skills, agents, commands, a scaffold, a CLI, and an MCP server, so work is planned, built, checked against evidence, shipped, earned from, and given back. In your company, and in your life."
+  description="Forge Anything is the system around an AI agent: skills, agents, and commands that take work from intention to shipped, earned, and given back."
   current="home"
 >
   <div class="wrap">
-    <!-- hero -->
     <div class="hero">
-      <p class="eyebrow rise">A whole system for AI agents</p>
-      <h1 class="rise rise-1">Forge anything<br />with <span class="accent">AI agents.</span></h1>
-      <p class="lede rise rise-2">
-        Using an AI agent shouldn't be just generating code, and the agent
-        shouldn't be confused. Forge Anything is the foundation underneath:
-        the rules and the workflow that hold the work together, for a company
-        operation, a personal setup, or a plain chatbot that becomes agentic
-        the moment it connects.
+      <p class="label">Forge Anything</p>
+      <h1>Your agent stops at a draft. Forge makes it ship.</h1>
+      <p class="lede">
+        Skills define how each job is done, agents do it, commands start
+        it. One install reaches your harness, or a plain chatbot through
+        MCP. That is the foundation under every agent you run.
       </p>
-      <p class="flow-line rise rise-2">intention <b>&gt;</b> goal <b>&gt;</b> shipped <b>&gt;</b> earned <b>&gt;</b> hopeback</p>
-      <div class="rise rise-3">
-        <InstallCommand command="curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh" />
-        <div class="actions">
-          <a class="btn btn-primary" href={`${base}install/`}>Install Forge</a>
-          <a class="btn btn-ghost" href={`${base}how-it-works/`}>How it works</a>
-        </div>
+      <p class="flow-line">intention <b>&gt;</b> goal <b>&gt;</b> shipped <b>&gt;</b> earned <b>&gt;</b> hopeback</p>
+      <InstallCommand command={installCmd} />
+      <div class="actions">
+        <a class="btn btn-primary" href={`${base}install/`}>Install Forge</a>
+        <a class="btn btn-ghost" href={`${repo}/docs/end-to-end-example.md`}>See one mission run</a>
       </div>
-      <div class="hero-meta rise rise-3">
+      <div class="hero-meta">
         <span><strong>17</strong> departments</span>
-        <span><strong>5</strong> stages, one flow</span>
         <span><strong>8</strong> harnesses + any chatbot</span>
-        <span><strong>GPL-3.0</strong> free, always</span>
+        <span><strong>GPL-3.0</strong> free software</span>
       </div>
     </div>
 
-    <!-- the flow, as a machine -->
     <section class="block" aria-labelledby="flow">
-      <SectionHead num="01" eyebrow="The flow" id="flow" title="One flow. Five stages. A machine you can run."
-        lede="Intention enters as raw stock. The press shapes it against the goal die, the gate crates it shipped, the balance weighs what it earned, and the return carrier sends part of that back as feedstock, so the next intention starts from what the last one gave back. Drag to run the line." />
-      <figure class="reveal">
-        <div class="plate">
-          <div class="plate-head"><span class="fig">Fig 1</span><span>The Forge flow</span></div>
-          <iframe
-            src={`${base}figures/forge-flow.html`}
-            title="Fig 1: The Forge flow as a bench forge line: drag to scrub intention, goal, shipped, earned, hopeback"
-            loading="lazy"
-          ></iframe>
-          <div class="plate-foot"><span>Drag · arrows step the stages</span><span>Live model</span></div>
-        </div>
-        <figcaption class="caption">
-          <strong>Fig 1 — the flow as a forge line.</strong> Every readout number
-          comes from the same model that moves the parts: 3 of every 10 earned
-          ride the return carrier back to the hopper.
-        </figcaption>
-      </figure>
-      <ol class="stages reveal">
+      <SectionHead id="flow" title="Work that earns, then gives back."
+        lede="One flow runs a product, a company, or a life. Drag the line." />
+      <iframe
+        class="flow-frame"
+        src={`${base}figures/forge-flow.html`}
+        title="Fig 1: The Forge flow as a bench forge line. Drag to scrub intention, goal, shipped, earned, hopeback."
+        loading="lazy"
+      ></iframe>
+      <ol class="stages">
         {stages.map((s) => (
           <li><span class="n">{s.n}</span><h3>{s.name}</h3><p>{s.body}</p></li>
         ))}
       </ol>
-      <div class="rules reveal">
-        <div><strong>Human-directed</strong><p>Public, financial, and production actions need a human's approval.</p></div>
-        <div><strong>Evidence before completion</strong><p>No claim counts without proof you can check.</p></div>
-        <div><strong>Tests before fixes</strong><p>Nothing ships unverified.</p></div>
-        <div><strong>Ship it</strong><p>Distribution is where the build loop ends, not a draft.</p></div>
-      </div>
+      <ul class="rules">
+        <li><strong>Human-directed</strong><p>Public, financial, and production actions need your approval first.</p></li>
+        <li><strong>Evidence before completion</strong><p>A claim counts only with proof you can check.</p></li>
+        <li><strong>Tests before fixes</strong><p>Write the failing test first. Nothing ships unverified.</p></li>
+        <li><strong>Smallest viable path</strong><p>The minimum that meets the goal. No speculative architecture.</p></li>
+      </ul>
     </section>
 
-    <!-- why a system -->
-    <section class="block" aria-labelledby="why">
-      <SectionHead num="02" eyebrow="Why a system" id="why" title="Left alone, an agent stops at a draft."
-        lede="It has no rules for what comes after the first output, no clean place to start, no way to reach the tools and people it needs, and no way to turn work into income. Forge Anything is the whole system, not one piece: the rules and the workflow hold it together, across the whole company and life, beyond code. It is not a kanban board, a prompt pack, or another AI agent." />
+    <section class="block" aria-labelledby="catalog">
+      <SectionHead id="catalog" title="Everything in the box, drawn."
+        lede="Each piece is one machine with one job. The value is what it does for you; the drawing is how it works." />
+      {groups.map((group) => (
+        <div class="catalog-group">
+          <h3>{group.name}</h3>
+          <div class="fig-grid">
+            {group.items.map((item) => (
+              <div class="fig-card">
+                <FeatureFigure fig={item.fig} title={item.title} src={fig(item.src)} alt={item.alt} readout={item.readout} />
+                <h3>{item.title}</h3>
+                <p>{item.value}</p>
+                {item.href && <a class="more" href={item.href}>{item.link} <span aria-hidden="true">→</span></a>}
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
     </section>
 
-    <!-- three pieces do the work -->
-    <section class="block" aria-labelledby="pieces">
-      <SectionHead num="03" eyebrow="The pieces" id="pieces" title="Three pieces do the work." />
-
-      <div class="feature reveal">
-        <div class="feature-fig">
-          <FeatureFigure fig="Fig 2" title="Skills" src={fig('skills')}
-            alt="A card-catalog cabinet of skill drawers grouped by department, one drawer open with its skill card standing lit" />
-        </div>
-        <div class="feature-copy">
-          <p class="role">How each job is done</p>
-          <h3>Skills</h3>
-          <p>One skill per job: a workflow with steps and exit criteria, grouped by department. The method lives in the skill, nowhere else, so the agent stops improvising what a proven method already covers.</p>
-          <ul>
-            <li>Every skill carries the operating protocols and the Forge Mark</li>
-            <li>Evidence based, output as changes, report by work done</li>
-            <li>From engineering and product to finance, legal, and life</li>
-          </ul>
-          <a class="more" href={`${repo}/.agents/skills`}>Browse the skills →</a>
-        </div>
-      </div>
-
-      <div class="feature flip reveal">
-        <div class="feature-fig">
-          <FeatureFigure fig="Fig 3" title="Agents" src={fig('agents')}
-            alt="Three agent workstations, each desk with a screen and the agent's three files stacked beside it" />
-        </div>
-        <div class="feature-copy">
-          <p class="role">Who does it</p>
-          <h3>Agents</h3>
-          <p>One agent per recurring job, a folder with three files. <code>SOUL.md</code> is the judgment standard and the skills it reads, <code>MEMORY.md</code> is what it remembers, <code>README.md</code> is the summary.</p>
-          <ul>
-            <li>Reads the skills named in its soul, never improvises a covered method</li>
-            <li>Never grades its own work</li>
-            <li>Department leads route the work to the right specialist</li>
-          </ul>
-          <a class="more" href={`${repo}/.agents/agents`}>Meet the agents →</a>
-        </div>
-      </div>
-
-      <div class="feature reveal">
-        <div class="feature-fig">
-          <FeatureFigure fig="Fig 4" title="Commands" src={fig('commands')}
-            alt="A dispatch console of labeled command levers, one lever pulled, cables running to the agents it starts" />
-        </div>
-        <div class="feature-copy">
-          <p class="role">When it starts</p>
-          <h3>Commands</h3>
-          <p>One line that dispatches agents or runs a skill, like <code>/ship</code> for a release. The operator starts the work instead of explaining it, the same commands on every harness.</p>
-          <ul>
-            <li>Role commands speak to a lead: <code>/ceo</code>, <code>/cfo</code>, <code>/cto</code></li>
-            <li>Job commands start work: <code>/plan</code>, <code>/tdd</code>, <code>/review</code>, <code>/ship</code></li>
-            <li>Rendered into each harness's native form from one source</li>
-          </ul>
-          <a class="more" href={`${repo}/docs/commands.md`}>Every command →</a>
-        </div>
-      </div>
-    </section>
-
-    <!-- three pieces deliver it -->
-    <section class="block" aria-labelledby="deliver">
-      <SectionHead num="04" eyebrow="Delivery" id="deliver" title="Three pieces deliver it to the agent." />
-
-      <div class="feature flip reveal">
-        <div class="feature-fig">
-          <FeatureFigure fig="Fig 5" title="Scaffold" src={fig('scaffold')}
-            alt="A building frame on a fresh plot: foundation, columns, beams, department bays, structure ready before work starts" />
-        </div>
-        <div class="feature-copy">
-          <p class="role">Start clean</p>
-          <h3>Scaffold</h3>
-          <p><code>forge-anything scaffold</code> drops a tidy repo into your folder: the docs structure, the seventeen departments, and the empty <code>.agents/</code> layout for the project's own skills, agents, and commands. Start clean, not from a blank page.</p>
-          <ul>
-            <li>Structure only; the system reaches the agent through the MCP</li>
-            <li>Project, user, and binary layers, read in that order</li>
-          </ul>
-          <a class="more" href={`${base}install/`}>Scaffold a project →</a>
-        </div>
-      </div>
-
-      <div class="feature reveal">
-        <div class="feature-fig">
-          <FeatureFigure fig="Fig 6" title="CLI" src={fig('cli')}
-            alt="A bench machine for the forge-anything CLI with subcommand drawers, a terminal screen, and a crank" />
-        </div>
-        <div class="feature-copy">
-          <p class="role">Builds, serves, checks</p>
-          <h3>CLI</h3>
-          <p>One prebuilt binary for Linux, macOS, and Windows, no Rust toolchain needed. It scaffolds, imports company packages, serves the MCP, deploys it to the internet, smoke-tests the repo, and upgrades itself.</p>
-          <ul>
-            <li>The binary carries the skills and agents inside it; no clone needed</li>
-            <li><code>forge-anything verify</code> runs the quick-start checks end to end</li>
-          </ul>
-          <a class="more" href={`${repo}/docs/CLI.md`}>CLI reference →</a>
-        </div>
-      </div>
-
-      <div class="feature flip reveal">
-        <div class="feature-fig">
-          <FeatureFigure fig="Fig 7" title="MCP server" src={fig('mcp')}
-            alt="A manifold hub with pipes running out to port sockets on every side, valves and a pressure gauge" />
-        </div>
-        <div class="feature-copy">
-          <p class="role">Carries it anywhere</p>
-          <h3>MCP server</h3>
-          <p><code>forge-anything mcp</code> gives any agent, or even a regular chatbot, the tools to do the work plus the workflow: files and shell, browser and desktop, memory, planning, and the Forge tools that read the system itself.</p>
-          <ul>
-            <li>Stdio by default, local only; HTTP behind a bearer key when you serve it</li>
-            <li>Install the MCP, not the skills</li>
-          </ul>
-          <a class="more" href={`${repo}/docs/MCP.md`}>The MCP tools →</a>
-        </div>
-      </div>
-
-      <div class="feature reveal">
-        <div class="feature-fig">
-          <FeatureFigure fig="Fig 8" title="Harness plugins" src={fig('plugins')}
-            alt="A plug board with eight sockets, plugs seated and cables running down to the machines each harness runs" />
-        </div>
-        <div class="feature-copy">
-          <p class="role">Where the agent already lives</p>
-          <h3>Harness plugins</h3>
-          <p>Native plugins for Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes. Everything installs via plugin, no manual setup; hooks inject the bootstrap map once per session.</p>
-          <ul>
-            <li>Skills, agents, commands, hooks, and the MCP in one install</li>
-            <li>The agent reads the bootstrap, not the whole repo</li>
-          </ul>
-          <a class="more" href={`${repo}/docs/INTEGRATION.md`}>Integration guide →</a>
-        </div>
-      </div>
-    </section>
-
-    <!-- chatbot -->
-    <section class="block" aria-labelledby="chatbot">
-      <SectionHead num="05" eyebrow="Chatbot" id="chatbot" title="A plain chatbot, made agentic." />
-      <div class="feature reveal">
-        <div class="feature-fig">
-          <FeatureFigure fig="Fig 9" title="Chatbot + MCP" src={fig('chatbot')}
-            alt="A chat bubble with one MCP socket plugged into its side and tool arms reaching to a file, a terminal, and a browser" />
-        </div>
-        <div class="feature-copy">
-          <p class="role">No plugin system needed</p>
-          <h3>Connect the chat window</h3>
-          <p>Any chatbot that speaks MCP can use Forge Anything: the MCP carries the tools and the workflow, and the chatbot is just the chat window. Deploy through your own Cloudflare account, connect, approve, and ask it to work.</p>
-          <ul>
-            <li>Gemini, Claude, and ChatGPT routes, step by step</li>
-            <li>OAuth shim so browser-based clients can connect</li>
-            <li>The chatbot never installs the skills; it uses the MCP</li>
-          </ul>
-          <a class="more" href={`${base}chatbot/`}>Connect a chatbot →</a>
-        </div>
-      </div>
-    </section>
-
-    <!-- tools that matter -->
-    <section class="block" aria-labelledby="tools">
-      <SectionHead num="06" eyebrow="The tools" id="tools" title="The tools it carries, the ones that matter most."
-        lede="Files and shell with atomic patch, planning and subagents, and the machine itself: a real browser, the real desktop, memory that survives the session, and approvals with byte-exact undo." />
-      <div class="fig-grid">
-        <div class="fig-card reveal">
-          <FeatureFigure fig="Fig 10" title="Computer use + /desktop" src={fig('desktop')}
-            alt="A desktop workstation: monitor with a cursor on a button, keyboard, mouse, narration speaker, and a phone showing the desktop" />
-          <p class="role">Real desktop</p>
-          <h3>Computer use</h3>
-          <p>Drives the real desktop on macOS, Windows, and Linux, element by element, with a narration layer that speaks each step. The deployed server also serves <code>/desktop</code>: this machine's own desktop, live in your browser behind its own key.</p>
-        </div>
-        <div class="fig-card reveal">
-          <FeatureFigure fig="Fig 11" title="Browser" src={fig('browser')}
-            alt="A standing browser window with tabs and an address bar, a profile vault beside it, and a screenshot frame at its foot" />
-          <p class="role">Visible window</p>
-          <h3>Browser</h3>
-          <p>Opens a visible window on a machine with a screen, headless only on servers, with a persistent profile so a login done once survives. Click, type, read, screenshot.</p>
-        </div>
-        <div class="fig-card reveal">
-          <FeatureFigure fig="Fig 12" title="Memory" src={fig('memory')}
-            alt="An archive cabinet of curated drawers with a snapshot camera on a tripod and a search lens over index cards" />
-          <p class="role">Survives the session</p>
-          <h3>Memory</h3>
-          <p>Curated memory, snapshots, and a searchable record of every tool call, so what one session learned the next session can find instead of re-deriving it.</p>
-        </div>
-        <div class="fig-card reveal">
-          <FeatureFigure fig="Fig 13" title="Security" src={fig('security')}
-            alt="An approval gate with a turnstile, a stamp press, a policy plate, a key, and an undo lever" />
-          <p class="role">Human gate</p>
-          <h3>Security</h3>
-          <p>Policy, approvals, and byte-exact undo. Public, external, financial, and production actions wait for the operator; an action taken can be reversed exactly.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- departments + company + deploy -->
-    <section class="block" aria-labelledby="company">
-      <SectionHead num="07" eyebrow="Company and life" id="company" title="Engineering is one department of seventeen."
-        lede="The same flow runs a company operation and a personal life. Departments group the work so agents know where it belongs and what proof it needs." />
-      <div class="feature reveal">
-        <div class="feature-fig">
-          <FeatureFigure fig="Fig 14" title="Departments" src={fig('departments')}
-            alt="A tower of department floors with window grids, an executive roof plate, and audit template crates at its foot" />
-        </div>
-        <div class="feature-copy">
-          <p class="role">Where the pieces live</p>
-          <h3>Seventeen departments</h3>
-          <p>Product, growth, security, infrastructure, legal and finance, knowledge, and life, alongside engineering. Each department has lead agents, its skills, and its audit and report templates.</p>
-          <ul class="departments">
-            {departments.map((name) => <li><strong>{name}</strong></li>)}
-          </ul>
-        </div>
-      </div>
-      <div class="fig-grid">
-        <div class="fig-card reveal">
-          <FeatureFigure fig="Fig 15" title="Company import" src={fig('company')}
-            alt="An open company package crate of department folders on rollers, carried onto a fresh project plot" />
-          <p class="role">Bring a company with you</p>
-          <h3>Company import</h3>
-          <p><code>forge-anything company import</code> copies an agent-company package into a project, validated, so a whole operation moves as one package instead of a pile of prompts.</p>
-        </div>
-        <div class="fig-card reveal">
-          <FeatureFigure fig="Fig 16" title="Deploy" src={fig('deploy')}
-            alt="A server rack with a tunnel pipe rising to a cloud, a watchdog lamp, and a laptop connected over the public address" />
-          <p class="role">Your account, your tunnel</p>
-          <h3>Deploy</h3>
-          <p><code>forge-anything deploy</code> puts the MCP on the internet through your own Cloudflare account: tunnel, DNS, token, services, and a watchdog that restarts only the tunnel when the public endpoint fails.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- comparison -->
     <section class="block" aria-labelledby="compare">
-      <SectionHead num="08" eyebrow="Comparison" id="compare" title="The difference is kind, not size."
-        lede="Superpowers, Agent Skills, and Matt Pocock's skills are good skill collections for engineering. Forge Anything is a whole system for work and life, where the best standard is the default path, not an option." />
-      <div class="table-scroll reveal">
+      <SectionHead id="compare" title="Not a skill collection."
+        lede="Superpowers, Agent Skills, and Matt Pocock's skills are good engineering skill collections. Forge is the system around them: company and life included." />
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Comparison table">
         <table>
           <thead>
-            <tr><th scope="col"></th><th scope="col">Forge Anything</th><th scope="col">Skill collections</th></tr>
+            <tr><th scope="col"><span class="visually-hidden">Aspect</span></th><th scope="col">Forge Anything</th><th scope="col">Skill collections</th></tr>
           </thead>
           <tbody>
             <tr><th scope="row">Shape</th><td class="us">Skills, agents, commands, hooks, CLI, and MCP as one system</td><td>Skills, sometimes commands and hooks</td></tr>
             <tr><th scope="row">Scope</th><td class="us">Company and life: seventeen departments</td><td>Software development</td></tr>
-            <tr><th scope="row">Flow</th><td class="us">Ideas to Give back, goal-to-ship loop inside</td><td>Plan, build, review, ship</td></tr>
+            <tr><th scope="row">Flow</th><td class="us">Intention to hopeback, with earning as a stage</td><td>Plan, build, review, ship</td></tr>
             <tr><th scope="row">Reaches</th><td class="us">Any harness, or a plain chatbot through the MCP</td><td>The harness the skills install into</td></tr>
-            <tr><th scope="row">Scaffold</th><td class="us">A clean project structure in one command</td><td>None, or a setup skill</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="section-lede">No benchmark is claimed; the full honest map, trade-offs included, is on the <a href={`${base}comparison/`}>comparison page</a>.</p>
+      <p class="section-lede">No benchmark is claimed. The full map, trade-offs included, is on the <a href={`${base}comparison/`}>comparison page</a>.</p>
     </section>
 
-    <!-- install -->
     <section class="block" aria-labelledby="install">
-      <SectionHead num="09" eyebrow="Install" id="install" title="One install, the whole system." />
-      <div class="pieces reveal">
-        <div class="piece">
-          <p class="role">Prebuilt binary</p>
+      <SectionHead id="install" title="Install it, then run the flow." />
+      <ul class="pieces">
+        <li class="piece">
           <h3>The CLI</h3>
-          <p>Linux and macOS, checksum verified, no Rust toolchain. On Windows, the PowerShell one-liner does the same.</p>
-          <InstallCommand command="curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh" />
-        </div>
-        <div class="piece">
-          <p class="role">Skills alone</p>
-          <h3>Just the method</h3>
-          <p>The skills without the CLI, for an agent that already has its tools. Add <code>--all</code> for scripts and CI.</p>
-          <InstallCommand command="npx skills add galyarderlabs/forge-anything" />
-        </div>
-      </div>
+          <div>
+            <p>Linux and macOS, checksum verified, no Rust toolchain. Windows gets the PowerShell one-liner on the install page.</p>
+            <InstallCommand command={installCmd} />
+          </div>
+        </li>
+        <li class="piece">
+          <h3>Skills alone</h3>
+          <div>
+            <p>The method without the binary, for an agent that already has its tools.</p>
+            <InstallCommand command="npx skills add galyarderlabs/forge-anything" />
+          </div>
+        </li>
+      </ul>
       <p class="section-lede">
-        Then <code>forge-anything scaffold</code>, <code>forge-anything verify</code>, and the
-        plugin for your harness. Step by step in the <a href={`${base}install/`}>install guide</a>
-        and <a href={`${repo}/docs/QUICK_START.md`}>quick start</a>.
+        Then <code>forge-anything scaffold</code> and
+        <code>forge-anything verify</code>: it scaffolds a throwaway project
+        and checks the system end to end, PASS or fail per check. Steps:
+        <a href={`${base}install/`}>install guide</a>.
       </p>
     </section>
 
-    <!-- final CTA -->
-    <div class="cta-panel reveal">
-      <p class="eyebrow">Free, and always will be</p>
-      <h2>Give your agent the system, not another prompt.</h2>
-      <p>Forge Anything is free software under GPL-3.0-or-later. Install it, scaffold a project, and run the flow: intention, goal, shipped, earned, hopeback.</p>
-      <InstallCommand command="curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh" />
+    <div class="cta">
+      <h2>Give your agent the system.</h2>
+      <p>Free software under GPL-3.0-or-later. Install it, scaffold a project, and run intention to hopeback.</p>
+      <InstallCommand command={installCmd} />
       <div class="actions">
         <a class="btn btn-primary" href={`${base}install/`}>Install Forge</a>
         <a class="btn btn-ghost" href="https://github.com/galyarderlabs/forge-anything">Star on GitHub</a>

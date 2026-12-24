@@ -13,7 +13,7 @@ interface Props {
 
 const { title, description, current } = Astro.props;
 const base = import.meta.env.BASE_URL;
-const pageTitle = title === 'Forge Anything' ? 'Forge Anything — Forge anything with AI agents' : `${title} — Forge Anything`;
+const pageTitle = title === 'Forge Anything' ? 'Forge Anything: the system around your AI agent' : `${title} | Forge Anything`;
 const canonical = new URL(Astro.url.pathname, Astro.site);
 
 const nav = [
@@ -69,7 +69,6 @@ const nav = [
           © 2026 <a href="https://galyarderlabs.com">Galyarder Labs</a>. Forge Anything is free
           software under the
           <a href="https://github.com/galyarderlabs/forge-anything/blob/main/LICENSE">GPL-3.0-or-later</a>.
-          Free, and always will be.
         </p>
         <nav aria-label="Footer">
           <a href="https://github.com/galyarderlabs/forge-anything">Repo</a>
@@ -81,22 +80,24 @@ const nav = [
       </div>
     </footer>
     <script>
-      // copy buttons + reveal on scroll; no framework, transform/opacity only
+      // Copy buttons only. No scroll reveal: content you are reading
+      // does not move for style (design-engineering, purpose gate).
       document.querySelectorAll('[data-copy]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const text = btn.getAttribute('data-copy') || '';
+          const status = btn.parentElement?.querySelector('[data-copy-status]');
+          const old = btn.textContent;
           try {
             await navigator.clipboard.writeText(text);
-            const old = btn.textContent;
             btn.textContent = 'Copied';
-            setTimeout(() => { btn.textContent = old; }, 1600);
-          } catch { btn.textContent = 'Select + copy'; }
+            if (status) status.textContent = 'Install command copied.';
+          } catch {
+            btn.textContent = 'Select + copy';
+            if (status) status.textContent = 'Copy failed. Select the command and copy it.';
+          }
+          setTimeout(() => { btn.textContent = old; if (status) status.textContent = ''; }, 1600);
         });
       });
-      const io = new IntersectionObserver((entries) => {
-        for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
-      }, { rootMargin: '0px 0px -8% 0px' });
-      document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
     </script>
   </body>
 </html>

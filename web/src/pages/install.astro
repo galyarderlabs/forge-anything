@@ -7,27 +7,24 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
 
 <Base
   title="Install"
-  description="Install Forge Anything: the prebuilt forge-anything CLI for Linux, macOS, and Windows, the skills alone via npx, or the native plugin for your harness. No clone needed; the binary carries the skills and agents inside it."
+  description="Install Forge Anything: the prebuilt forge-anything CLI for Linux, macOS, and Windows, the skills alone via npx, or the native plugin for your harness. No clone needed; the skills and agents are inside the binary inside it."
   current="install"
 >
   <div class="wrap">
     <div class="page-head">
-      <p class="eyebrow">Install</p>
-      <h1>One install, the whole system.</h1>
+      <p class="label">Install</p>
+      <h1>One install. Then verify it.</h1>
       <p class="lede">
-        Get the <code>forge-anything</code> CLI as a prebuilt binary, take just
-        the skills, or install the native plugin in the harness you already
-        use. No clone is needed: the binary carries the skills and agents
-        inside it.
+        The prebuilt CLI, the skills alone, or the native plugin for your
+        harness. No clone: the skills and agents are inside the binary.
       </p>
     </div>
 
     <section class="block" aria-labelledby="cli">
       <h2 id="cli">1. The CLI, prebuilt</h2>
       <p class="section-lede">
-        Linux and macOS, no Rust toolchain needed. The script downloads the
-        binary for your platform from the latest GitHub Release and verifies
-        its SHA256 checksum.
+        Linux and macOS. The script downloads the binary from the latest
+        release and verifies its SHA256 checksum.
       </p>
       <pre><code>curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
 forge-anything --version</code></pre>
@@ -41,10 +38,9 @@ cd ~/projects/my-startup
 forge-anything scaffold
 forge-anything verify</code></pre>
       <p class="section-lede">
-        <code>scaffold</code> creates the structure: docs, departments, and
-        the empty <code>.agents/</code> layout. <code>verify</code> runs the
-        quick-start checks in a fresh temp dir. To build from source instead,
-        with Rust 1.85+:
+        <code>scaffold</code> creates docs, departments, and the
+        <code>.agents/</code> layout. <code>verify</code> checks the system
+        end to end. From source, with Rust 1.85+:
       </p>
       <pre><code>git clone https://github.com/galyarderlabs/forge-anything.git
 cd forge-anything
@@ -54,11 +50,9 @@ cargo install --path crates/forge</code></pre>
     <section class="block" aria-labelledby="plugin">
       <h2 id="plugin">2. The harness plugin</h2>
       <p class="section-lede">
-        Install it through the plugin manager of the harness you already use:
         Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot
-        CLI, or Hermes. Everything installs via plugin, no manual setup. The
-        plugin carries the skills, agents, commands, hooks, and the MCP
-        server. Per-harness steps are in
+        CLI, Hermes. The plugin includes skills, agents, commands, hooks, and
+        the MCP server. Per-harness steps:
         <a href={`${repo}/docs/INTEGRATION.md`}>docs/INTEGRATION.md</a>.
       </p>
     </section>
@@ -66,16 +60,14 @@ cargo install --path crates/forge</code></pre>
     <section class="block" aria-labelledby="skills">
       <h2 id="skills">3. Just the skills</h2>
       <p class="section-lede">
-        The skills alone, without the CLI. It asks which skills and agents to
-        install; add <code>--all</code> for scripts and CI.
+        The method without the CLI. Add <code>--all</code> for scripts and
+        CI.
       </p>
       <pre><code>npx skills add galyarderlabs/forge-anything</code></pre>
       <div class="note">
-        <strong>Install the MCP, not the skills.</strong> The skills alone are
-        the method. The MCP server carries the method plus the tools to any
-        agent, or even a regular chatbot. If your agent has no harness plugin
-        path, the <a href={`${base}chatbot/`}>chatbot route</a> is the one
-        that reaches it.
+        <strong>The MCP includes more.</strong> Method plus tools, to any
+        agent or a regular chatbot. No plugin path? Take the
+        <a href={`${base}chatbot/`}>chatbot route</a>.
       </div>
     </section>
 
@@ -84,23 +76,23 @@ cargo install --path crates/forge</code></pre>
       <ul class="doc-list">
         <li>
           <a href={`${repo}/docs/QUICK_START.md`}>Quick start</a>
-          <span> — install and first run, step by step, through putting the MCP on the internet</span>
+          <span>: install and first run, step by step, through putting the MCP on the internet</span>
         </li>
         <li>
           <a href={`${repo}/docs/CLI.md`}>CLI</a>
-          <span> — every subcommand, its flags, and what it does</span>
+          <span>: every subcommand, its flags, and what it does</span>
         </li>
         <li>
           <a href={`${repo}/docs/MCP.md`}>MCP server</a>
-          <span> — the tools, install, and how to run it</span>
+          <span>: the tools, install, and how to run it</span>
         </li>
         <li>
           <a href={`${base}chatbot/`}>Connect a chatbot</a>
-          <span> — any chatbot that speaks MCP, step by step</span>
+          <span>: any chatbot that speaks MCP, step by step</span>
         </li>
         <li>
           <a href={`${repo}/docs/DEPLOY.md`}>Deploy</a>
-          <span> — put the MCP server on the internet through your own Cloudflare account</span>
+          <span>: put the MCP server on the internet through your own Cloudflare account</span>
         </li>
       </ul>
     </section>

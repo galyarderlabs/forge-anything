@@ -6,13 +6,16 @@ up while every laptop is off; a Cloudflare tunnel from a personal machine
 would die with that machine, and Next.js is overkill for static content
 that needs a static-export workaround on GitHub Pages anyway.
 
-Design follows `../DESIGN.md`: warm cream surface, charcoal text, taupe
-material, fire amber as the only hot accent, serif titles, sans body, mono
-only for commands. The home page carries Fig 1, the Forge flow as a bench
-forge line, built with the `anatomy` skill. Its source is
-`src/figures/forge-flow/build.mjs`; the built figure is
-`public/figures/forge-flow.html`, embedded as a lazy iframe so its
-interaction stays isolated from the page.
+Design uses the GalyarderLabs system from galyarderlabs.com: off-white
+surface `#f7f5f1`, ink `#15161a`, teal accent `#0f766e`, IBM Plex Sans and
+Mono. Note the conflict: repo `../DESIGN.md` still describes the older cream
+and amber banner system. The operator ordered the GalyarderLabs system for
+this site and banned the yellow palette; `../DESIGN.md` needs his decision
+before anyone rewrites it. The home page carries 24 anatomy figures, Fig 1
+the interactive Forge flow plus one object per feature and sub-feature,
+built with the `anatomy` skill. Sources are `src/figures/`; built figures
+land in `public/figures/` and every one must pass the anatomy audit
+(`npm run figures`).
 
 ## Run it
 

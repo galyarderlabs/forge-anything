@@ -1,9 +1,8 @@
 ---
-interface Props { num: string; eyebrow: string; title: string; lede?: string; id?: string; }
-const { num, eyebrow, title, lede, id } = Astro.props;
+interface Props { title: string; lede?: string; id?: string; }
+const { title, lede, id } = Astro.props;
 ---
-<div class="section-head reveal">
-  <span class="num"><b>{num}</b> — {eyebrow}</span>
+<div class="section-head">
   <h2 id={id}>{title}</h2>
   {lede && <p class="section-lede">{lede}</p>}
 </div>
