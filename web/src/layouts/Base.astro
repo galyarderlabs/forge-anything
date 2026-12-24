@@ -32,13 +32,13 @@ const nav = [
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
-    <link rel="icon" href={`${base}assets/favicon.webp?v=fix12`} type="image/webp" />
+    <link rel="icon" href={`${base}assets/favicon.webp?v=fix13`} type="image/webp" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Forge Anything" />
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
-    <meta property="og:image" content={new URL(`${base}assets/banner.webp?v=fix12`, Astro.site)} />
+    <meta property="og:image" content={new URL(`${base}assets/banner.webp?v=fix13`, Astro.site)} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#f7f5f1" />
     <meta name="color-scheme" content="light" />
@@ -49,7 +49,7 @@ const nav = [
     <header class="site-header">
       <div class="nav-bar">
         <a class="brand" href={base} aria-label="Forge Anything home">
-          <img src={`${base}assets/logo.webp?v=fix12`} alt="" width="28" height="28" />
+          <img src={`${base}assets/logo.webp?v=fix13`} alt="" width="28" height="28" />
           <span>Forge Anything<i>.</i></span>
         </a>
         <nav class="site-nav" id="site-nav" aria-label="Main">
@@ -72,10 +72,14 @@ const nav = [
     </main>
     <footer class="site-footer">
       <div class="footer-card">
+        <picture class="footer-bg" aria-hidden="true">
+          <source media="(max-width: 640px)" srcset={`${base}assets/footer-smith-mobile.webp?v=fix13`} />
+          <img src={`${base}assets/footer-smith.webp?v=fix13`} alt="" width="1100" height="740" loading="lazy" decoding="async" />
+        </picture>
         <div class="footer-grid">
           <div class="footer-brand">
             <a class="brand" href={base} aria-label="Forge Anything home">
-              <img src={`${base}assets/logo.webp?v=fix12`} alt="" width="34" height="34" />
+              <img src={`${base}assets/logo.webp?v=fix13`} alt="" width="34" height="34" />
               <span>Forge Anything<i>.</i></span>
             </a>
             <p>The system around your AI agent. Intention to hopeback, proven at every stage.</p>
@@ -102,10 +106,7 @@ const nav = [
             <a href="https://galyarderlabs.com">Galyarder Labs</a>
           </nav>
         </div>
-        <figure class="footer-figure">
-          <img src={`${base}assets/footer-smith.webp?v=fix12`} alt="A stone smith sitting by a small anvil and a teal-flamed forge" width="1100" height="740" loading="lazy" decoding="async" />
-          <figcaption>intention &gt; goal &gt; shipped &gt; earned &gt; hopeback</figcaption>
-        </figure>
+        <p class="footer-flow">intention &gt; goal &gt; shipped &gt; earned &gt; hopeback</p>
         <div class="footer-base">
           <p>© 2026 <a href="https://galyarderlabs.com">Galyarder Labs</a></p>
           <p>Free software, <a href="https://github.com/galyarderlabs/forge-anything/blob/main/LICENSE">GPL-3.0-or-later</a></p>
