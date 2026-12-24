@@ -140,6 +140,13 @@ Structure rules, each paid for in the 24 Dec 2026 landing iteration:
   ships it; keep this system's skin.
 - Generated figures are card backgrounds, full-bleed inside the card,
   never a small band or thumbnail beside the text.
+- One species: a change to a kind of element applies to every
+  element of that kind, everywhere, in the same round. The accent
+  is one family: forge-fire amber across heading turns, kickers,
+  chips, rules, links, hovers, and tints; light amber on dark
+  surfaces. Teal survives only inside figures and generated
+  images, where it is the machine's fire. Changing the hero and
+  leaving its species unchanged is a defect.
 - Typography contrast is whole-sentence: the first statement plain
   sans ink, the turn ("Forge makes it ship.") serif italic in
   forge-fire amber #9a4a12, warm on the cream ground and visibly

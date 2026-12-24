@@ -1,6 +1,6 @@
 /* Forge Anything web. GalyarderLabs tokens from galyarderlabs.com:
    bg #f7f5f1, ink #15161a, body #2b2c31, muted #6d6b66,
-   rule #e3ded5, accent teal #0f766e, IBM Plex Sans + Mono.
+   rule #e3ded5, accent forge-fire amber #b45309, IBM Plex Sans + Mono.
    Figure plates are light, like the page (anatomy: light ships).
    Design-engineering rules applied: motion only where it answers
    why, transform/opacity only, hover gated, reduced motion drops
@@ -20,8 +20,8 @@
   --body: #2b2c31;
   --muted: #625f59;
   --rule: #ddd6ca;
-  --accent: #0f766e;
-  --accent-ink: #063f39;
+  --accent: #b45309;
+  --accent-ink: #9a4a12;
   --plate: #0b0b0b;
   --plate-card: #fbfbfa;
   --plate-text: #57575a;
@@ -56,7 +56,7 @@
   --radius-m: 16px;
   --radius-l: 24px;
   --radius-pill: 999px;
-  --accent-tint: #e3efec;
+  --accent-tint: #f4e8d7;
   --shadow-card: 0 1px 2px rgb(21 22 26 / 0.05), 0 12px 32px -12px rgb(21 22 26 / 0.18);
   --shadow-float: 0 2px 4px rgb(21 22 26 / 0.05), 0 32px 64px -24px rgb(21 22 26 / 0.28);
 }
@@ -175,7 +175,7 @@ code {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   flex: 1 1 auto; min-width: 0;
 }
-.install-cmd .prompt { color: #5eead4; font-family: var(--mono); font-weight: 600; flex: none; }
+.install-cmd .prompt { color: #f5b04c; font-family: var(--mono); font-weight: 600; flex: none; }
 .copy-btn {
   flex: none; font-family: var(--mono); font-size: var(--text-label); font-weight: 600;
   letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
@@ -571,7 +571,7 @@ main{position:relative;z-index:0}
 .footer-base{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-8);justify-content:space-between;border-top:1px solid rgb(247 245 241/.14);margin-top:var(--space-8);padding-top:var(--space-6)}
 .footer-base p{margin:0}
 .footer-base a{color:#e8e6df}
-@media (hover:hover) and (pointer:fine){.footer-grid nav a:hover{color:#5eead4}}
+@media (hover:hover) and (pointer:fine){.footer-grid nav a:hover{color:#f5b04c}}
 @media (max-width:820px){.footer-grid{grid-template-columns:1fr 1fr}.footer-brand{grid-column:1/-1}}
 @media (max-width:640px){
   .site-header{position:fixed;padding:10px 12px}
