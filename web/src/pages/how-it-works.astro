@@ -14,17 +14,16 @@ const departments = [
 
 <Base
   title="How it works"
-  description="How Forge Anything works: skills, agents, commands, departments, hooks, and the CLI, MCP, scaffold, and plugins that deliver them to any agent or chatbot, running one flow from Ideas to Give back."
+  description="How Forge Anything works: skills, agents, commands, departments, hooks, and the CLI, MCP, scaffold, and plugins that deliver them to any agent or chatbot, running one flow from intention to hopeback."
   current="how"
 >
   <div class="wrap">
     <div class="page-head">
-      <p class="eyebrow">How it works</p>
-      <h1>A system, not a collection.</h1>
+      <p class="label">How it works</p>
+      <h1>A goal in. Shipped work out.</h1>
       <p class="lede">
-        A goal goes in, in plain words, and shipped work comes out, work that
-        earns and gives back. This page explains the pieces and the flow,
-        start to finish.
+        A goal goes in, in plain words. Shipped work comes out, earns, and
+        gives back.
       </p>
       <p class="flow-line">intention &gt; goal &gt; shipped &gt; earned &gt; hopeback</p>
     </div>
@@ -33,69 +32,56 @@ const departments = [
       <h2 id="pieces">The pieces</h2>
       <ul class="pieces">
         <li class="piece">
-          <p class="role">How each job is done</p>
+          <p class="label">How each job is done</p>
           <h3>Skills</h3>
           <p>
-            One skill per job, a workflow with steps and exit criteria, grouped
-            by department. Each one carries the operating protocols and the
-            Forge Mark: no AI slop, flow ideas to give back, everything
-            evidence based, output as changes, report by work done. The method
-            lives in the skill, nowhere else.
+            One skill per job: steps, exit criteria, and the operating
+            protocols. The method lives in the skill, nowhere else.
           </p>
         </li>
         <li class="piece">
-          <p class="role">Who does it</p>
+          <p class="label">Who does it</p>
           <h3>Agents</h3>
           <p>
-            One agent per recurring job, a folder with three files:
-            <code>SOUL.md</code> is the judgment standard and the skills it
-            reads, <code>MEMORY.md</code> is what it remembers,
-            <code>README.md</code> is the summary. An agent reads the skills
-            named in its soul, never improvises a method a skill already
-            covers, and never grades its own work.
+            One agent per recurring job, three files:
+            <code>SOUL.md</code> for judgment, <code>MEMORY.md</code> for
+            memory, <code>README.md</code> for the summary. It never grades
+            its own work.
           </p>
         </li>
         <li class="piece">
-          <p class="role">When it starts</p>
+          <p class="label">When it starts</p>
           <h3>Commands</h3>
           <p>
-            Single markdown files. Some dispatch an agent, some run a skill,
-            some do both. Role commands speak to a lead agent; job commands
-            like <code>/ship</code>, <code>/review</code>, <code>/plan</code>,
-            <code>/tdd</code>, and <code>/video</code> start a piece of work.
-            The operator starts the work with one line instead of explaining
+            <code>/ship</code>, <code>/review</code>, <code>/plan</code>,
+            <code>/tdd</code>. One line starts the work instead of explaining
             it.
           </p>
         </li>
         <li class="piece">
-          <p class="role">Where the pieces live</p>
+          <p class="label">Where the pieces live</p>
           <h3>Departments</h3>
           <p>
-            Departments group related work and each has lead agents, so agents
-            know where work belongs and what proof it needs. A department is a
-            storage folder for skills, not a skill itself.
+            Related work grouped under lead agents, so every job has a home
+            and a proof standard.
           </p>
         </li>
         <li class="piece">
-          <p class="role">How the agent knows the system</p>
+          <p class="label">How the agent knows the system</p>
           <h3>Hooks and the bootstrap</h3>
           <p>
-            Hooks, one per harness, inject the bootstrap once per session: the
-            map that names the flow, the protocols, and the skills that serve
-            each stage. The agent reads the bootstrap, not the whole repo, and
-            the hook never fires per command.
+            One hook per harness injects the bootstrap map once per session.
+            The agent reads the map first.
           </p>
         </li>
         <li class="piece">
-          <p class="role">How the pieces reach the agent</p>
+          <p class="label">How the pieces reach the agent</p>
           <h3>CLI, MCP, scaffold, plugins</h3>
           <p>
-            The scaffold creates the project structure. Skills, agents, and
-            commands reach the agent through the MCP server, which reads them
-            in layers: the project first, then <code>~/.agents</code>, then
-            the copy built into the binary. Native plugins cover Claude Code,
-            OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and
-            Hermes. Install the MCP, not the skills.
+            The scaffold builds the project. The MCP serves skills, agents,
+            and commands in layers: project first, then
+            <code>~/.agents</code>, then the copy in the binary. Native
+            plugins cover the main harnesses.
           </p>
         </li>
       </ul>
@@ -104,9 +90,7 @@ const departments = [
     <section class="block" aria-labelledby="departments">
       <h2 id="departments">Seventeen departments</h2>
       <p class="section-lede">
-        The departments are how the work is organized. The scaffold creates
-        all seventeen in a new repo. Engineering is one of them, not the whole
-        point.
+        The scaffold creates all seventeen. Engineering is one of them.
       </p>
       <ul class="departments">
         {departments.map((name, i) => (
@@ -118,16 +102,15 @@ const departments = [
     <section class="block" aria-labelledby="flow">
       <h2 id="flow">The flow</h2>
       <p class="section-lede">
-        One flow, five stages: Ideas, Goal, Ship, Earn, Give back. The flow
-        closes at give back and the next cycle starts at Ideas. Plan, build,
-        verify are the inner goal-to-ship loop.
+        Five stages, one loop. Plan, build, verify run inside goal to
+        shipped.
       </p>
       <ol class="stages">
         <li>
           <span class="n">1</span>
           <div>
-            <h3>Ideas</h3>
-            <p>A spark becomes something worth building. The operator hands over a goal in plain words.</p>
+            <h3>Intention</h3>
+            <p>An idea worth keeping, handed over in plain words.</p>
           </div>
         </li>
         <li>
@@ -140,40 +123,34 @@ const departments = [
         <li>
           <span class="n">3</span>
           <div>
-            <h3>Ship</h3>
+            <h3>Shipped</h3>
             <p>
-              A command starts the work and dispatches an agent. The agent
-              reads the skills named in its soul and works the inner loop:
-              plan it, build it, check every claim against evidence, ship it.
-              Nothing ships unverified, and no claim counts without proof that
-              can be checked.
+              Plan it, build it, check every claim against evidence, ship
+              it. Nothing ships unverified.
             </p>
           </div>
         </li>
         <li>
           <span class="n">4</span>
           <div>
-            <h3>Earn</h3>
+            <h3>Earned</h3>
             <p>The shipped work is priced, sold, and collected.</p>
           </div>
         </li>
         <li>
           <span class="n">5</span>
           <div>
-            <h3>Give back</h3>
+            <h3>Hopeback</h3>
             <p>
-              What was earned returns, in whatever form fits (skills, content,
-              tools, time, money), so the next person has hope to start and
-              the next cycle starts at Ideas.
+              Part of what was earned returns as skills, tools, time, or
+              money. The next cycle starts there.
             </p>
           </div>
         </li>
       </ol>
       <div class="note">
-        Through the whole flow, output lands as changes: a commit, a PR, or
-        notes in the department, never a draft that stops halfway. The agent
-        reports by work done and updates its memory with what was decided and
-        what was learned.
+        Output lands as changes: a commit, a PR, department notes. Never a
+        draft that stops halfway.
       </div>
     </section>
 
@@ -188,19 +165,19 @@ crates/forge                  the CLI and the MCP server
       <ul class="doc-list">
         <li>
           <a href={`${repo}/WORKFLOW.md`}>Workflow</a>
-          <span> — the seven phases in full</span>
+          <span>: the seven phases in full</span>
         </li>
         <li>
           <a href={`${repo}/docs/end-to-end-example.md`}>End-to-end example</a>
-          <span> — one mission run start to finish, goal to release</span>
+          <span>: one mission run start to finish, goal to release</span>
         </li>
         <li>
           <a href={`${base}install/`}>Install</a>
-          <span> — get it running in a project and in your harness</span>
+          <span>: get it running in a project and in your harness</span>
         </li>
         <li>
           <a href={`${repo}/docs/commands.md`}>Commands</a>
-          <span> — every command, when to use it, and what it returns</span>
+          <span>: every command, when to use it, and what it returns</span>
         </li>
       </ul>
     </section>

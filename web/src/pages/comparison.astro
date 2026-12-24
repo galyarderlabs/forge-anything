@@ -6,30 +6,27 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
 
 <Base
   title="Comparison"
-  description="How Forge Anything compares with Superpowers, Agent Skills, and Matt Pocock's skills: the difference is kind, not size. A whole system for work and life, against three skill collections for engineering."
+  description="How Forge Anything compares with Superpowers, Agent Skills, and Matt Pocock's skills: Forge covers company and life; the three collections cover engineering."
   current="comparison"
 >
   <div class="wrap">
     <div class="page-head">
-      <p class="eyebrow">Comparison</p>
-      <h1>The difference is kind, not size.</h1>
+      <p class="label">Comparison</p>
+      <h1>Skill collections cover coding. Forge covers the work.</h1>
       <p class="lede">
-        Forge Anything is a whole system for AI agents: essential skills,
-        agents, commands, hooks, a CLI, and an MCP server, for work and life,
-        where the best standard is the default path, not an option. The three
-        skill collections people hear about most are shaped differently, and
-        all three are good. This is an honest map so you can pick the one that
-        fits how you work, or borrow across all four.
+        Forge is a system for work and life. Superpowers, Agent Skills, and
+        Matt Pocock's skills are engineering skill collections, and all three
+        are good. Pick what fits, or borrow across all four.
       </p>
     </div>
 
     <section class="block" aria-labelledby="glance">
       <h2 id="glance">At a glance</h2>
-      <div class="table-scroll">
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Comparison table">
         <table>
           <thead>
             <tr>
-              <th scope="col"></th>
+              <th scope="col"><span class="visually-hidden">Aspect</span></th>
               <th scope="col">Forge Anything</th>
               <th scope="col">Superpowers</th>
               <th scope="col">Agent Skills</th>
@@ -39,7 +36,7 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
           <tbody>
             <tr>
               <th scope="row">Core idea</th>
-              <td>A whole system for AI agents: essential skills, agents, commands, hooks, CLI, and MCP, for work and life</td>
+              <td>Skills, agents, commands, hooks, CLI, and MCP as one system, for work and life</td>
               <td>A complete software development methodology built on composable skills</td>
               <td>Encode the full senior-engineering lifecycle as skills</td>
               <td>One expert's Claude Code workflow, open-sourced and evolving</td>
@@ -53,7 +50,7 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
             </tr>
             <tr>
               <th scope="row">Workflow</th>
-              <td>Ideas, Goal, Ship, Earn, Give back; the build loop ends at distribution</td>
+              <td>Intention, goal, shipped, earned, hopeback; the loop ends at distribution</td>
               <td>A single disciplined loop: brainstorm, plan, execute, review</td>
               <td>Define, Plan, Build, Verify, Review, Ship</td>
               <td>A curated toolbox of focused, composable commands; grilling as the central primitive</td>
@@ -97,8 +94,8 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
         on the work in front of you.
       </div>
       <p class="section-lede">
-        The honest trade-offs on this side: the full repo is large and still
-        being curated down to essential only, and there is no in-repo
+        The trade-offs on this side: the full repo is large and still
+        being cut down to what earns its place, and there is no in-repo
         skill-behavior eval framework yet, so a skill regression is caught by
         the smoke test and CI, not by a catalog-wide eval. The full
         side-by-side, including install paths and quality measurement, is in
