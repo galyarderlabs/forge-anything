@@ -5,7 +5,7 @@ import '../styles/landing.css';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
-const fig = (name: string) => `${base}figures/${name}.svg?v=fix11`;
+const fig = (name: string) => `${base}figures/${name}.svg?v=fix12`;
 const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const slides = [
@@ -94,7 +94,7 @@ const groups = [
       </div>
       <div class="hero-stage" data-hero>
         <div class="flow-card" data-parallax="6">
-          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix11`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
+          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix12`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
           <ol class="stage-chips" aria-label="intention, goal, shipped, earned, hopeback">
             <li>intention</li><li>goal</li><li>shipped</li><li>earned</li><li>hopeback</li>
           </ol>
@@ -232,6 +232,9 @@ const groups = [
 
   <section class="cta" id="install" aria-label="Install Forge">
     <div class="cta-card" data-reveal>
+      <figure class="cta-image">
+        <img src={`${base}assets/cta-forge.webp?v=fix12`} alt="A stone smith forging a glowing teal ingot at an anvil while other stone figures work along the bench" width="1600" height="672" loading="lazy" decoding="async" />
+      </figure>
       <div class="cta-copy">
         <h2>Give your agent<br />the <em>system.</em></h2>
         <p>One command installs the system into every harness you run, or a plain chatbot through MCP. Proof at every stage.</p>
