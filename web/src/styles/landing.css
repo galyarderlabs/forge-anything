@@ -342,3 +342,110 @@ section.block { padding-inline: var(--gutter); }
   .hero { padding-top: 5.75rem; }
   .hero-proof span { max-width: none; }
 }
+
+/* Flow pass 24 Dec 2026 (operator critique): commands in the proof
+   strip sold a skill collection, so departments take that slot;
+   the five numbered white stage cards were AI slop under a flow
+   figure that already shows the same five stages; the wide
+   catalog cards (deploy, upgrade, memory, schedule) kept their
+   plate-left/text-right layout on phones, squeezing the plate to
+   46px and the text into a 65px column; the curl command wrapped
+   into a stack. Now: one connected flow rail, wide cards stack
+   like every other card below desktop, commands run one line and
+   scroll inside the box. */
+
+/* Stages: one rail, five nodes, no cards, no numbers. The dashed
+   return track under it closes the loop back to intention. */
+.flow-track { position: relative; }
+.stages {
+  position: relative; display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-6); list-style: none; margin: 0; padding: 0;
+}
+.stages::before {
+  content: ""; position: absolute; left: 8px; right: 8px; top: 7px; height: 2px;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 35%, var(--rule)));
+}
+.stages li {
+  position: relative; align-self: start; height: auto;
+  background: none; border: 0; border-radius: 0; box-shadow: none;
+  padding: 2.1rem 0 0;
+}
+.stages li::before {
+  content: ""; position: absolute; top: 0; left: 0;
+  width: 16px; height: 16px; border-radius: 50%; box-sizing: border-box;
+  background: var(--bg); border: 3px solid var(--accent);
+}
+.stages li:last-child::before { background: var(--accent); }
+.stages h3 { font-size: clamp(1.35rem, 2vw, 1.7rem); font-weight: 500; letter-spacing: -0.01em; margin: 0; }
+.stages p { margin: var(--space-2) 0 0; line-height: 1.55; max-width: 15rem; }
+.flow-return {
+  position: relative; margin: var(--space-12) 0 0; padding-top: var(--space-3);
+  font-family: var(--mono); font-size: 0.68rem; font-weight: 600;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent-ink);
+  text-align: right;
+}
+.flow-return::before {
+  content: ""; position: absolute; top: 0; left: 8px; right: 8px;
+  border-top: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.flow-return::after {
+  content: "\2190"; position: absolute; top: -0.78rem; left: 0;
+  font-size: 1.05rem; line-height: 1; color: var(--accent-ink);
+}
+@media (max-width: 900px) {
+  /* The rail turns vertical: one line down the left, nodes on it,
+     stage and definition beside each node. */
+  .stages { grid-template-columns: minmax(0, 1fr); gap: 0; padding-left: 2rem; }
+  .stages::before {
+    left: 7px; right: auto; top: 10px; bottom: 10px; width: 2px; height: auto;
+    background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 35%, var(--rule)));
+  }
+  .stages li { padding: 0 0 var(--space-6); }
+  .stages li:last-child { padding-bottom: 0; }
+  .stages li::before { left: -2rem; top: 5px; }
+  .stages h3 { font-size: 1.3rem; }
+  .stages p { max-width: 26rem; }
+  .flow-return { margin-left: 2rem; }
+}
+
+/* Wide catalog cards only run horizontal while they actually span
+   two desktop columns. Below that they are ordinary cards:
+   anatomy on top, text below, same as every other card. */
+@media (max-width: 1080px) {
+  .fig-grid[data-count="6"] > .fig-card:nth-child(n+5) {
+    display: flex; flex-direction: column; padding: var(--space-3);
+  }
+  .fig-grid[data-count="6"] > .fig-card:nth-child(n+5) h4 {
+    font-size: 1.05rem; margin: var(--space-4) var(--space-2) 0; align-self: stretch;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .fig-grid[data-count="6"] > .fig-card:nth-child(n+5) p {
+    font-size: 0.96rem; min-height: 3em; align-self: stretch;
+    margin: var(--space-1) var(--space-2) var(--space-2);
+  }
+}
+@media (max-width: 640px) {
+  .fig-grid[data-count="6"] > .fig-card:nth-child(n+5) p { font-size: 0.9rem; }
+  /* Departments stacks full-row here; its title/body keep the wide
+     grid's align-self unless reset, which pushed them right. */
+  .fig-grid[data-count="3"] > .fig-card:first-child h4,
+  .fig-grid[data-count="3"] > .fig-card:first-child p { align-self: stretch; }
+  .fig-grid[data-count="3"] > .fig-card:first-child h4 {
+    font-size: 1.05rem; margin: var(--space-4) var(--space-2) 0;
+  }
+  .fig-grid[data-count="3"] > .fig-card:first-child p {
+    font-size: 0.9rem; margin: var(--space-1) var(--space-2) var(--space-2);
+  }
+}
+
+/* Commands: one line, full text scrolls horizontally inside the
+   box, copy button stays pinned inside and tappable. */
+div.install-cmd > code {
+  white-space: nowrap; overflow-x: auto; overflow-y: hidden;
+  overflow-wrap: normal; word-break: normal; text-overflow: clip;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  padding-block: 0.4rem;
+}
+div.install-cmd > code::-webkit-scrollbar { display: none; }
+div.install-cmd > .copy-btn { flex: none; }
