@@ -6,7 +6,7 @@ import SectionHead from '../components/SectionHead.astro';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
-const fig = (name: string) => `${base}figures/${name}.svg`;
+const fig = (name: string) => `${base}figures/${name}.svg?v=light2`;
 const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const stages = [
@@ -81,7 +81,7 @@ const groups = [
       <p class="flow-line">intention <b>&gt;</b> goal <b>&gt;</b> shipped <b>&gt;</b> earned <b>&gt;</b> hopeback</p>
       <iframe
         class="flow-frame flow-hero"
-        src={`${base}figures/forge-flow.html`}
+        src={`${base}figures/forge-flow.html?v=light2`}
         title="Fig 1: The Forge flow as a bench forge line. Drag to scrub intention, goal, shipped, earned, hopeback."
         loading="eager"
       ></iframe>
