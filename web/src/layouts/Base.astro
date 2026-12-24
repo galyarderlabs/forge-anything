@@ -1,0 +1,77 @@
+---
+import '../styles/global.css';
+
+interface Props {
+  title: string;
+  description: string;
+  current?: string;
+}
+
+const { title, description, current } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const pageTitle = title === 'Forge Anything' ? title : `${title} — Forge Anything`;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+
+const nav = [
+  { href: `${base}`, label: 'Home', key: 'home' },
+  { href: `${base}how-it-works/`, label: 'How it works', key: 'how' },
+  { href: `${base}install/`, label: 'Install', key: 'install' },
+  { href: `${base}chatbot/`, label: 'Chatbot', key: 'chatbot' },
+  { href: `${base}comparison/`, label: 'Comparison', key: 'comparison' },
+  { href: 'https://github.com/galyarderlabs/forge-anything', label: 'GitHub', key: 'github' },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href={`${base}assets/favicon.webp`} type="image/webp" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={new URL(`${base}assets/logo.webp`, Astro.site)} />
+    <meta name="theme-color" content="#f0e2c9" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="brand" href={base}>
+          <img src={`${base}assets/logo.webp`} alt="" width="42" height="42" />
+          Forge Anything
+        </a>
+        <nav class="site-nav" aria-label="Main">
+          {nav.map((item) => (
+            <a href={item.href} aria-current={current === item.key ? 'page' : undefined}>
+              {item.label}
+            </a>
+          ))}
+        </nav>
+      </div>
+    </header>
+    <main id="main">
+      <slot />
+    </main>
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>
+          © 2026 Galyarder Labs. Forge Anything is free software under the
+          <a href="https://github.com/galyarderlabs/forge-anything/blob/main/LICENSE">GPL-3.0-or-later</a>.
+          Free, and always will be.
+        </p>
+        <nav aria-label="Footer">
+          <a href="https://github.com/galyarderlabs/forge-anything">Repo</a>
+          <a href="https://github.com/galyarderlabs/forge-anything/releases/latest">Releases</a>
+          <a href="https://github.com/galyarderlabs/forge-anything/blob/main/docs/QUICK_START.md">Quick start</a>
+          <a href="https://github.com/sponsors/galyarderlabs">Sponsor</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

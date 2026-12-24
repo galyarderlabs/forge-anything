@@ -1,0 +1,25 @@
+---
+import Base from '../layouts/Base.astro';
+
+const base = import.meta.env.BASE_URL;
+---
+
+<Base
+  title="Not found"
+  description="That page is not on the forge bench. Head back to the Forge Anything home page, the install steps, or how it works."
+>
+  <div class="wrap">
+    <div class="page-head">
+      <p class="eyebrow">404</p>
+      <h1>Not on the bench.</h1>
+      <p class="lede">
+        That page does not exist here. The work starts at the home page, the
+        install steps, or how it works.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href={base}>Home</a>
+        <a class="btn btn-ghost" href={`${base}install/`}>Install</a>
+      </div>
+    </div>
+  </div>
+</Base>
