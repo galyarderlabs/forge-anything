@@ -6,7 +6,7 @@ import SectionHead from '../components/SectionHead.astro';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
-const fig = (name: string) => `${base}figures/${name}.svg?v=light2`;
+const fig = (name: string) => `${base}figures/${name}.svg?v=ambi1`;
 const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const stages = [
@@ -71,20 +71,28 @@ const groups = [
 >
   <div class="wrap">
     <div class="hero">
-      <p class="label">Forge Anything</p>
+      <p class="eyebrow">Forge Anything · the system around your agent</p>
       <h1>Your agent stops at a draft. Forge makes it ship.</h1>
+      <p class="scene">
+        <span>A draft at midnight.</span>
+        <span>A repo nobody verified.</span>
+        <span>A launch with no price on it.</span>
+        <span><strong>Forge is there for all of it.</strong></span>
+      </p>
       <p class="lede">
         Skills define how each job is done, agents do it, commands start
         it. One install reaches your harness, or a plain chatbot through
         MCP. That is the foundation under every agent you run.
       </p>
       <p class="flow-line">intention <b>&gt;</b> goal <b>&gt;</b> shipped <b>&gt;</b> earned <b>&gt;</b> hopeback</p>
-      <iframe
-        class="flow-frame flow-hero"
-        src={`${base}figures/forge-flow.html?v=light2`}
-        title="Fig 1: The Forge flow as a bench forge line. Drag to scrub intention, goal, shipped, earned, hopeback."
-        loading="eager"
-      ></iframe>
+      <div class="flow-stage">
+        <iframe
+          class="flow-frame"
+          src={`${base}figures/forge-flow.html?v=ambi1`}
+          title="Fig 1: The Forge flow as a bench forge line. Drag to scrub intention, goal, shipped, earned, hopeback."
+          loading="eager"
+        ></iframe>
+      </div>
       <InstallCommand command={installCmd} />
       <div class="actions">
         <a class="btn btn-primary" href={`${base}install/`}>Install Forge</a>
@@ -96,6 +104,39 @@ const groups = [
         <span><strong>GPL-3.0</strong> free software</span>
       </div>
     </div>
+
+    <section class="block" aria-label="What Forge does">
+      <article class="chapter">
+        <div class="chapter-text">
+          <p class="label">The method</p>
+          <h3>Stop prompting. Start directing.</h3>
+          <p>You say what done means. Skills carry the method for each job, agents carry the judgment, commands start the work. The draft becomes a plan with exit criteria, and the agent stops improvising work that is already solved.</p>
+          <a class="more" href={`${repo}/.agents/skills`}>Browse the skills <span aria-hidden="true">→</span></a>
+        </div>
+        <FeatureFigure fig="Fig 2" title="Skills" src={fig('skills')} readout="16 drawers · 1 open"
+          alt="A card-catalog cabinet of skill drawers, one drawer open with its skill card standing lit" />
+      </article>
+      <article class="chapter flip">
+        <div class="chapter-text">
+          <p class="label">Delivery</p>
+          <h3>One install. Every agent you run.</h3>
+          <p>Claude Code, Codex, Cursor, OpenCode, or a plain chatbot with no plugin system at all. The whole system reaches it through one MCP server: the tools, the workflow, and the skills themselves.</p>
+          <a class="more" href={`${base}install/`}>Install Forge <span aria-hidden="true">→</span></a>
+        </div>
+        <FeatureFigure fig="Fig 7" title="MCP server" src={fig('mcp')} readout="6 ports"
+          alt="A manifold hub with pipes running out to port sockets on every side" />
+      </article>
+      <article class="chapter">
+        <div class="chapter-text">
+          <p class="label">Proof</p>
+          <h3>Done means proven.</h3>
+          <p>Tests before fixes. Evidence before completion. Public, financial, and production actions wait for your approval, and anything taken can be undone byte for byte. No claim counts without proof you can check.</p>
+          <a class="more" href={`${repo}/docs/end-to-end-example.md`}>See one mission run <span aria-hidden="true">→</span></a>
+        </div>
+        <FeatureFigure fig="Fig 24" title="Verify" src={fig('verify')} readout="1 gauge · pass lamp"
+          alt="A test rig with a dial gauge over the workpiece and a pass lamp lit" />
+      </article>
+    </section>
 
     <section class="block" aria-labelledby="flow">
       <SectionHead id="flow" title="Work that earns, then gives back."
