@@ -1,0 +1,9 @@
+---
+interface Props { command: string; }
+const { command } = Astro.props;
+---
+<div class="install-cmd">
+  <span class="prompt" aria-hidden="true">$</span>
+  <code>{command}</code>
+  <button class="copy-btn" type="button" data-copy={command} aria-live="polite">Copy</button>
+</div>

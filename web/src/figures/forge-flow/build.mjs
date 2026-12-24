@@ -42,7 +42,7 @@ const model = (t) => ({
   lid: smooth(0.44, 0.52, t),                                  // crate closes at shipped
   scale: smooth(0.66, 0.74, t),                                // beam settles at earned
   carrier: 132 - 264 * smooth(0.84, 0.98, t),                  // hopeback rides home
-  carrierOn: t > 0.83 && t < 0.995 ? 1 : 0,
+  carrierOn: t < 0.98 ? 1 : 0, // parked at hopeback from the start; only the reset hides it
   billetOn: t < 0.92 ? 1 : 0,
   earned: EARN * smooth(0.66, 0.76, t),
   hope: HOPE * smooth(0.84, 0.98, t),
@@ -50,7 +50,7 @@ const model = (t) => ({
     : t < 0.44 ? 'to shipped' : t < 0.56 ? 'shipped' : t < 0.66 ? 'to earned'
     : t < 0.78 ? 'earned' : t < 0.86 ? 'to hopeback' : t < 0.92 ? 'hopeback' : 'returning',
 });
-const T0 = 0.26; // static pose: press down on the billet at goal
+const T0 = 0.05; // static pose: intention dwell, carriage full in view, press raised
 
 // ---- world ----------------------------------------------------------------
 const W = 760, H = 520;
@@ -96,7 +96,7 @@ for (const y of [4, 32]) slab('rail', { x: -158, y: y - 3, w: 316, d: 6, r: 2 },
 for (let x = -150; x <= 150; x += 25) slab('sleeper', { x: x - 7, y: -2, w: 14, d: 40, r: 2 }, 20, 6, 'lo', 0.4);
 for (const x of [-162, 162]) {
   slab('endstop', { x: x - 5, y: 2, w: 10, d: 32, r: 3 }, 20, 26, 'mid');
-  cyl('endstop.bumper', x + (x < 0 ? 11 : -11), 18, 6, 34, 8, 'hi', 20);
+  cyl('endstop.bumper', x + (x < 0 ? 11 : -11), 18, 6, 27, 7, 'hi', 20); // frame-height buffer, clears the parked deck
 }
 
 // station marker discs on the base front edge + tick posts
@@ -113,8 +113,8 @@ slab('hopper.floor', hop, 20, 5, 'lo');
 slab('hopper.back', { x: hop.x, y: hop.y, w: 60, d: 5, r: 2 }, 25, 34, 'mid');
 slab('hopper.left', { x: hop.x, y: hop.y + 5, w: 5, d: 34, r: 2 }, 25, 34, 'mid');
 slab('hopper.right', { x: hop.x + 55, y: hop.y + 5, w: 5, d: 34, r: 2 }, 25, 34, 'mid');
-slab('hopper.front', { x: hop.x, y: hop.y + 39, w: 60, d: 5, r: 2 }, 25, 18, 'hi');
-for (const [x, y, r, z] of [[-148, -64, 9, 25], [-126, -60, 8, 25], [-137, -50, 7, 25], [-114, -68, 6, 25]])
+slab('hopper.front', { x: hop.x, y: hop.y + 39, w: 60, d: 5, r: 2 }, 25, 9, 'hi'); // low front wall: the raw chunks read over it
+for (const [x, y, r, z] of [[-147, -63, 10, 25], [-128, -58, 8, 25], [-138, -47, 7, 25], [-114, -66, 7, 25]])
   put('hopper.chunk', [x, y, z + r], K.solidSvg(G.sphereOf([x, y, z + r], r, P), { tone: 'hi' }),
     [A.ball([x, y, z + r], r, { name: 'hopper.chunk' })]);
 slab('hopper.chute', { x: -140, y: -34, w: 16, d: 32, r: 3 }, 30, 4, 'mid', 0.4);
@@ -137,8 +137,8 @@ const ramParts = [
 ];
 put('press.ram', [-66, 18, 105],
   `<g id="ram" transform="${K.translateAlong(P, [0, 0, -17 * model(T0).press])}">${ramParts.join('')}</g>`,
-  [A.cylinder(-66, 18, 9, 83.4, 28, { name: 'press.ram-rod' }),
-   A.slab({ x: -82, y: 4, w: 32, d: 28, r: 3 }, 71.4, 12, { name: 'press.ram-head' })]);
+  [A.cylinder(-66, 18, 9, 96, 28, { name: 'press.ram-rod' }),
+   A.slab({ x: -82, y: 4, w: 32, d: 28, r: 3 }, 84, 12, { name: 'press.ram-head' })]);
 
 // 3 shipped: gate arch + lamp, crate with lid on rollers in front
 for (const y of [-16, 50]) {
@@ -157,9 +157,20 @@ for (const dx of [-14, 14]) slab('crate.strap', { x: dx - 3, y: 88, w: 6, d: 3, 
 const lidParts = [
   K.solidSvg(K.slabOf({ x: -26, y: 55, w: 52, d: 35, r: 3 }, 56, 6, P, 4, 0.8), { tone: 'hi' }),
   K.solidSvg(K.cylinder(0, 72, 5, 62, 6, P, 20), { tone: 'mid' }),
+  // hinge barrels on the rear edge (y=55) + the pin through them; they ride with the lid
+  ...[[-25, 7], [-10, 20], [18, 7]].map(([x, w]) =>
+    K.solidSvg(K.slabOf({ x, y: 51, w, d: 6, r: 2 }, 57, 5, P, 4, 0.6), { tone: 'mid' })),
+  K.solidSvg(K.slabOf({ x: -25, y: 53, w: 50, d: 2.5, r: 1 }, 58.5, 2.5, P, 4, 0.4), { tone: 'lo' }),
 ];
 put('crate.lid', [0, 78, 69], `<g id="lid" transform="${K.translateAlong(P, [0, 6, 10])}">${lidParts.join('')}</g>`,
-  [A.slab({ x: -26, y: 61, w: 52, d: 35, r: 3 }, 66, 6, { name: 'crate.lid' })]);
+  [A.slab({ x: -26, y: 61, w: 52, d: 35, r: 3 }, 66, 6, { name: 'crate.lid' }),
+   ...[[-25, 7], [-10, 20], [18, 7]].map(([x, w]) => A.slab({ x, y: 57, w, d: 6, r: 2 }, 67, 5, { name: 'crate.lid-hinge' })),
+   A.slab({ x: -25, y: 59, w: 50, d: 2.5, r: 1 }, 68.5, 2.5, { name: 'crate.lid-pin' })]);
+// fixed half of the hinge: leaves on the crate rear face, knuckles interleaved with the lid's
+for (const dx of [-16, 12]) {
+  slab('crate.hinge-leaf', { x: dx, y: 54, w: 4, d: 3, r: 1 }, 42, 14, 'lo', 0.3);
+  slab('crate.hinge-knuckle', { x: dx - 1, y: 50, w: 6, d: 5, r: 2 }, 56, 5, 'mid', 0.5);
+}
 
 // 4 earned: balance scale behind the rail, pans, coin stack, weights
 cyl('scale.post', 66, -34, 6, 28, 88, 'mid', 24);
@@ -168,9 +179,9 @@ cyl('scale.pivot', 66, -34, 9, 116, 10, 'hi', 24);
 slab('scale.beam', { x: 24, y: -38, w: 84, d: 8, r: 3 }, 126, 6, 'hi', 0.5);
 const pan = (id, cx, load) => {
   const parts = [
-    K.lineSvg(K.segment([cx, -34, 124], [cx - 13, -34, 96], P), { tone: 'lo' }),
-    K.lineSvg(K.segment([cx, -34, 124], [cx + 13, -34, 96], P), { tone: 'lo' }),
-    K.lineSvg(K.segment([cx, -34, 124], [cx, -47, 96], P), { tone: 'lo' }),
+    K.lineSvg(K.segment([cx, -34, 124], [cx - 13, -34, 96], P), { tone: 'mid' }),
+    K.lineSvg(K.segment([cx, -34, 124], [cx + 13, -34, 96], P), { tone: 'mid' }),
+    K.lineSvg(K.segment([cx, -34, 124], [cx, -47, 96], P), { tone: 'mid' }),
     K.solidSvg(K.cylinder(cx, -34, 17, 90, 6, P, 36, 0.6), { tone: 'hi' }),
     ...load,
   ];
@@ -202,7 +213,7 @@ const carrierParts = [
   K.solidSvg(K.cylinder(140, -58, 5, 66, 5, P, 18), { tone: 'lo' }),
   K.solidSvg(K.slabOf({ x: 122, y: -65, w: 20, d: 14, r: 2 }, 76, 9, P, 4, 0.8), { tone: 'hi' }), // the returned ingot
 ];
-put('hopeback.carrier', [132, -58, 70], `<g id="carrier" opacity="0">${carrierParts.join('')}</g>`,
+put('hopeback.carrier', [132, -58, 70], `<g id="carrier" opacity="1">${carrierParts.join('')}</g>`,
   [A.slab({ x: 118, y: -70, w: 28, d: 24, r: 3 }, 71, 5, { name: 'hopeback.carrier-deck' }),
    A.slab({ x: 122, y: -65, w: 20, d: 14, r: 2 }, 76, 9, { name: 'hopeback.ingot' })]);
 
@@ -212,17 +223,31 @@ cyl('gauge.case', 128, 58, 24, 48, 9, 'hi', 44, 0.8);
 line('gauge.ticks', K.radialTicks(128, 58, 18, 11, 5, 57.3, [4, 7], P, Math.PI * 0.75, Math.PI * 1.5), 'mid');
 const needleC = K.iso([128, 58, 57.6], P);
 partCount++;
-lastItem.svg += `<g id="needle" transform="rotate(${-135 + 270 * T0} ${needleC[0]} ${needleC[1]})"><path class="iso-line" data-tone="lit" data-free="end" d="M${needleC[0]} ${needleC[1]} L${needleC[0] - 17} ${needleC[1] + 9}"/></g>` +
-  K.dotsSvg([needleC], { size: 2, tone: 'hi' });
+lastItem.svg += `<g id="needle" transform="rotate(${-135 + 270 * T0} ${needleC[0]} ${needleC[1]})"><path class="iso-line" data-tone="lit" data-free="end" d="M${needleC[0]} ${needleC[1]} L${needleC[0] - 19} ${needleC[1] + 10}"/></g>` +
+  K.dotsSvg([needleC], { size: 3.2, tone: 'hi' });
 // control knob (front left)
 cyl('control.stem', -108, 62, 5, 20, 14, 'lo', 16);
 cyl('control.knob', -108, 62, 14, 34, 10, 'hi', 32, 0.8);
 line('control.knob-knurl', K.knurl(-108, 62, 14, 34, 44, 20, P), 'lo');
 dots('control.knob-dot', K.pointsAt([[-108, 51, 44.4]], P), 2, 'hi');
 
+// tool tray (front right): finished ingots waiting, oil can for the press
+slab('tray.floor', { x: 78, y: 52, w: 34, d: 32, r: 3 }, 20, 4, 'lo', 0.5);
+slab('tray.rim-front', { x: 78, y: 81, w: 34, d: 3, r: 1 }, 24, 5, 'mid', 0.3);
+slab('tray.rim-back', { x: 78, y: 52, w: 34, d: 3, r: 1 }, 24, 5, 'mid', 0.3);
+slab('tray.rim-left', { x: 78, y: 55, w: 3, d: 26, r: 1 }, 24, 5, 'mid', 0.3);
+slab('tray.rim-right', { x: 109, y: 55, w: 3, d: 26, r: 1 }, 24, 5, 'mid', 0.3);
+slab('tray.ingot', { x: 84, y: 58, w: 15, d: 9, r: 2 }, 24, 5, 'hi', 0.6);
+slab('tray.ingot', { x: 84, y: 69, w: 15, d: 9, r: 2 }, 24, 5, 'hi', 0.6);
+slab('tray.ingot', { x: 84, y: 63.5, w: 15, d: 9, r: 2 }, 29, 5, 'hi', 0.6); // bridging the pair below
+cyl('oilcan.body', 104, 63, 5, 24, 10, 'mid', 24, 0.5);
+cyl('oilcan.neck', 104, 63, 2, 34, 5, 'hi', 16);
+put('oilcan.knob', [104, 63, 42], K.solidSvg(G.sphereOf([104, 63, 42], 2.8, P), { tone: 'hi' }),
+  [A.ball([104, 63, 42], 2.8, { name: 'oilcan.knob' })]);
+
 // carriage + billet (moving group, built at intention x=-132)
 const carriageParts = [
-  K.solidSvg(K.slabOf({ x: -160, y: 0, w: 56, d: 36, r: 4 }, 38, 7, P, 4, 0.8), { tone: 'mid' }),
+  K.solidSvg(K.slabOf({ x: -156, y: 0, w: 48, d: 36, r: 4 }, 38, 7, P, 4, 0.8), { tone: 'mid' }),
   ...[[-148, 4], [-116, 4], [-148, 32], [-116, 32]].map(([x, y]) =>
     K.solidSvg(K.cylinder(x, y, 7, 31, 7, P, 22), { tone: 'lo' })),
   K.solidSvg(K.slabOf({ x: -152, y: 8, w: 40, d: 20, r: 3 }, 45, 5, P, 4, 0.5), { tone: 'lo' }), // die bed
@@ -230,14 +255,14 @@ const carriageParts = [
     K.solidSvg(K.slabOf({ x: -146, y: 10, w: 28, d: 16, r: 3 }, 50, 15, P, 4, 1.2), { tone: 'hi', lit: true }) +
     K.lineSvg(K.planOutline({ x: -143, y: 13, w: 22, d: 10, r: 2 }, 65.3, P, 4), { tone: 'lit' }) +
   `</g>`,
-  K.solidSvg(K.cylinder(-104, 18, 6, 38, 16, P, 20), { tone: 'hi' }), // tow post
+  K.solidSvg(K.cylinder(-112, 18, 6, 38, 16, P, 20), { tone: 'hi' }), // tow post
 ];
-put('carriage', [-66, 18, 48], `<g id="carriage" transform="${K.translateAlong(P, [66, 0, 0])}">${carriageParts.join('')}</g>`,
-  [A.slab({ x: -94, y: 0, w: 56, d: 36, r: 4 }, 38, 7, { name: 'carriage.deck' }),
-   A.slab({ x: -86, y: 8, w: 40, d: 20, r: 3 }, 45, 5, { name: 'carriage.bed' }),
-   A.slab({ x: -80, y: 10, w: 28, d: 16, r: 3 }, 50, 15, { name: 'carriage.billet' }),
-   A.cylinder(-38, 18, 6, 38, 16, { name: 'carriage.tow' }),
-   ...[[-82, 4], [-50, 4], [-82, 32], [-50, 32]].map(([x, y]) => A.cylinder(x, y, 7, 31, 7, { name: 'carriage.wheel' }))]);
+put('carriage', [-132, 18, 48], `<g id="carriage" transform="${K.translateAlong(P, [0, 0, 0])}">${carriageParts.join('')}</g>`,
+  [A.slab({ x: -156, y: 0, w: 48, d: 36, r: 4 }, 38, 7, { name: 'carriage.deck' }),
+   A.slab({ x: -152, y: 8, w: 40, d: 20, r: 3 }, 45, 5, { name: 'carriage.bed' }),
+   A.slab({ x: -146, y: 10, w: 28, d: 16, r: 3 }, 50, 15, { name: 'carriage.billet' }),
+   A.cylinder(-112, 18, 6, 38, 16, { name: 'carriage.tow' }),
+   ...[[-148, 4], [-116, 4], [-148, 32], [-116, 32]].map(([x, y]) => A.cylinder(x, y, 7, 31, 7, { name: 'carriage.wheel' }))]);
 
 // ---- settle painter order + audit -----------------------------------------
 A.settle(R, P);
@@ -284,7 +309,7 @@ function draw() {
   el('panL').setAttribute('transform', translateAlong(P, [0, 0, 7 * sc]));
   const carrierX = 132 - 264 * smooth(0.84, 0.98, t);
   el('carrier').setAttribute('transform', translateAlong(P, [carrierX - 132, 0, 0]));
-  el('carrier').style.opacity = t < 0.995 ? smooth(0.70, 0.84, t) : 0;
+  el('carrier').style.opacity = 1 - smooth(0.98, 0.995, t); // parked in view; fades only for the cycle reset
   const ang = -135 + 270 * t;
   el('needle').setAttribute('transform', 'rotate(' + ang + ' ' + needleC[0] + ' ' + needleC[1] + ')');
   const earned = (cycle - 1) * EARN + EARN * smooth(0.66, 0.76, t);
@@ -343,7 +368,7 @@ const plate = (bodySvg) => K.plateHtml({
   fig: 'Fig 1',
   title: 'The Forge flow',
   hint: 'drag to run the line · arrows step the stages',
-  readout: 'goal · cycle 1 · earned 0.0 · given back 0.0',
+  readout: 'intention · cycle 1 · earned 0.0 · given back 0.0',
   keys: [
     { mark: 'lit', label: 'the workpiece' },
     { mark: 'raised', label: 'stations: intention, goal, shipped, earned' },
