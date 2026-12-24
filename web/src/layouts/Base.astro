@@ -46,7 +46,7 @@ const nav = [
   <body>
     <a class="skip" href="#main">Skip to content</a>
     <header class="site-header">
-      <div class="wrap">
+      <div class="nav-pill">
         <a class="brand" href={base} aria-label="Forge Anything home">
           <img src={`${base}assets/logo.webp`} alt="" width="30" height="30" />
           <span>Forge Anything<i>.</i></span>
@@ -65,19 +65,42 @@ const nav = [
       <slot />
     </main>
     <footer class="site-footer">
-      <div class="wrap">
-        <p>
-          © 2026 <a href="https://galyarderlabs.com">Galyarder Labs</a>. Forge Anything is free
-          software under the
-          <a href="https://github.com/galyarderlabs/forge-anything/blob/main/LICENSE">GPL-3.0-or-later</a>.
-        </p>
-        <nav aria-label="Footer">
-          <a href="https://github.com/galyarderlabs/forge-anything">Repo</a>
-          <a href="https://github.com/galyarderlabs/forge-anything/releases/latest">Releases</a>
-          <a href="https://github.com/galyarderlabs/forge-anything/blob/main/docs/QUICK_START.md">Quick start</a>
-          <a href="https://github.com/galyarderlabs/forge-anything/blob/main/docs/MCP.md">MCP</a>
-          <a href="https://github.com/sponsors/galyarderlabs">Sponsor</a>
-        </nav>
+      <div class="footer-card">
+        <div class="footer-grid">
+          <div class="footer-brand">
+            <a class="brand" href={base} aria-label="Forge Anything home">
+              <img src={`${base}assets/logo.webp`} alt="" width="34" height="34" />
+              <span>Forge Anything<i>.</i></span>
+            </a>
+            <p>The system around your AI agent. Intention to hopeback, proven at every stage.</p>
+          </div>
+          <nav aria-label="Product">
+            <h3>Product</h3>
+            <a href={`${base}how-it-works/`}>How it works</a>
+            <a href={`${base}install/`}>Install</a>
+            <a href={`${base}chatbot/`}>Chatbot</a>
+            <a href={`${base}comparison/`}>Comparison</a>
+          </nav>
+          <nav aria-label="Docs">
+            <h3>Docs</h3>
+            <a href="https://github.com/galyarderlabs/forge-anything/blob/main/docs/QUICK_START.md">Quick start</a>
+            <a href="https://github.com/galyarderlabs/forge-anything/blob/main/docs/MCP.md">MCP</a>
+            <a href="https://github.com/galyarderlabs/forge-anything/blob/main/docs/CLI.md">CLI</a>
+            <a href="https://github.com/galyarderlabs/forge-anything/blob/main/docs/commands.md">Commands</a>
+          </nav>
+          <nav aria-label="Project">
+            <h3>Project</h3>
+            <a href="https://github.com/galyarderlabs/forge-anything">GitHub</a>
+            <a href="https://github.com/galyarderlabs/forge-anything/releases/latest">Releases</a>
+            <a href="https://github.com/sponsors/galyarderlabs">Sponsor</a>
+            <a href="https://galyarderlabs.com">Galyarder Labs</a>
+          </nav>
+        </div>
+        <p class="footer-word" aria-hidden="true">FORGE ANYTHING</p>
+        <div class="footer-base">
+          <p>© 2026 <a href="https://galyarderlabs.com">Galyarder Labs</a></p>
+          <p>Free software, <a href="https://github.com/galyarderlabs/forge-anything/blob/main/LICENSE">GPL-3.0-or-later</a></p>
+        </div>
       </div>
     </footer>
     <script>

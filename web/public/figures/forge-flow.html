@@ -113,14 +113,14 @@ body{margin:0;background:var(--anatomy-page);color:var(--anatomy-text);font:14px
 .iso-page{width:min(820px,100% - 32px);margin:64px auto 96px}
 </style><style>
 :root{color-scheme:light}
+html,body{margin:0;background:#fbfbfa;overflow:hidden}
 .iso-plate-corners,.iso-legend{display:none}
-.iso-plate{padding:8px}
-@media (max-width:640px){
-  .iso-page{width:100%;margin:0}
-  .iso-figure{margin:0}
-  .iso-plate{padding:4px;box-shadow:none;overflow:hidden}
-  .iso-plate .iso-svg{width:100%;max-width:100%;margin-left:0}
-}
+.iso-page{width:100%;margin:0}
+.iso-figure{margin:0}
+.iso-plate{padding:0;box-shadow:none;overflow:hidden;background:#fbfbfa}
+/* The machine occupies the middle of its viewBox; scale into the empty
+   margins so it fills the hero frame instead of floating in white. */
+.iso-plate .iso-svg{width:100%;max-width:none;margin:0;transform:scale(1.32);transform-origin:50% 46%}
 </style></head><body class="iso" data-theme="light"><main class="iso-page"><figure class="iso-figure"><div class="iso-plate"><div class="iso-plate-corners" aria-hidden="true"><span class="iso-plate-corner" data-corner="fig"></span><span class="iso-plate-corner" data-corner="readout" data-readout></span></div><svg xmlns="http://www.w3.org/2000/svg" class="iso-svg iso" data-theme="light" viewBox="0 0 760 520" role="img" aria-label="A bench forge line explaining the Forge flow: a raw billet of intention rides a rail carriage through a press that shapes it to the goal, a gate that crates it shipped, a balance that weighs what it earned, and a return carrier that sends part of the earnings back to the hopper as hopeback feedstock for the next intention."><style>
 .iso{
   --anatomy-page:#0b0b0b;--anatomy-card:#131313;--anatomy-text:#a3a3a3;--anatomy-strong:#e6e6e6;--anatomy-muted:#6e6e6e;
