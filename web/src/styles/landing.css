@@ -609,5 +609,10 @@ div.install-cmd > .copy-btn { flex: none; }
       linear-gradient(180deg, rgb(247 245 241 / 0.93) 0%, rgb(247 245 241 / 0.72) 36%, rgb(227 239 236 / 0.2) 62%, rgb(247 245 241 / 0.5) 100%),
       linear-gradient(90deg, rgb(247 245 241 / 0.58), rgb(15 118 110 / 0.03));
   }
-  .cta-facts { align-self: end; padding-inline: var(--space-3); }
+  .cta-facts { align-self: end; padding: var(--space-4) var(--space-3); }
+  .cta-card { row-gap: var(--space-5); padding: 2rem 1.15rem 1.25rem; }
+  .cta h2 { font-size: 2rem; }
+  .cta-copy p { font-size: 1rem; }
+  .cta .actions { flex-direction: row; }
+  .cta .actions .btn { flex: 1; min-height: 48px; padding-inline: 0.5rem; }
 }
