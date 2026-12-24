@@ -380,8 +380,8 @@ const MOBILE_CSS = `<style>
 @media (max-width:640px){
   .iso-page{width:100%;margin:0}
   .iso-figure{margin:0}
-  .iso-plate{padding:46px 0 58px;box-shadow:none;overflow:hidden}
-  .iso-plate .iso-svg{width:120%;max-width:none;margin-left:-10%}
+  .iso-plate{padding:46px 10px 58px;box-shadow:none;overflow:hidden}
+  .iso-plate .iso-svg{width:100%;max-width:100%;margin-left:0}
   .iso-plate-corners{inset:16px 14px}
   .iso-plate-corner{font-size:11px}
   .iso-legend{padding:10px 14px 14px;font-size:13px}
