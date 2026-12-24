@@ -862,7 +862,7 @@ function animate(name, svg) {
 
 // ---- crop to content: the kit viewBox is 760x520 but the machine
 // occupies the middle, so uncropped figures float small in white.
-// Crop per figure to its drawn bounds, expanded to a fixed 4:3 so
+// Crop per figure to its drawn bounds, expanded to a fixed 6:5, the aspect the machines actually draw at so
 // every plate on the page shares one aspect and the object fills it.
 function cropToContent(svg) {
   const pts = [];
@@ -871,12 +871,12 @@ function cropToContent(svg) {
     for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
   }
   if (!pts.length) return svg;
-  const pad = 16;
+  const pad = 6;
   let minX = Math.min(...pts.map((p) => p[0])) - pad;
   let maxX = Math.max(...pts.map((p) => p[0])) + pad;
   let minY = Math.min(...pts.map((p) => p[1])) - pad;
   let maxY = Math.max(...pts.map((p) => p[1])) + pad;
-  const aspect = 4 / 3;
+  const aspect = 6 / 5;
   let w = maxX - minX, h = maxY - minY;
   if (w / h < aspect) { const nw = h * aspect; minX -= (nw - w) / 2; w = nw; }
   else { const nh = w / aspect; minY -= (nh - h) / 2; h = nh; }

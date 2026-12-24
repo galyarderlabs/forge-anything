@@ -376,12 +376,12 @@ const MOBILE_CSS = `<style>
 /* Transparent page: the hero card's tint shows through the isometric
    top corners instead of a white void. The svg fills the 3:2 frame
    height (meet), so the machine is never clipped. */
-html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+html,body{margin:0!important;height:100%!important;background:transparent!important;overflow:hidden!important}
 .iso-plate-corners,.iso-legend{display:none}
-.iso-page{width:100%;height:100%;margin:0}
-.iso-figure{margin:0;height:100%}
-.iso-plate{padding:0;height:100%;box-shadow:none;overflow:hidden;background:transparent}
-.iso-plate .iso-svg{width:100%;height:100%;max-width:none;margin:0;display:block}
+.iso-page{width:100%!important;height:100%!important;margin:0!important}
+.iso-figure{margin:0!important;height:100%!important}
+.iso-plate{padding:0!important;height:100%!important;box-shadow:none!important;overflow:hidden!important;background:transparent!important}
+.iso-plate .iso-svg{width:100%!important;height:100%!important;max-width:none!important;margin:0!important;display:block!important}
 </style>`;
 // Crop the plate svg to the machine's drawn bounds, expanded to 4:3 to
 // match the hero frame aspect. Moving parts stay inside the base plate,
@@ -393,7 +393,7 @@ const cropViewBox = (html) => {
     const nums = [...d[1].matchAll(/-?\d+\.?\d*/g)].map((m) => Number(m[0]));
     for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
   }
-  const pad = 14, aspect = 4 / 3;
+  const pad = 6, aspect = 4 / 3;
   let minX = Math.min(...pts.map((p) => p[0])) - pad;
   let maxX = Math.max(...pts.map((p) => p[0])) + pad;
   let minY = Math.min(...pts.map((p) => p[1])) - pad;
