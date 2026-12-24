@@ -4,6 +4,8 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.14] - 2026-12-24
+
 ### Fixed
 
 - **GNOME Wayland detection reads the live session, not inherited
