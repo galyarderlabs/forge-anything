@@ -5,7 +5,7 @@ import '../styles/landing.css';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
-const fig = (name: string) => `${base}figures/${name}.svg?v=fix9`;
+const fig = (name: string) => `${base}figures/${name}.svg?v=fix10`;
 const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const slides = [
@@ -56,7 +56,7 @@ const groups = [
 
 <Base
   title="Forge Anything"
-  description="Forge Anything is the system around an AI agent: skills, agents, and commands that take work from intention to shipped, earned, and given back."
+  description="Forge Anything is the system around an AI agent: skills, agents, and departments that take work from intention to shipped, earned, and given back."
   current="home"
 >
   <section class="hero">
@@ -65,7 +65,7 @@ const groups = [
       <div class="hero-copy">
         <p class="hero-kicker" data-hero>The system around your AI agent</p>
         <h1 data-hero>Your agent stops at a draft. Forge makes it <em>ship.</em></h1>
-        <p class="lede" data-hero>Skills define how each job is done, agents do it, commands start it. One install reaches your harness, or a plain chatbot through MCP.</p>
+        <p class="lede" data-hero>Skills define how each job is done, agents do it, departments own the outcome. One install reaches your harness, or a plain chatbot through MCP.</p>
         <div class="actions" data-hero>
           <a class="btn btn-primary" href="#install">Install Forge</a>
           <a class="btn btn-ghost" href={`${repo}/docs/end-to-end-example.md`}>See one mission run</a>
@@ -73,12 +73,12 @@ const groups = [
         <ul class="hero-proof" data-hero>
           <li><strong>186</strong><span>skills, method + exit rules</span></li>
           <li><strong>54</strong><span>agents, soul + memory</span></li>
-          <li><strong>30</strong><span>commands, same everywhere</span></li>
+          <li><strong>17</strong><span>departments at work</span></li>
         </ul>
       </div>
       <div class="hero-stage" data-hero>
         <div class="flow-card" data-parallax="6">
-          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix9`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
+          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix10`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
           <ol class="stage-chips" aria-label="intention, goal, shipped, earned, hopeback">
             <li>intention</li><li>goal</li><li>shipped</li><li>earned</li><li>hopeback</li>
           </ol>
@@ -126,11 +126,14 @@ const groups = [
       <h2 id="flow">Work that earns,<br />then gives <em>back.</em></h2>
       <p>One flow runs a product, a company, or a life. Earning is a stage, not an afterthought, and part of it always returns.</p>
     </div>
-    <ol class="stages">
-      {stages.map(([name, body], i) => (
-        <li data-reveal><span class="n">0{i + 1}</span><h3>{name}</h3><p>{body}</p></li>
-      ))}
-    </ol>
+    <div class="flow-track">
+      <ol class="stages">
+        {stages.map(([name, body]) => (
+          <li data-reveal><h3>{name}</h3><p>{body}</p></li>
+        ))}
+      </ol>
+      <p class="flow-return" aria-hidden="true"><span>returns to intention</span></p>
+    </div>
   </section>
 
   <section class="wrap block" aria-labelledby="catalog">

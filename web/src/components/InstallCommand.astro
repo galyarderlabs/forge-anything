@@ -1,24 +1,16 @@
 ---
 interface Props { command: string; }
 const { command } = Astro.props;
-// Break opportunities only after slashes and before the pipe, so the
-// command wraps at path boundaries and never mid-word. Hyphens stay
-// plain ASCII: the non-breaking hyphen entity rendered as a dot in
-// the operator's phone font (forge.anything, curl .fsSL). The one
-// token that must not split at its hyphen, forge-anything, is held
-// together with a nowrap span instead.
+// One line, always: the full command scrolls horizontally inside
+// the box instead of wrapping into a stack. No break hints, no
+// forced line breaks, hyphens stay plain ASCII (the non-breaking
+// hyphen entity rendered as a dot in the operator's phone font).
 const display = command
-  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  .replace(/\//g, '/<wbr />')
-  .replace(' galyarderlabs/', ' <wbr />galyarderlabs/')
-  .replace(/forge-anything/g, '<span class="cmd-nowrap">forge-anything</span>')
-  .replace(/ \| /g, '&nbsp;| ')
-  .replace('raw.githubusercontent.com/', 'raw.githubusercontent.com/<br /><span class="cmd-cont">')
-  .replace(/^(.*<span class="cmd-cont">.*)$/, '$1</span>');
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 ---
 <div class="install-cmd">
   <span class="prompt" aria-hidden="true">$</span>
-  <code set:html={display}></code>
+  <code tabindex="0" set:html={display}></code>
   <button class="copy-btn" type="button" data-copy={command}>Copy</button>
   <span class="visually-hidden" role="status" data-copy-status></span>
 </div>
