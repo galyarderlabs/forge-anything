@@ -60,7 +60,7 @@
   color: var(--muted); line-height: 1.45; white-space: nowrap;
 }
 
-.hero-stage { position: relative; padding: 1.2rem 1.4rem 2.4rem; }
+.hero-stage { position: relative; padding: 0.4rem 0.2rem 1.2rem; }
 .flow-card {
   position: relative; z-index: 2; border-radius: 28px; overflow: hidden;
   border: 1px solid var(--plate-line);
@@ -82,19 +82,13 @@
   letter-spacing: 0.02em; color: var(--ink); text-align: center; white-space: nowrap;
   background: rgb(247 245 241 / 0.85); border: 1px solid var(--rule);
   border-radius: var(--radius-pill); padding: 0.32rem 0.2rem; min-width: 0;
+  transition: background-color 350ms ease, color 350ms ease;
 }
-.float-card {
-  position: absolute; z-index: 3; width: clamp(150px, 24%, 230px);
-  border-radius: 18px; overflow: hidden; border: 1px solid var(--plate-line);
-  background: var(--plate-card); box-shadow: 0 28px 56px -20px rgb(21 22 26 / 0.42);
-  will-change: transform;
+.stage-chips li.is-active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.flow-caption {
+  margin: 0; padding: 0 1rem 1rem; background: var(--plate-card);
+  font-size: 0.85rem; line-height: 1.5; color: var(--muted); text-align: center;
 }
-.float-card img { display: block; width: 100%; height: auto; }
-.float-a { top: 0; right: 0; transform: rotate(4deg); }
-.float-card figcaption { font-family: var(--mono); font-size: 0.7rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); background: var(--surface); padding: 0.5rem 0.8rem; border-top: 1px solid var(--plate-line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Bottom edge sits above the stage-chips row (chips top is ~6.1rem
-   from the stage bottom), so intention is never covered. */
-.float-b { bottom: 7.4rem; left: 0; transform: rotate(-4deg); }
 
 .hero .harness-strip { position: relative; margin-top: var(--space-4); background: color-mix(in srgb, var(--surface) 55%, transparent); }
 
@@ -249,7 +243,6 @@ section.block { padding-top: clamp(3.25rem, 5.5vw, 4.5rem); }
 @media (max-width: 640px) {
   .hero { padding-top: 9.5rem; }
   .hero h1 { font-size: clamp(2.5rem, 11.5vw, 3.2rem); }
-  .float-card { width: 34%; }
   .float-a { top: -0.4rem; right: -0.2rem; }
   /* Chips wrap to two rows on phones; keep the card above both. */
   .float-b { bottom: 9.6rem; left: -0.2rem; }
@@ -271,7 +264,7 @@ section.block { padding-top: clamp(3.25rem, 5.5vw, 4.5rem); }
   .actions .btn { width: auto; flex: 1 1 auto; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .float-card, .flow-card { transform: none; }
+  .flow-card { transform: none; }
 }
 
 /* Mobile 390px verified pass (headless Chromium, 390x844, dsf 2).

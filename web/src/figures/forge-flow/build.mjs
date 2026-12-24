@@ -317,6 +317,13 @@ function draw() {
   const earned = (cycle - 1) * EARN + EARN * smooth(0.66, 0.76, t);
   const hope = (cycle - 1) * HOPE + HOPE * smooth(0.84, 0.98, t);
   if (readout) readout.textContent = '';
+  // Tell the parent page which station the billet is at, so its stage
+  // chips light in sync with the machine instead of on their own timer.
+  const idx = t < 0.15 ? 0 : t < 0.38 ? 1 : t < 0.60 ? 2 : t < 0.82 ? 3 : 4;
+  if (idx !== draw.lastStage) {
+    draw.lastStage = idx;
+    if (window.parent !== window) window.parent.postMessage({ forgeStage: idx }, '*');
+  }
 }
 function tick(now) {
   const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60;

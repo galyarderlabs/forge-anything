@@ -94,13 +94,12 @@ const groups = [
       </div>
       <div class="hero-stage" data-hero>
         <div class="flow-card" data-parallax="6">
-          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix22`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
+          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix23`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
           <ol class="stage-chips" aria-label="intention, goal, shipped, earned, hopeback">
             <li>intention</li><li>goal</li><li>shipped</li><li>earned</li><li>hopeback</li>
           </ol>
+          <p class="flow-caption">One billet rides the line: shaped at the press, crated at the gate, weighed at the balance, part of it carried back to the hopper.</p>
         </div>
-        <figure class="float-card float-a" data-parallax="18"><img src={fig('skills')} alt="" width="640" height="480" loading="eager" /><figcaption>Skills</figcaption></figure>
-        <figure class="float-card float-b" data-parallax="26"><img src={fig('verify')} alt="" width="640" height="480" loading="eager" /><figcaption>Verify</figcaption></figure>
       </div>
     </div>
     <div class="harness-strip" aria-label="Works with Claude Code, Codex, Cursor, OpenCode, Copilot CLI, Hermes, Antigravity, OMP, and any chatbot through MCP">
@@ -296,11 +295,13 @@ const groups = [
         onEnter: (els) => gsap.to(els, { opacity: 1, y: 0, filter: 'blur(0px)', duration: 0.95, stagger: 0.08, ease: 'power3.out', overwrite: true, clearProps: 'filter' }),
       });
 
-      const chips = gsap.utils.toArray('.stage-chips li');
-      const chipTl = gsap.timeline({ repeat: -1 });
-      chips.forEach((chip) => {
-        chipTl.to(chip as Element, { backgroundColor: '#0f766e', color: '#ffffff', duration: 0.35, ease: 'power2.out' })
-              .to(chip as Element, { backgroundColor: 'rgba(247,245,241,0.85)', color: '#15161a', duration: 0.5, ease: 'power2.in' }, '+=1.35');
+      // Chips light from the machine itself: the figure reports the
+      // station its billet is at, so chip and station never drift.
+      const chips = [...document.querySelectorAll('.stage-chips li')];
+      addEventListener('message', (e) => {
+        const idx = (e.data as { forgeStage?: number })?.forgeStage;
+        if (typeof idx !== 'number') return;
+        chips.forEach((chip, i) => chip.classList.toggle('is-active', i === idx));
       });
     }
 
