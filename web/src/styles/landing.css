@@ -565,14 +565,49 @@ div.install-cmd > .copy-btn { flex: none; }
 
 .open-source .head-row .section-kicker { justify-self: start; margin-right: auto; }
 
-/* CTA carries a real generated image (stone smith at the anvil),
-   not an anatomy figure: full-width band at the top of the card. */
-.cta-image { margin: 0; width: 100%; }
-.cta-image img {
-  display: block; width: 100%; height: auto; aspect-ratio: 21 / 9;
-  object-fit: cover; object-position: 72% 62%;
-  border-radius: 24px; border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--rule));
+/* CTA image is the card background itself, full-bleed behind the
+   copy, command, buttons, and facts, like the GBots CTA card.
+   The cream/teal wash is strongest where the text sits and lets
+   the smith, anvil, and teal forge show through on the right. */
+.cta-card {
+  position: relative; isolation: isolate; overflow: hidden;
+  min-height: clamp(40rem, 58vw, 48rem);
+  align-content: center;
+  padding: clamp(3rem, 6vw, 5rem) clamp(1.25rem, 5vw, 4rem) clamp(2rem, 4vw, 3rem);
+  background: var(--accent-tint);
+}
+.cta-bg {
+  position: absolute; inset: 0; z-index: 0;
+  width: 100%; height: 100%; max-width: none;
+}
+.cta-bg img {
+  display: block; width: 100%; height: 100%; max-width: none;
+  object-fit: cover; object-position: 76% 68%;
+}
+.cta-card::before {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background:
+    linear-gradient(90deg, rgb(247 245 241 / 0.88) 0%, rgb(247 245 241 / 0.64) 42%, rgb(227 239 236 / 0.2) 72%, rgb(15 118 110 / 0.05) 100%),
+    linear-gradient(180deg, rgb(247 245 241 / 0.44), rgb(247 245 241 / 0.08) 48%, rgb(247 245 241 / 0.4));
+}
+.cta-card > :not(.cta-bg) { position: relative; z-index: 2; }
+.cta-copy, .cta-action { text-shadow: 0 1px 18px rgb(247 245 241 / 0.9); }
+.cta-facts {
+  background: rgb(247 245 241 / 0.54);
+  border: 1px solid rgb(247 245 241 / 0.72);
+  border-radius: 20px; padding: var(--space-6) var(--space-4);
+  backdrop-filter: blur(10px) saturate(1.05);
 }
 @media (max-width: 640px) {
-  .cta-image img { aspect-ratio: 16 / 11; object-position: 78% 68%; border-radius: 18px; }
+  .cta-card {
+    min-height: 56rem; align-content: start; grid-template-rows: auto auto 1fr;
+    padding: 3rem 1.15rem 1.5rem;
+  }
+  .cta-bg img { object-position: 50% 78%; }
+  .cta-card::before {
+    background:
+      linear-gradient(180deg, rgb(247 245 241 / 0.93) 0%, rgb(247 245 241 / 0.72) 36%, rgb(227 239 236 / 0.2) 62%, rgb(247 245 241 / 0.5) 100%),
+      linear-gradient(90deg, rgb(247 245 241 / 0.58), rgb(15 118 110 / 0.03));
+  }
+  .cta-facts { align-self: end; padding-inline: var(--space-3); }
 }
