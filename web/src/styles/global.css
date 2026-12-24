@@ -731,3 +731,15 @@ main{position:relative;z-index:0}
   background: rgb(247 245 241 / 0.18); border-radius: var(--radius-pill);
   padding: 0.08rem 0.5rem; font-size: 0.85em; font-variant-numeric: tabular-nums;
 }
+.lang-toggle {
+  min-width: 44px; min-height: 44px; padding: 0 0.6rem;
+  border: 1px solid var(--rule); border-radius: var(--radius-pill);
+  background: var(--surface); color: var(--ink);
+  font-family: var(--mono); font-size: 0.8rem; font-weight: 600; cursor: pointer;
+}
+@media (max-width: 640px) {
+  .brand span { font-size: 0.68rem; letter-spacing: 0.05em; }
+  .nav-actions { gap: 0.35rem; }
+  .nav-actions .nav-star { padding: 0 0.8rem; }
+  .lang-toggle { min-width: 40px; padding: 0 0.4rem; }
+}
