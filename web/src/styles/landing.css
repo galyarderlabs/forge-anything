@@ -273,3 +273,46 @@ section.block { padding-top: clamp(3.25rem, 5.5vw, 4.5rem); }
 @media (prefers-reduced-motion: reduce) {
   .float-card, .flow-card { transform: none; }
 }
+
+/* Mobile 390px verified pass (headless Chromium, 390x844, dsf 2).
+   Defects found on device width, not desktop: section.block's
+   padding shorthand in global.css zeroed the gutter, so heads and
+   cards sat flush on the screen edge; the showcase tab row scrolled
+   sideways with the next tab's title clipped; the SKILLS float card
+   covered the FREE SOFTWARE stat label; command boxes wrapped to
+   five lines and the copy button overlapped the npx command. */
+section.block { padding-inline: var(--gutter); }
+@media (max-width: 640px) {
+  .hero { padding-top: 8.75rem; }
+  /* Tabs become a 2x2 grid: every chapter visible, nothing clipped. */
+  .showcase-list { display: grid; grid-template-columns: 1fr 1fr; overflow: visible; gap: 0.4rem; }
+  .showcase-tab { flex: none; min-width: 0; padding: 0.65rem 0.8rem; }
+  .tab-title { font-size: 0.95rem; }
+  /* Float cards clear the proof strip above and the chips below. */
+  .hero-stage { margin-top: var(--space-6); }
+  .float-a { top: 0.9rem; }
+  /* Command: smaller mono, copy button never overlaps the text. */
+  .install-cmd { padding: 8px 8px 8px 14px; gap: 0.6rem; }
+  .install-cmd code { font-size: 0.72rem; line-height: 1.5; overflow-wrap: anywhere; }
+  .install-cmd .cmd-cont { padding-left: 0.9rem; }
+  .copy-btn { padding-inline: 0.85rem; flex: none; }
+  /* Chips and stat labels were 9.9px / 10.2px on device. */
+  .stage-chips li { font-size: 0.68rem; }
+  .hero-proof span { font-size: 0.7rem; }
+  .hero-proof { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hero-proof strong { font-size: 1.25rem; }
+  /* Text links are tap targets too. */
+  .panel-text .more, .split .more, .split-card .more {
+    display: inline-flex; align-items: center; min-height: 44px; padding-block: 0.5rem;
+  }
+}
+@media (max-width: 640px) {
+  /* Stat labels wrap inside their column instead of colliding;
+     chips keep their text inside the pill. */
+  .hero-proof span { white-space: normal; font-size: 0.66rem; }
+  .stage-chips li { font-size: 0.64rem; letter-spacing: 0; }
+}
+@media (max-width: 640px) {
+  .install-cmd code { overflow: hidden; overflow-wrap: anywhere !important; }
+}
+.install-cmd .cmd-nowrap { white-space: nowrap; }
