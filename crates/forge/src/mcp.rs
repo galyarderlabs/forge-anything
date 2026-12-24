@@ -4718,10 +4718,17 @@ impl Server {
                 for _ in 0..3 {
                     let _ = session.call("set_agent_cursor_enabled", &args, timeout);
                     match session.call("get_agent_cursor_state", &state_args, timeout) {
+                        // Driver 0.84 state has no "visible" field:
+                        // "enabled" is the cursor config (true even
+                        // right after a successful disable, proven
+                        // live), and a hidden overlay reports
+                        // position null. Accept either signal.
                         Ok(state)
                             if !state.is_error
                                 && (state.text.contains("\"visible\":false")
-                                    || state.text.contains("\"visible\": false")) =>
+                                    || state.text.contains("\"visible\": false")
+                                    || state.text.contains("\"position\":null")
+                                    || state.text.contains("\"position\": null")) =>
                         {
                             hidden = true;
                             break;
