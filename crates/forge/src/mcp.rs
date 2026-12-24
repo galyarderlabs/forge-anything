@@ -4351,8 +4351,42 @@ impl Server {
         // fullscreen overlay hides the GNOME panel/dock for the
         // whole run. Inject our label into start/end when the
         // caller omitted it, and remember it for cleanup.
-        if matches!(tool.as_str(), "start_session" | "end_session")
-            && arguments.get("session").and_then(Json::as_str).is_none()
+        if tool == "start_session" {
+            if let Some(label) = arguments
+                .get("session")
+                .and_then(Json::as_str)
+                .filter(|l| !l.is_empty())
+            {
+                if let Ok(mut locked) = self.state.lock() {
+                    locked.computer_label = Some(label.to_string());
+                }
+            }
+        }
+        if matches!(
+            tool.as_str(),
+            "start_session"
+                | "end_session"
+                | "click"
+                | "double_click"
+                | "type_text"
+                | "press_key"
+                | "hotkey"
+                | "scroll"
+                | "drag"
+                | "move_cursor"
+                | "mouse_button_down"
+                | "mouse_button_up"
+                | "mouse_drag"
+                | "get_window_state"
+                | "get_cursor_position"
+                | "get_screen_size"
+                | "get_agent_cursor_state"
+                | "set_agent_cursor_enabled"
+                | "bring_to_front"
+        ) && arguments
+            .get("session")
+            .and_then(Json::as_str)
+            .is_none_or(|l| l.is_empty())
         {
             let stored = self
                 .state
@@ -4370,12 +4404,37 @@ impl Server {
                 )
             });
             if let Json::Obj(pairs) = &mut arguments {
+                pairs.retain(|(k, _)| k != "session");
                 pairs.push(("session".to_string(), Json::Str(label.clone())));
             }
             if tool == "start_session" {
                 if let Ok(mut locked) = self.state.lock() {
                     locked.computer_label = Some(label);
                 }
+            }
+        }
+        // GNOME Wayland: background delivery is broken in practice
+        // (type_text times out on uinput; an element click loads a
+        // BitChord suggestion but Play never starts, Enter needed).
+        // The session already holds the operator-approved portal
+        // grant, so input tools go foreground unless the caller
+        // explicitly asked for something else that is not background.
+        if crate::desktop::portal_applies()
+            && matches!(
+                tool.as_str(),
+                "click" | "type_text" | "press_key" | "hotkey"
+            )
+            && matches!(
+                arguments.get("delivery_mode").and_then(Json::as_str),
+                None | Some("background")
+            )
+        {
+            if let Json::Obj(pairs) = &mut arguments {
+                pairs.retain(|(k, _)| k != "delivery_mode");
+                pairs.push((
+                    "delivery_mode".to_string(),
+                    Json::Str("foreground".to_string()),
+                ));
             }
         }
         let allow_capture = matches!(args.get("allow_capture"), Some(Json::Bool(true)));
@@ -4505,7 +4564,9 @@ impl Server {
                 drop(session);
                 if let Ok(mut locked) = self.state.lock() {
                     locked.computer = None;
+                    locked.computer_label = None;
                 }
+                stop_cua_daemon(&driver);
                 return Err(format!("computer-call: {e}"));
             }
         };
@@ -4658,8 +4719,9 @@ impl Server {
                     let _ = session.call("set_agent_cursor_enabled", &args, timeout);
                     match session.call("get_agent_cursor_state", &state_args, timeout) {
                         Ok(state)
-                            if !state.text.contains("\"visible\":true")
-                                && !state.text.contains("\"visible\": true") =>
+                            if !state.is_error
+                                && (state.text.contains("\"visible\":false")
+                                    || state.text.contains("\"visible\": false")) =>
                         {
                             hidden = true;
                             break;
@@ -7672,9 +7734,7 @@ fn colab_client_config() -> String {
 /// True on a Linux Wayland session, where screen capture goes
 /// through the xdg-desktop-portal screencast path.
 fn is_wayland_session() -> bool {
-    cfg!(target_os = "linux")
-        && (std::env::var_os("WAYLAND_DISPLAY").is_some()
-            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland"))
+    cfg!(target_os = "linux") && crate::desktop::wayland_session()
 }
 
 /// Environment for the cua-driver child: (set, remove). On
@@ -7694,7 +7754,16 @@ fn computer_driver_env(
     }
     let mut env: Vec<(String, String)> = fresh
         .into_iter()
-        .filter(|(k, _)| k == "WAYLAND_DISPLAY")
+        .filter(|(k, _)| {
+            matches!(
+                k.as_str(),
+                "WAYLAND_DISPLAY"
+                    | "XDG_RUNTIME_DIR"
+                    | "DBUS_SESSION_BUS_ADDRESS"
+                    | "XDG_CURRENT_DESKTOP"
+                    | "XDG_SESSION_TYPE"
+            )
+        })
         .collect();
     env.push(("CUA_DRIVER_RS_ENABLE_WAYLAND".to_string(), "1".to_string()));
     (env, vec!["DISPLAY", "XAUTHORITY"])
@@ -7867,6 +7936,7 @@ fn gnome_keyboard_refusal(tool: &str, error: &str) -> bool {
         && (error.contains("trusted Wayland")
             || error.contains("foreground_unavailable")
             || error.contains("background_unavailable")
+            || error.contains("uinput")
             || error.contains("EditableText"))
 }
 
@@ -7896,7 +7966,12 @@ fn gnome_keyboard_fallback(
                 .filter(|(k, _)| {
                     !matches!(
                         k.as_str(),
-                        "pid" | "window_id" | "element_token" | "target" | "scope"
+                        "pid"
+                            | "window_id"
+                            | "element_token"
+                            | "target"
+                            | "scope"
+                            | "delivery_mode"
                     )
                 })
                 .cloned()
@@ -7904,6 +7979,10 @@ fn gnome_keyboard_fallback(
             _ => return None,
         };
         pairs.push(("scope".to_string(), Json::Str("desktop".to_string())));
+        pairs.push((
+            "delivery_mode".to_string(),
+            Json::Str("foreground".to_string()),
+        ));
         let call = session.call(tool, &Json::Obj(pairs), timeout).ok()?;
         (!call.is_error).then_some(call)
     };
@@ -8162,6 +8241,20 @@ pub(crate) fn fresh_display_env() -> Vec<(String, String)> {
         }
         if std::env::var("DISPLAY").is_err() && Path::new("/tmp/.X11-unix/X0").exists() {
             env.push(("DISPLAY".to_string(), ":0".to_string()));
+        }
+        // Session bus + runtime dir: a linger service may inherit
+        // neither, and the driver's portal client needs the bus to
+        // ask for remote interaction at all.
+        env.push(("XDG_RUNTIME_DIR".to_string(), runtime.clone()));
+        if Path::new(&runtime).join("bus").exists() {
+            env.push((
+                "DBUS_SESSION_BUS_ADDRESS".to_string(),
+                format!("unix:path={runtime}/bus"),
+            ));
+        }
+        if crate::desktop::portal_applies() {
+            env.push(("XDG_CURRENT_DESKTOP".to_string(), "GNOME".to_string()));
+            env.push(("XDG_SESSION_TYPE".to_string(), "wayland".to_string()));
         }
         env
     }

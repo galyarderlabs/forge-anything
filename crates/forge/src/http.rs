@@ -59,6 +59,7 @@ pub struct Request {
     pub content_type: Option<String>,
     pub cookie: Option<String>,
     pub if_none_match: Option<String>,
+    pub ws_key: Option<String>,
     pub keep_alive: bool,
     pub peer: String,
     pub body: Vec<u8>,
@@ -215,6 +216,28 @@ fn handle_connection(
         };
         req.peer = addr.ip().to_string();
         let keep = req.keep_alive;
+        if req.path == "/desktop/ws" {
+            match (
+                req.ws_key.as_deref(),
+                desktop::ws_session(&desktop, req.cookie.as_deref()),
+            ) {
+                (Some(key), Some(session_id)) => {
+                    let peer = req.peer.clone();
+                    desktop::serve_ws(&desktop, &session_id, &peer, key, reader, stream);
+                }
+                _ => {
+                    let _ = write_response(
+                        &mut stream,
+                        &Response::json(
+                            401,
+                            json_error("desktop websocket needs a logged-in session"),
+                        ),
+                        false,
+                    );
+                }
+            }
+            return;
+        }
         if req.path == "/desktop" || req.path.starts_with("/desktop/") {
             let res = desktop::handle(
                 &desktop,
@@ -512,6 +535,7 @@ fn read_request_from<R: BufRead>(
     let mut content_type: Option<String> = None;
     let mut cookie: Option<String> = None;
     let mut if_none_match: Option<String> = None;
+    let mut ws_key: Option<String> = None;
     loop {
         read_line(reader, &mut line)?;
         let trimmed = line.trim_end_matches(['\r', '\n']);
@@ -529,6 +553,7 @@ fn read_request_from<R: BufRead>(
                 "content-type" => content_type = Some(value.to_string()),
                 "cookie" => cookie = Some(value.to_string()),
                 "if-none-match" => if_none_match = Some(value.to_string()),
+                "sec-websocket-key" => ws_key = Some(value.to_string()),
                 "transfer-encoding" => {
                     chunked = value
                         .split(',')
@@ -584,6 +609,7 @@ fn read_request_from<R: BufRead>(
         content_type,
         cookie,
         if_none_match,
+        ws_key,
         keep_alive: !connection_close,
         peer: String::new(),
         body,
@@ -748,6 +774,7 @@ mod tests {
             content_type: None,
             cookie: None,
             if_none_match: None,
+            ws_key: None,
             keep_alive: true,
             peer: "127.0.0.1".to_string(),
             body: Vec::new(),

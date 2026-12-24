@@ -307,6 +307,10 @@ pub fn handle(
                 .unwrap_or("");
             if keys_equal(given, &key) {
                 state.clear_failures(peer);
+                *state.portal_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                if portal_applies() {
+                    let _ = ensure_portal(state);
+                }
                 let id = state.create_session();
                 audit(peer, "login_ok");
                 let mut res = DesktopResponse::html(200, viewer_page());
@@ -534,16 +538,33 @@ async function frame(){
     if(!r.ok){const j=await r.json().catch(()=>({}));msg.textContent=j.error||('frame '+r.status);}
     else{msg.textContent='';lastOk=Date.now();etag=r.headers.get('ETag')||etag;
       const b=await r.blob();const u=URL.createObjectURL(b);
-      const pre=new Image();
-      await new Promise(res=>{pre.onload=res;pre.onerror=res;pre.src=u;
-        setTimeout(res,300);});
       const old=url;url=u;img.src=u;
       if(old)setTimeout(()=>URL.revokeObjectURL(old),1000);}
   }catch(e){msg.textContent=Date.now()-lastOk>6000?'reconnecting…':'connection lost';}
   finally{clearTimeout(timer);busy=false;}
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)frame();});
-(async()=>{for(;;){const t=Date.now();await frame();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!wsOpen)frame();});
+// WebSocket first: one connection pushes frames and carries input,
+// so neither pays a tunnel round trip per request (measured ~1.4s,
+// which was the whole /desktop delay and pointer mismatch). HTTP
+// polling/posting remains the fallback when the socket cannot open.
+let ws=null,wsOpen=false,wsFails=0;
+function connectWs(){
+  try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/desktop/ws');}
+  catch(e){wsFails++;return;}
+  ws.binaryType='blob';
+  ws.onopen=()=>{wsOpen=true;wsFails=0;msg.textContent='';lastOk=Date.now();};
+  ws.onmessage=e=>{
+    lastOk=Date.now();
+    if(typeof e.data==='string'){try{msg.textContent=JSON.parse(e.data).error||'';}catch(_){}return;}
+    msg.textContent='';
+    const u=URL.createObjectURL(e.data);const old=url;url=u;img.src=u;
+    if(old)setTimeout(()=>URL.revokeObjectURL(old),1000);};
+  ws.onclose=()=>{wsOpen=false;ws=null;
+    if(++wsFails<5)setTimeout(connectWs,1000);};
+  ws.onerror=()=>{try{ws.close();}catch(_){}};}
+connectWs();
+(async()=>{for(;;){const t=Date.now();if(!wsOpen)await frame();
   await new Promise(r=>setTimeout(r,Math.max(0,50-(Date.now()-t))));}})();
 // Ordered input pump: one fetch at a time. Moves never queue up:
 // while a post is in flight only the latest move is kept, so a slow
@@ -551,6 +572,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)frame();})
 // replays seconds late. Clicks/keys keep their order behind it.
 let inFlight=false,pendingMove=null,queue=[];
 function send(ev){
+  if(wsOpen&&ws){try{ws.send(JSON.stringify(ev));return;}catch(e){}}
   if(ev.type==='move'){pendingMove=ev;}
   else{queue.push(ev);}
   pump();
@@ -575,17 +597,18 @@ async function post(ev){const ctl=new AbortController();
   catch(e){}finally{clearTimeout(timer);}}
 function view(){const r=img.getBoundingClientRect();
   const s=(fw&&r.width)?fw/r.width:1;
-  return{r,s};}
+  const sy=(fh&&r.height)?fh/r.height:s;
+  return{r,s,sy};}
 function pos(e){const v=view();
-  return{x:Math.max(0,Math.min(fw-1,Math.round((e.clientX-v.r.left)*v.s))),
-         y:Math.max(0,Math.min(fh-1,Math.round((e.clientY-v.r.top)*v.s)))};}
+  return{x:Math.max(0,Math.min(fw-1,Math.floor((e.clientX-v.r.left)*v.s))),
+         y:Math.max(0,Math.min(fh-1,Math.floor((e.clientY-v.r.top)*v.sy)))};}
 // Cursor in frame pixels; starts center, drawn as an overlay because
 // GNOME does not embed the cursor in the stream.
 let cx=null,cy=null;
 function drawCur(){if(cx===null||!fw)return;const v=view();
   cur.style.display='block';
   cur.style.left=(img.offsetLeft+cx/v.s)+'px';
-  cur.style.top=(img.offsetTop+cy/v.s)+'px';}
+  cur.style.top=(img.offsetTop+cy/v.sy)+'px';}
 function moveTo(x,y){if(!fw||!fh)return;
   cx=Math.max(0,Math.min(fw-1,x));
   cy=Math.max(0,Math.min(fh-1,y));drawCur();
@@ -684,11 +707,13 @@ document.addEventListener('keydown',e=>{
 /// Which capture/input tools this machine has, for `/desktop/status`
 /// and for error messages that name the fix.
 fn platform_status() -> Json {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE")
-            .map(|v| v == "wayland")
-            .unwrap_or(false);
-    let display = std::env::var("DISPLAY").unwrap_or_default();
+    let wayland = wayland_session();
+    let display = crate::mcp::fresh_display_env()
+        .into_iter()
+        .find(|(k, _)| k == "DISPLAY")
+        .map(|(_, v)| v)
+        .or_else(|| std::env::var("DISPLAY").ok())
+        .unwrap_or_default();
     json::obj(vec![
         ("os", Json::Str(std::env::consts::OS.to_string())),
         ("display", Json::Str(display)),
@@ -764,17 +789,73 @@ fn input_tool_name() -> Option<&'static str> {
     None
 }
 
-fn wayland_session() -> bool {
+/// Runtime dir of the live graphical session. The Forge service
+/// outlives logout (linger) and its inherited environment may carry
+/// no WAYLAND_DISPLAY / XDG_CURRENT_DESKTOP at all (proven live:
+/// service env had only DBUS_SESSION_BUS_ADDRESS), so session
+/// detection must read the live session's files, not inherited env.
+/// Env-only detection made portal_applies() false on GNOME Wayland:
+/// /desktop fell back to gnome-screenshot (exit 1, no portal dialog),
+/// and computer use spawned cua-driver with DISPLAY, so Xwayland
+/// opened its own oeffis portal session and the remote indicator
+/// stayed on after end_session.
+fn runtime_dir() -> std::path::PathBuf {
+    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
+        if !dir.is_empty() {
+            return std::path::PathBuf::from(dir);
+        }
+    }
+    let uid = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .find(|l| l.starts_with("Uid:"))
+                .and_then(|l| l.split_whitespace().nth(1).map(str::to_string))
+        })
+        .unwrap_or_else(|| "1000".to_string());
+    std::path::PathBuf::from(format!("/run/user/{uid}"))
+}
+
+fn runtime_has(prefix: &str) -> bool {
+    std::fs::read_dir(runtime_dir())
+        .map(|entries| {
+            entries.flatten().any(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with(prefix) && !n.ends_with(".lock"))
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn gnome_shell_running() -> bool {
+    std::fs::read_dir("/proc")
+        .map(|entries| {
+            entries.flatten().any(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+                    && std::fs::read_to_string(e.path().join("comm"))
+                        .is_ok_and(|c| c.trim() == "gnome-shell")
+            })
+        })
+        .unwrap_or(false)
+}
+
+pub(crate) fn wayland_session() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var("XDG_SESSION_TYPE")
             .map(|v| v == "wayland")
             .unwrap_or(false)
+        || (cfg!(target_os = "linux") && runtime_has("wayland-"))
 }
 
 fn gnome_session() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP")
         .map(|v| v.to_ascii_lowercase().contains("gnome"))
         .unwrap_or(false)
+        || (cfg!(target_os = "linux")
+            && (runtime_has(".mutter-Xwaylandauth.") || gnome_shell_running()))
 }
 
 /// GNOME on Wayland: capture/input only through the portal.
@@ -786,6 +867,9 @@ fn capture_unavailable() -> String {
     if portal_applies() {
         "GNOME Wayland screen sharing needs the xdg-desktop-portal dialog approved on this machine. If no dialog appeared, install python3-gi (PyGObject) and gstreamer (gst-launch-1.0 with pipewiresrc), then reload /desktop.".to_string()
     } else if std::env::var_os("DISPLAY").is_none()
+        && crate::mcp::fresh_display_env()
+            .iter()
+            .all(|(k, _)| k != "DISPLAY")
         && !wayland_session()
         && cfg!(target_os = "linux")
     {
@@ -903,8 +987,12 @@ fn capture_frame(
             continue;
         }
         let out_path = args.last().cloned().unwrap_or_default();
-        match Command::new(program)
-            .args(&args)
+        let mut cmd = Command::new(program);
+        cmd.args(&args);
+        for (k, v) in crate::mcp::fresh_display_env() {
+            cmd.env(k, v);
+        }
+        match cmd
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -1257,8 +1345,12 @@ fn run_input(state: &DesktopState, input: &Input) -> Result<(), String> {
         return portal_input(state, input);
     }
     let (program, args) = input_argv(input)?;
-    let out = Command::new(program)
-        .args(&args)
+    let mut cmd = Command::new(program);
+    cmd.args(&args);
+    for (k, v) in crate::mcp::fresh_display_env() {
+        cmd.env(k, v);
+    }
+    let out = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -1725,6 +1817,275 @@ fn portal_input(state: &DesktopState, input: &Input) -> Result<(), String> {
         .map_err(|e| format!("portal helper input failed: {e}"))
 }
 
+// ---- WebSocket transport for /desktop -------------------------------------
+//
+// Polling frames + posting input over HTTP costs one tunnel round
+// trip per frame and per input batch. Measured live through the
+// Cloudflare tunnel that round trip is ~1.4s, which IS the reported
+// /desktop delay and the pointer mismatch (overlay moves now, the
+// laptop cursor and its frame arrive a round trip later). One
+// WebSocket removes the per-request cost: the server pushes frames
+// as the portal pump writes them and input events stream up the
+// same connection in order. HTTP frame/input stay as fallback.
+
+/// Session id when the cookie carries a live desktop session and a
+/// desktop key is configured; the WebSocket upgrade gate.
+pub fn ws_session(state: &DesktopState, cookie: Option<&str>) -> Option<String> {
+    configured_key()?;
+    let id = cookie_session(cookie)?;
+    state.session_valid(&id).then_some(id)
+}
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6),
+            };
+            let tmp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = tmp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for (i, v) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
+    }
+    out
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// RFC 6455 accept value for a Sec-WebSocket-Key.
+fn ws_accept(key: &str) -> String {
+    base64_encode(&sha1(
+        format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
+    ))
+}
+
+/// One unmasked server->client frame.
+fn ws_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x80 | opcode];
+    match payload.len() {
+        len if len < 126 => out.push(len as u8),
+        len if len <= 0xffff => {
+            out.push(126);
+            out.extend_from_slice(&(len as u16).to_be_bytes());
+        }
+        len => {
+            out.push(127);
+            out.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+    }
+    out.extend_from_slice(payload);
+    out
+}
+
+enum WsEvent {
+    Text(String),
+    Ping(Vec<u8>),
+    Close,
+}
+
+/// Read one client frame (clients must mask). None on EOF/error.
+fn ws_read<R: std::io::Read>(reader: &mut R) -> Option<WsEvent> {
+    let mut head = [0u8; 2];
+    reader.read_exact(&mut head).ok()?;
+    let opcode = head[0] & 0x0f;
+    let masked = head[1] & 0x80 != 0;
+    let mut len = (head[1] & 0x7f) as u64;
+    if len == 126 {
+        let mut b = [0u8; 2];
+        reader.read_exact(&mut b).ok()?;
+        len = u16::from_be_bytes(b) as u64;
+    } else if len == 127 {
+        let mut b = [0u8; 8];
+        reader.read_exact(&mut b).ok()?;
+        len = u64::from_be_bytes(b);
+    }
+    if len > 1024 * 1024 {
+        return None;
+    }
+    let mut mask = [0u8; 4];
+    if masked {
+        reader.read_exact(&mut mask).ok()?;
+    }
+    let mut payload = vec![0u8; len as usize];
+    reader.read_exact(&mut payload).ok()?;
+    if masked {
+        for (i, byte) in payload.iter_mut().enumerate() {
+            *byte ^= mask[i % 4];
+        }
+    }
+    match opcode {
+        0x1 => Some(WsEvent::Text(
+            String::from_utf8_lossy(&payload).into_owned(),
+        )),
+        0x8 => Some(WsEvent::Close),
+        0x9 => Some(WsEvent::Ping(payload)),
+        _ => Some(WsEvent::Ping(Vec::new())),
+    }
+}
+
+/// Serve one authenticated /desktop WebSocket until it closes.
+/// Frames push as they change; input applies in arrival order.
+pub fn serve_ws<R, W>(
+    state: &DesktopState,
+    session_id: &str,
+    peer: &str,
+    key: &str,
+    mut reader: R,
+    mut writer: W,
+) where
+    R: std::io::Read + Send + 'static,
+    W: Write,
+{
+    let handshake = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+        ws_accept(key)
+    );
+    if writer.write_all(handshake.as_bytes()).is_err() || writer.flush().is_err() {
+        return;
+    }
+    audit(peer, "ws_connected");
+    let (tx, rx) = std::sync::mpsc::channel::<WsEvent>();
+    std::thread::spawn(move || {
+        while let Some(event) = ws_read(&mut reader) {
+            let close = matches!(event, WsEvent::Close);
+            if tx.send(event).is_err() || close {
+                break;
+            }
+        }
+        let _ = tx.send(WsEvent::Close);
+    });
+    let mut last_etag: Option<String> = None;
+    let mut last_bytes: Vec<u8> = Vec::new();
+    let mut last_error = String::new();
+    let mut last_error_at = Instant::now() - Duration::from_secs(10);
+    let mut last_check = Instant::now();
+    loop {
+        // Input first: a click must not wait behind a frame push.
+        loop {
+            match rx.try_recv() {
+                Ok(WsEvent::Text(text)) => {
+                    if let Ok(event) = json::parse(&text) {
+                        if let Ok(kind) = apply_input(state, &event) {
+                            if kind != "move" {
+                                audit(peer, &format!("input_{kind}"));
+                            }
+                        }
+                    }
+                }
+                Ok(WsEvent::Ping(payload)) => {
+                    if writer.write_all(&ws_frame(0xA, &payload)).is_err() {
+                        return;
+                    }
+                }
+                Ok(WsEvent::Close) => return,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+            }
+        }
+        if last_check.elapsed() >= Duration::from_secs(1) {
+            last_check = Instant::now();
+            if !state.session_valid(session_id) || configured_key().is_none() {
+                return;
+            }
+            state.touch_session(session_id);
+        }
+        match capture_frame(state, last_etag.as_deref()) {
+            Ok(FrameOutcome::Frame(bytes, _, etag)) => {
+                if bytes != last_bytes {
+                    if writer.write_all(&ws_frame(0x2, &bytes)).is_err() || writer.flush().is_err()
+                    {
+                        return;
+                    }
+                    last_bytes = bytes;
+                }
+                if etag.is_some() {
+                    last_etag = etag;
+                }
+                last_error.clear();
+            }
+            Ok(FrameOutcome::NotModified(_)) => {}
+            Err(e) => {
+                if e != last_error || last_error_at.elapsed() >= Duration::from_secs(5) {
+                    let msg = json::obj(vec![("error", Json::Str(e.clone()))]).to_string_compact();
+                    if writer.write_all(&ws_frame(0x1, msg.as_bytes())).is_err()
+                        || writer.flush().is_err()
+                    {
+                        return;
+                    }
+                    last_error = e;
+                    last_error_at = Instant::now();
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(33));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1913,6 +2274,8 @@ mod tests {
             "function layout()",
             "img.offsetLeft",
             "addEventListener('resize'",
+            "/desktop/ws",
+            "new WebSocket",
         ] {
             assert!(page.contains(needle), "viewer missing {needle}");
         }
@@ -1933,6 +2296,25 @@ mod tests {
         // read1: BufferedReader.read(n) held frame tails hostage.
         assert!(PORTAL_HELPER.contains("read1(65536)"));
         assert!(!PORTAL_HELPER.contains("remote-only"));
+    }
+
+    #[test]
+    fn ws_accept_matches_rfc6455_vector() {
+        assert_eq!(
+            ws_accept("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+        let frame = ws_frame(0x2, &[1, 2, 3]);
+        assert_eq!(frame, vec![0x82, 3, 1, 2, 3]);
+        let payload = b"{\"type\":\"move\"}";
+        let mask = [1u8, 2, 3, 4];
+        let mut wire = vec![0x81, 0x80 | payload.len() as u8];
+        wire.extend_from_slice(&mask);
+        wire.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+        match ws_read(&mut &wire[..]) {
+            Some(WsEvent::Text(text)) => assert_eq!(text, "{\"type\":\"move\"}"),
+            _ => panic!("expected text event"),
+        }
     }
 
     #[test]

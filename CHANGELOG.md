@@ -4,6 +4,30 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **GNOME Wayland detection reads the live session, not inherited
+  env.** The linger service can carry no `WAYLAND_DISPLAY` /
+  `XDG_CURRENT_DESKTOP` at all, which silently disabled the portal
+  path: `/desktop` fell back to `gnome-screenshot` (exit 1, no
+  remote-allow dialog), and computer use spawned cua-driver with
+  `DISPLAY`, so Xwayland opened its own oeffis portal session and
+  the remote indicator stayed on after `end_session`, the overlay
+  hid panel/dock, and background typing timed out on uinput.
+  Detection now uses the live wayland socket + mutter auth file /
+  gnome-shell process in the runtime dir; driver and helper spawns
+  get fresh runtime dir + session bus; session label is injected
+  into every computer call; input tools go foreground on GNOME.
+- **`/desktop` streams over one WebSocket.** Frame polling + input
+  posts each paid a tunnel round trip (measured ~1.4s), which was
+  the delay and the phone/laptop pointer mismatch. The server now
+  pushes frames and input streams up the same connection; HTTP
+  polling remains the fallback. Pointer mapping uses separate
+  x/y scales, floor pixel mapping, and the stream position offset;
+  a quiet desktop heartbeats its frame so the stall watchdog no
+  longer restarts a healthy session.
+
+
 ## [4.26.13] - 2026-12-23
 
 ### Fixed
