@@ -1,13 +1,14 @@
 /* Forge Anything web. GalyarderLabs tokens from galyarderlabs.com:
    bg #f7f5f1, ink #15161a, body #2b2c31, muted #6d6b66,
    rule #e3ded5, accent teal #0f766e, IBM Plex Sans + Mono.
-   Figure plates keep the anatomy kit dark tones.
+   Figure plates are light, like the page (anatomy: light ships).
    Design-engineering rules applied: motion only where it answers
    why, transform/opacity only, hover gated, reduced motion drops
    travel. No scroll reveal, no hover lift on things you read, no
    floating cards. Hairlines separate; radius is tokenised. */
 
 :root {
+  color-scheme: light;
   --bg: #f7f5f1;
   --surface: #fffdf9;
   --ink: #15161a;
@@ -17,11 +18,11 @@
   --accent: #0f766e;
   --accent-ink: #0b5a54;
   --plate: #0b0b0b;
-  --plate-card: #131313;
-  --plate-text: #a8a8a8;
-  --plate-strong: #e6e6e6;
+  --plate-card: #fbfbfa;
+  --plate-text: #57575a;
+  --plate-strong: #18181a;
   --plate-raised: #1f2126;
-  --plate-line: #33363d;
+  --plate-line: #d8d2c6;
   --on-ink: #d8d8dc;
   --white: #fff;
   --sans: "IBM Plex Sans Variable", "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -175,7 +176,7 @@ code {
 .hero-meta strong { color: var(--ink); font-weight: 600; }
 
 .plate {
-  background: var(--plate); border-radius: var(--radius-m);
+  background: var(--plate-card); border-radius: var(--radius-m);
   padding: clamp(0.9rem, 2.4vw, 1.5rem); border: 1px solid var(--plate-line);
 }
 .plate-head {
@@ -195,7 +196,8 @@ code {
   font-family: var(--mono); font-size: var(--text-label); letter-spacing: 0.08em;
   text-transform: uppercase; color: var(--plate-text);
 }
-.flow-frame { width: 100%; border: 0; border-radius: var(--radius-m); aspect-ratio: 820 / 780; background: var(--plate); }
+.flow-frame { width: 100%; border: 1px solid var(--plate-line); border-radius: var(--radius-m); aspect-ratio: 820 / 780; background: var(--plate-card); }
+.flow-hero { margin-top: var(--space-8); }
 figcaption.caption { margin-top: var(--space-4); color: var(--muted); font-size: 1rem; max-width: 48rem; }
 figcaption.caption strong { color: var(--ink); }
 figure { margin: 0; }
@@ -308,13 +310,39 @@ td.us { color: var(--ink); font-weight: 550; }
   .departments { columns: 2; }
 }
 @media (max-width: 640px) {
-  .fig-grid { grid-template-columns: 1fr; }
-  .site-nav { order: 3; width: 100%; flex-wrap: nowrap; overflow-x: auto; gap: var(--space-6); }
-  .site-nav a { white-space: nowrap; }
-  .install-cmd { padding: 0.8rem 0.8rem 0.8rem 1rem; }
+  /* Mobile is composed, not narrowed: figure first-class, full-bleed
+     plates, 44px targets, no sticky header eating the first screen. */
+  .site-header { position: static; }
+  .site-header .wrap { gap: var(--space-2) var(--space-4); min-height: 0; padding-top: var(--space-3); }
+  .site-nav { order: 3; width: 100%; flex-wrap: nowrap; overflow-x: auto; gap: var(--space-6); scrollbar-width: none; }
+  .site-nav::-webkit-scrollbar { display: none; }
+  .site-nav a { white-space: nowrap; min-height: 44px; }
+  .hero { padding: var(--space-8) 0 var(--space-8); }
+  .hero .lede { margin-top: var(--space-4); }
+  .flow-line { font-size: 0.95rem; margin-top: var(--space-4); }
+  .flow-hero {
+    width: calc(100% + 2.5rem); margin-left: -1.25rem; margin-top: var(--space-6);
+    border-left: 0; border-right: 0; border-radius: 0;
+    aspect-ratio: 39 / 50;
+  }
+  .actions { flex-direction: column; }
+  .btn { width: 100%; justify-content: center; min-height: 52px; }
+  .install-cmd { padding: 0.8rem 0.8rem 0.8rem 1rem; margin-top: var(--space-6); }
+  .copy-btn { min-height: 44px; }
+  .hero-meta { gap: var(--space-2) var(--space-6); margin-top: var(--space-6); }
   section.block { padding: var(--space-12) 0; }
-  .hero { padding: var(--space-12) 0 var(--space-8); }
+  .section-head { margin-bottom: var(--space-8); }
+  .fig-grid { grid-template-columns: 1fr; gap: var(--space-12); }
+  .plate {
+    overflow: hidden; padding: 0.75rem 0 0.9rem;
+    margin-inline: -1.25rem; border-left: 0; border-right: 0; border-radius: 0;
+  }
+  .plate-head, .plate-foot { padding-inline: 1rem; }
+  /* Anatomy craft: on phones scale the SVG to ~110-118% inside an
+     overflow-hidden card so parts stay readable at 390px. */
+  .plate img { width: 118%; max-width: none; margin-left: -9%; }
   .departments { columns: 1; }
-  .plate { overflow: hidden; }
-  .plate img { transform: scale(1.12); }
+  .stages li { grid-template-columns: 2.75rem 1fr; gap: var(--space-2) var(--space-4); }
+  .table-scroll { margin-inline: -1.25rem; padding-inline: 1.25rem; }
+  .cta { padding-bottom: var(--space-16); }
 }

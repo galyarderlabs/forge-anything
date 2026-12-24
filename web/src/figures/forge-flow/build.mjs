@@ -269,9 +269,11 @@ A.settle(R, P);
 R.items.sort((a, b) => a.key - b.key);
 const body = R.items.map((i) => i.svg).join('\n');
 const label = 'A bench forge line explaining the Forge flow: a raw billet of intention rides a rail carriage through a press that shapes it to the goal, a gate that crates it shipped, a balance that weighs what it earned, and a return carrier that sends part of the earnings back to the hopper as hopeback feedstock for the next intention.';
-const svgDark = K.figureSvg({ width: W, height: H, label, body });
+const svgDark = K.figureSvg({ width: W, height: H, label, body, standalone: 'light' })
+  .replace('</svg>', `<style>.iso[data-theme="light"]{--anatomy-mid:#45454b;--anatomy-lo:#6f6f76;--anatomy-faint:#b9b9b2;--anatomy-shade-0:#b8b8af;--anatomy-shade-1:#c9c9c2;--anatomy-shade-2:#dbdbd4;--anatomy-shade-3:#eaeae4;--anatomy-face:#f2f2ed;--anatomy-lit-shade:#d3d3cb;--anatomy-weight:1.3px}</style></svg>`);
 const svgLight = K.figureSvg({ width: W, height: H, label, body, standalone: 'light' });
-const svgLone = K.figureSvg({ width: W, height: H, label, body, standalone: 'light' });
+const svgLone = K.figureSvg({ width: W, height: H, label, body, standalone: 'light' })
+  .replace('</svg>', `<style>.iso[data-theme="light"]{--anatomy-mid:#45454b;--anatomy-lo:#6f6f76;--anatomy-faint:#b9b9b2;--anatomy-shade-0:#b8b8af;--anatomy-shade-1:#c9c9c2;--anatomy-shade-2:#dbdbd4;--anatomy-shade-3:#eaeae4;--anatomy-face:#f2f2ed;--anatomy-lit-shade:#d3d3cb;--anatomy-weight:1.3px}</style></svg>`);
 
 // ---- live page -------------------------------------------------------------
 const live = `
@@ -369,16 +371,25 @@ const plate = (bodySvg) => K.plateHtml({
   title: 'The Forge flow',
   hint: 'drag to run the line · arrows step the stages',
   readout: 'intention · cycle 1 · earned 0.0 · given back 0.0',
-  keys: [
-    { mark: 'lit', label: 'the workpiece' },
-    { mark: 'raised', label: 'stations: intention, goal, shipped, earned' },
-    { mark: 'flat', label: 'hopeback returns along the back rail' },
-  ],
-  caption: 'Drag to run the line. In this model, 3 of every 10 earned ride the return carrier back to the hopper.',
+  keys: [{ mark: 'lit', label: 'the workpiece' }],
+  caption: '3 of every 10 earned ride back as hopeback.',
   body: bodySvg,
 });
+const MOBILE_CSS = `<style>
+:root{color-scheme:light}
+@media (max-width:640px){
+  .iso-page{width:100%;margin:0}
+  .iso-figure{margin:0}
+  .iso-plate{padding:46px 0 58px;box-shadow:none;overflow:hidden}
+  .iso-plate .iso-svg{width:120%;max-width:none;margin-left:-10%}
+  .iso-plate-corners{inset:16px 14px}
+  .iso-plate-corner{font-size:11px}
+  .iso-legend{padding:10px 14px 14px;font-size:13px}
+}
+</style>`;
 writeFileSync(new URL('../../../public/figures/forge-flow.html', import.meta.url),
-  K.pageHtml({ title: 'The Forge flow', body: plate(svgDark), script: kitScript() + live, width: 820 }));
+  K.pageHtml({ title: 'The Forge flow', theme: 'light', body: plate(svgDark), script: kitScript() + live, width: 820 })
+    .replace('</head>', MOBILE_CSS + '</head>'));
 writeFileSync(new URL('./forge-flow-dark.html', import.meta.url),
   K.pageHtml({ title: 'The Forge flow', body: plate(svgDark), script: kitScript() + live, width: 820 }));
 writeFileSync(new URL('./forge-flow.svg', import.meta.url), svgLone);
