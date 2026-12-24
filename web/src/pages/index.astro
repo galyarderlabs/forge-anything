@@ -5,7 +5,7 @@ import '../styles/landing.css';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
-const fig = (name: string) => `${base}figures/${name}.svg?v=fix3`;
+const fig = (name: string) => `${base}figures/${name}.svg?v=fix4`;
 const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const slides = [
@@ -79,7 +79,7 @@ const groups = [
       </div>
       <div class="hero-stage" data-hero>
         <div class="flow-card" data-parallax="6">
-          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix3`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
+          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix4`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
           <ol class="stage-chips" aria-label="intention, goal, shipped, earned, hopeback">
             <li>intention</li><li>goal</li><li>shipped</li><li>earned</li><li>hopeback</li>
           </ol>
@@ -238,7 +238,7 @@ const groups = [
     const panels = [...document.querySelectorAll<HTMLElement>('[data-panel]')];
     let current = 0;
     let progressTween: gsap.core.Tween | null = null;
-    const DURATION = 9;
+    const DURATION = 6;
 
     function show(index: number, animate = true) {
       current = index;
