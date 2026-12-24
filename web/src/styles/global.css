@@ -432,7 +432,13 @@ td.us { color: var(--ink); font-weight: 550; }
    sequence explains the flow, reveal is storytelling order, hover is
    feedback. Transform/opacity only, hover gated, reduced motion drops
    travel and loops. */
-h1 em { font-style: italic; color: var(--accent-ink); }
+/* Typography contrast: first statement plain sans ink, the turn in
+   serif italic teal. Whole second sentence, not one word, or the
+   difference does not read. */
+h1 em, h2 em {
+  font-family: Charter, "Bitstream Charter", Georgia, "Times New Roman", serif;
+  font-style: italic; font-weight: 500; color: var(--accent-ink);
+}
 h1, h2, h3, p, li, td, th { overflow-wrap: break-word; }
 .install-cmd { width: 100%; border: 1px solid #2a2c31; }
 .copy-btn { min-height: 44px; }

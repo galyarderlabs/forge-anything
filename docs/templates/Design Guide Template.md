@@ -64,6 +64,9 @@ product into a monospace wall.
 - Proof sections beat decoration: honest FAQ, real history or commits,
   a trust strip of verifiable facts. Borrow structure from a reference
   product that ships it; keep this project's skin.
+- Typography contrast is whole-sentence: first statement plain,
+  the turn in a different family, style, and color. One accented
+  word does not read as a difference.
 - Images are card backgrounds, full-bleed, never a small band beside
   the text. Animation must be visible at card size or it is not motion.
 

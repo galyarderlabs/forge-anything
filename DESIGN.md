@@ -140,6 +140,10 @@ Structure rules, each paid for in the 24 Dec 2026 landing iteration:
   ships it; keep this system's skin.
 - Generated figures are card backgrounds, full-bleed inside the card,
   never a small band or thumbnail beside the text.
+- Typography contrast is whole-sentence: the first statement plain
+  sans ink, the turn ("Forge makes it ship.") serif italic teal.
+  Accenting one word does not read as a difference. Section headings
+  follow the same rule on their emphasized phrase.
 - Animation must be visible at card size: multi-part movement with real
   travel. A part moving 2-4px and dashed lines flowing reads as static.
   If the motion cannot be seen in a screenshot sequence, it is not motion.

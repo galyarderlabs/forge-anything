@@ -41,6 +41,11 @@
   margin: 0 0 var(--space-6);
 }
 .hero h1 { margin-inline: 0; max-width: 11.5ch; font-size: clamp(2.9rem, 5.6vw, 5.4rem); font-weight: 420; }
+.hero .h1-a { color: var(--ink); }
+.hero .h1-b {
+  font-family: Charter, "Bitstream Charter", Georgia, "Times New Roman", serif;
+  font-style: italic; font-weight: 500; color: var(--accent-ink);
+}
 .hero .lede { margin: var(--space-6) 0 0; max-width: 34rem; }
 .hero .install-cmd { margin-top: var(--space-8); }
 .hero .actions { justify-content: flex-start; }
@@ -243,9 +248,6 @@ section.block { padding-top: clamp(3.25rem, 5.5vw, 4.5rem); }
 @media (max-width: 640px) {
   .hero { padding-top: 9.5rem; }
   .hero h1 { font-size: clamp(2.5rem, 11.5vw, 3.2rem); }
-  .float-a { top: -0.4rem; right: -0.2rem; }
-  /* Chips wrap to two rows on phones; keep the card above both. */
-  .float-b { bottom: 9.6rem; left: -0.2rem; }
   .flow-frame { aspect-ratio: 4 / 3; }
   .stage-chips { gap: 0.3rem; padding-inline: 0.5rem; }
   .stage-chips li { font-size: 0.62rem; padding: 0.26rem 0.1rem; }
@@ -283,7 +285,6 @@ section.block { padding-inline: var(--gutter); }
   .tab-title { font-size: 0.95rem; }
   /* Float cards clear the proof strip above and the chips below. */
   .hero-stage { margin-top: var(--space-6); }
-  .float-a { top: 0.9rem; }
   /* Command: smaller mono, copy button never overlaps the text. */
   .install-cmd { padding: 8px 8px 8px 14px; gap: 0.6rem; }
   .install-cmd code { font-size: 0.72rem; line-height: 1.5; overflow-wrap: anywhere; }
