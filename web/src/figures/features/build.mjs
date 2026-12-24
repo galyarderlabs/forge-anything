@@ -815,46 +815,144 @@ figures.upgrade = () => buildFigure(
   });
 
 
-// ---- autoplay mechanism animation (operator, 24 Dec 2026: figures must
-// move on their own, no drag, no labels). Each figure's lit subject is
-// the moving part; cables flow, lamps pulse. Pure CSS inside the SVG,
-// transform/opacity only, reduced-motion stills it. The motion is the
-// mechanism: drawer slides, lever swings, gauge settles, print feeds.
+// ---- autoplay mechanism animation (operator, 24 Dec 2026, twice:
+// figures must move on their own, and the movement must be the
+// mechanism itself, like the big flow figure, not a dash crawling
+// along the black lines). Every part is tagged p-<name> by
+// kit-figure; each figure lists its moving mechanism parts with
+// travel big enough to read at card size (14-24 units of a ~500
+// viewBox). Pure CSS inside the SVG, transform/opacity only,
+// reduced-motion stills it. No line-dash flow: that was the only
+// motion anyone could see, so it is gone.
+// Move = [classes, transform, origin?, delay?]
 const MOTION = {
-  skills:     ['translate(-7px,4px)', 'drawer card slides out and back'],
-  agents:     ['translateY(-7px)', 'file stack lifts off the desk'],
-  commands:   ['rotate(-4deg)', 'dispatch lever swings'],
-  hooks:      ['translate(-6px,5px)', 'bootstrap map hands out'],
-  planning:   ['translateY(-6px)', 'task card rises off the sheet'],
-  scaffold:   ['translateY(-8px)', 'frame floor rises into place'],
-  cli:        ['translate(-6px,4px)', 'subcommand drawer opens'],
-  mcp:        ['scale(1.06)', 'hub breathes as ports answer'],
-  plugins:    ['translateY(5px)', 'plug seats into the board'],
-  chatbot:    ['translateY(-7px)', 'chat bubble floats, tool arms reach'],
-  deploy:     ['translateY(-8px)', 'tunnel pipe rises to the cloud'],
-  upgrade:    ['translateY(-9px)', 'jack lifts the binary block'],
-  desktop:    ['translate(6px,-4px)', 'cursor travels to the button'],
-  browser:    ['translateY(-6px)', 'window lifts, profile stays'],
-  files:      ['translateY(7px)', 'patch piece lowers into the gap'],
-  media:      ['translate(7px,4px)', 'print slides out of the tray'],
-  voice:      ['scale(1.08)', 'sound bars swell'],
-  memory:     ['translate(-6px,4px)', 'archive drawer opens'],
-  schedule:   ['rotate(5deg)', 'clock drum ticks forward'],
-  departments:['translateY(-7px)', 'top floor settles onto the tower'],
-  company:    ['translate(8px,4px)', 'crate rolls onto the plot'],
-  security:   ['translateY(6px)', 'approval stamp presses down'],
-  verify:     ['rotate(-5deg)', 'gauge needle settles on pass'],
+  skills: [
+    ['p-drawer-tray-floor p-drawer-tray-left p-drawer-tray-right p-drawer-tray-front p-drawer-pull-open p-drawer-card', 'translate(-15px,9px)'],
+    ['p-lamp-shade', 'translateY(-5px)', '50% 100%', '0.7s'],
+  ],
+  agents: [
+    ['p-screen-body', 'translateY(-9px)'],
+    ['p-router-head', 'translateY(-7px)', '50% 100%', '0.6s'],
+    ['p-file-readme', 'translateY(-6px)', '50% 100%', '1.1s'],
+  ],
+  commands: [
+    ['p-lever-knob', 'translate(-11px,7px) rotate(-7deg)', '50% 90%'],
+    ['p-button', 'translateY(4px)', '50% 100%', '0.9s'],
+  ],
+  hooks: [
+    ['p-dispenser-map', 'translate(-8px,16px)'],
+    ['p-turnstile-arm-l p-turnstile-arm-r', 'translateX(9px)', '50% 50%', '0.5s'],
+    ['p-turnstile-arm-low-l p-turnstile-arm-low-r', 'translateX(-9px)', '50% 50%', '0.5s'],
+  ],
+  planning: [
+    ['p-task-card', 'translateY(-15px)'],
+    ['p-lamp-shade', 'translateY(-6px)', '50% 100%', '0.8s'],
+    ['p-compass-hinge', 'rotate(9deg)', '50% 50%', '0.4s'],
+  ],
+  scaffold: [
+    ['p-floor-plate p-bay-wall-back p-bay-wall-side p-bay-shelf', 'translateY(-13px)'],
+    ['p-level-tool', 'translateX(14px)', '50% 100%', '0.7s'],
+  ],
+  cli: [
+    ['p-drawer-front p-drawer-handle', 'translate(-13px,8px)'],
+    ['p-flywheel', 'rotate(38deg)', '50% 50%', '0s'],
+    ['p-crank-knob', 'translate(7px,-11px)', '50% 50%', '0.5s'],
+  ],
+  mcp: [
+    ['p-hub-dome p-hub-cap', 'translateY(-11px)'],
+    ['p-valve-wheel', 'rotate(42deg)', '50% 50%', '0.3s'],
+    ['p-port-socket p-port-hole', 'translateY(-7px)', '50% 100%', '0.9s'],
+  ],
+  plugins: [
+    ['p-plug-body', 'translateY(11px)'],
+    ['p-spare-plug', 'translateY(-8px)', '50% 100%', '0.8s'],
+  ],
+  chatbot: [
+    ['p-bubble-body p-bubble-tail p-chat-line', 'translateY(-14px)'],
+    ['p-socket-ring p-socket-core', 'scale(1.14)', '50% 50%', '0.6s'],
+    ['p-plug-post', 'translateY(-8px)', '50% 100%', '1s'],
+  ],
+  deploy: [
+    ['p-cloud-puff', 'translateX(13px)'],
+    ['p-watchdog-lamp', 'scale(1.28)', '50% 50%', '0.4s'],
+    ['p-pipe-riser', 'translateY(-8px)', '50% 100%', '0.9s'],
+  ],
+  upgrade: [
+    ['p-binary-block p-jack-saddle', 'translateY(-18px)'],
+    ['p-jack-grip', 'translateY(11px)', '50% 50%', '0.5s'],
+    ['p-crate-seal', 'rotate(36deg)', '50% 50%', '1s'],
+  ],
+  desktop: [
+    ['p-cursor-shaft p-cursor-tip', 'translate(15px,-10px)'],
+    ['p-window-button', 'scale(1.13)', '50% 50%', '0.55s'],
+    ['p-mouse', 'translateX(11px)', '50% 100%', '1s'],
+  ],
+  browser: [
+    ['p-tab', 'translateY(-9px)'],
+    ['p-page-cta', 'scale(1.12)', '50% 50%', '0.6s'],
+    ['p-vault-dial', 'rotate(-8deg)', '50% 50%', '0.3s'],
+    ['p-shot-frame p-shot-face', 'translateY(-8px)', '50% 100%', '1.1s'],
+  ],
+  files: [
+    ['p-patch-piece', 'translateY(19px)'],
+    ['p-clamp-screw', 'rotate(40deg)', '50% 50%', '0.4s'],
+    ['p-bench-pencil', 'translateX(10px)', '50% 100%', '1s'],
+  ],
+  media: [
+    ['p-printer-print', 'translate(17px,10px)'],
+    ['p-camera-dial p-camera-shutter', 'rotate(30deg)', '50% 50%', '0.5s'],
+    ['p-lens-glass', 'scale(1.1)', '50% 50%', '0.9s'],
+  ],
+  voice: [
+    ['p-sound-bar', 'scaleY(1.45)', '50% 100%'],
+    ['p-horn-mouth p-horn-inner', 'scale(1.09)', '50% 60%', '0.45s'],
+    ['p-mic-head', 'translateY(-8px)', '50% 100%', '1s'],
+  ],
+  memory: [
+    ['p-drawer-front p-drawer-handle p-drawer-label', 'translate(-13px,8px)'],
+    ['p-camera-lens p-camera-glass', 'translate(-9px,5px)', '50% 50%', '0.7s'],
+    ['p-lens-ring p-lens-glass', 'translateX(9px)', '50% 100%', '1.1s'],
+  ],
+  schedule: [
+    ['p-drum-card', 'translateX(-17px)'],
+    ['p-bell-dome', 'rotate(10deg)', '50% 0%', '0.4s'],
+    ['p-key-wing', 'rotate(42deg)', '50% 50%', '0.8s'],
+  ],
+  departments: [
+    ['p-roof-plate', 'translateY(-11px)'],
+    ['p-roof-beacon', 'scale(1.35)', '50% 50%', '0.4s'],
+    ['p-template-crate', 'translateY(-8px)', '50% 100%', '0.9s'],
+    ['p-tree-crown p-tree-crown-top', 'rotate(4deg)', '50% 100%', '0.6s'],
+  ],
+  company: [
+    ['p-folder-traveling', 'translate(24px,13px)'],
+    ['p-stamp-head', 'translateY(13px)', '50% 100%', '0.8s'],
+    ['p-folder', 'translateY(-7px)', '50% 100%', '1.2s'],
+  ],
+  security: [
+    ['p-press-stamp p-press-handle p-press-knob', 'translateY(15px)'],
+    ['p-turnstile-knob', 'translate(10px,6px)', '50% 50%', '0.6s'],
+    ['p-gate-lamp', 'scale(1.3)', '50% 50%', '0.3s'],
+    ['p-undo-knob', 'translate(12px,-8px)', '50% 50%', '1.1s'],
+  ],
+  verify: [
+    ['p-gauge-face', 'rotate(-11deg)', '50% 50%'],
+    ['p-lamp-pass', 'scale(1.26)', '50% 50%', '0.5s'],
+    ['p-rig-workpiece', 'translateX(10px)', '50% 100%', '1s'],
+  ],
 };
 function animate(name, svg) {
-  const [move] = MOTION[name] || ['translateY(-6px)'];
+  const moves = MOTION[name] || [['iso-solid', 'translateY(-10px)']];
+  const rules = moves.map(([classes, move, origin = '50% 85%', delay = '0s'], i) => {
+    const sel = classes.split(' ').map((c) => `.${c}`).join(',');
+    return `${sel}{transform-box:fill-box;transform-origin:${origin};animation:mech${i} 3.4s cubic-bezier(.32,.72,0,1) ${delay} infinite alternate}` +
+      `@keyframes mech${i}{0%,14%{transform:none}52%,84%{transform:${move}}100%{transform:none}}`;
+  }).join('\n');
   const css = `<style>
 @media (prefers-reduced-motion: no-preference){
-.iso-solid[data-lit]{transform-box:fill-box;transform-origin:50% 85%;animation:mech 3.6s cubic-bezier(.32,.72,0,1) infinite alternate}
-@keyframes mech{0%,18%{transform:none}55%,82%{transform:${move}}100%{transform:none}}
+${rules}
 .iso-dots{animation:lamp 2.4s ease-in-out infinite alternate}
 @keyframes lamp{from{opacity:.45}to{opacity:1}}
-.iso-line:not(.iso-edge):not(.iso-bevel):not(.iso-crease){stroke-dasharray:5 4;animation:flow 1.6s linear infinite}
-@keyframes flow{to{stroke-dashoffset:-9}}
 }
 </style>`;
   return svg.replace('</svg>', css + '</svg>');

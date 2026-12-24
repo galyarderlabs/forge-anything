@@ -24,16 +24,19 @@ export function buildFigure(label, fn, { baseW = 228, baseD = 148, top = 168 } =
     last = R.items[R.items.length - 1];
     return last;
   };
+  // Every part carries its name as a class (p-drawer-tray-front) so
+  // the landing can animate the mechanism parts, not just the lit one.
+  const partClass = (name) => 'p-' + name.replace(/[^a-z0-9]+/gi, '-');
   const slab = (name, plan, z, h, tone = 'mid', bevel = 0.7, bias = 0) =>
     put(name, [plan.x + plan.w / 2, plan.y + plan.d / 2, z + h / 2],
-      K.solidSvg(K.slabOf(plan, z, h, P, 4, bevel), { tone, lit: tone === 'lit' }),
+      K.solidSvg(K.slabOf(plan, z, h, P, 4, bevel), { tone, lit: tone === 'lit', className: partClass(name) }),
       [A.slab(plan, z, h, { name })], bias);
   const cyl = (name, cx, cy, r, z, h, tone = 'mid', steps = 26, bias = 0) =>
     put(name, [cx, cy, z + h / 2],
-      K.solidSvg(K.cylinder(cx, cy, r, z, h, P, steps, 0.5), { tone, lit: tone === 'lit' }),
+      K.solidSvg(K.cylinder(cx, cy, r, z, h, P, steps, 0.5), { tone, lit: tone === 'lit', className: partClass(name) }),
       [A.cylinder(cx, cy, r, z, h, { name })], bias);
   const ball = (name, c, r, tone = 'hi', bias = 0) =>
-    put(name, c, K.solidSvg(G.sphereOf(c, r, P), { tone, lit: tone === 'lit' }),
+    put(name, c, K.solidSvg(G.sphereOf(c, r, P), { tone, lit: tone === 'lit', className: partClass(name) }),
       [A.ball(c, r, { name })], bias);
   // cables/arms: lines drawn on a large anchor part (the flow figure's
   // chain pattern), so depth and coverage follow the anchor

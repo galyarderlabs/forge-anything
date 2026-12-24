@@ -320,3 +320,25 @@ section.block { padding-inline: var(--gutter); }
 /* Slim one-row navbar (64px desktop, 60px mobile): hero no longer
    needs the two-row pill's clearance. */
 @media (max-width: 640px) { .hero { padding-top: 6.25rem; } }
+
+/* Hero pass 24 Dec 2026 (operator critique): watermark sat clipped
+   under the navbar on mobile; the curl command appeared in the hero
+   AND the CTA with an Install button beside it (three paths, one
+   job); the proof strip sold departments/harnesses/license instead
+   of the system; the flow figure's chips fell below the first
+   desktop screen. Now: one command, in the CTA (#install); the hero
+   Install button is the path to it; proof = skills/agents/commands;
+   figure raised into the first viewport. */
+.hero { padding-top: clamp(5.75rem, 9vh, 7rem); }
+.hero-word { top: 4.9rem; }
+.hero-grid { min-height: calc(100svh - 12rem); align-items: center; }
+.hero-copy { padding-bottom: 0; }
+.hero .actions { margin-top: var(--space-8); }
+.hero-proof span { white-space: normal; max-width: 11rem; }
+@media (max-width: 640px) {
+  /* The FORGE watermark cannot sit right on a phone: it clipped
+     under the navbar and fought the kicker. Gone on mobile. */
+  .hero-word { display: none; }
+  .hero { padding-top: 5.75rem; }
+  .hero-proof span { max-width: none; }
+}
