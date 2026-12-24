@@ -27,12 +27,14 @@
   -webkit-text-stroke: 1px color-mix(in srgb, var(--ink) 13%, transparent);
 }
 .hero-grid {
-  position: relative; display: grid; align-items: center;
+  position: relative; display: grid; align-items: end;
   grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
   gap: clamp(2rem, 4.5vw, 4.5rem);
   min-height: calc(100svh - 15rem);
 }
-.hero-copy { padding-bottom: var(--space-8); }
+/* Bottoms align: proof strip base = flow-card base (stage bottom
+   padding 2.4rem is mirrored here). */
+.hero-copy { padding-bottom: 2.4rem; }
 .hero-kicker {
   font-family: var(--mono); font-size: var(--text-label); font-weight: 600;
   letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent-ink);
@@ -68,7 +70,7 @@
 }
 .flow-frame {
   display: block; width: 100%; border: 0; background: transparent;
-  aspect-ratio: 4 / 3; pointer-events: none; filter: contrast(1.22) saturate(1.1) brightness(0.99);
+  aspect-ratio: 4 / 3; pointer-events: none;
 }
 .stage-chips {
   list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -87,7 +89,7 @@
   background: var(--plate-card); box-shadow: 0 28px 56px -20px rgb(21 22 26 / 0.42);
   will-change: transform;
 }
-.float-card img { display: block; width: 100%; height: auto; filter: contrast(1.34) saturate(1.12) brightness(0.99); }
+.float-card img { display: block; width: 100%; height: auto; }
 .float-a { top: 0; right: 0; transform: rotate(4deg); }
 .float-card figcaption { font-family: var(--mono); font-size: 0.7rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); background: var(--surface); padding: 0.5rem 0.8rem; border-top: 1px solid var(--plate-line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Bottom edge sits above the stage-chips row (chips top is ~6.1rem
@@ -97,18 +99,18 @@
 .hero .harness-strip { position: relative; margin-top: var(--space-4); background: color-mix(in srgb, var(--surface) 55%, transparent); }
 
 /* Showcase: dark inset carousel, Niyatna pattern. */
-.showcase { padding: var(--space-16) var(--gutter) 0; }
+.showcase { padding: var(--space-8) var(--gutter) 0; }
 .showcase-card {
   max-width: 1240px; margin: 0 auto; background: var(--ink); color: #c9c7c0;
   border-radius: 36px; padding: clamp(1.4rem, 4vw, 3.5rem);
   display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
-  gap: clamp(2rem, 4vw, 4rem); overflow: hidden; position: relative;
+  gap: clamp(1.5rem, 3vw, 3rem); overflow: hidden; position: relative; align-items: stretch;
 }
 .showcase-card::before {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background: radial-gradient(42rem 24rem at 85% -6rem, rgb(15 118 110 / 0.4), transparent 70%);
 }
-.showcase-list { position: relative; display: flex; flex-direction: column; gap: 0.4rem; height: 100%; }
+.showcase-list { position: relative; display: flex; flex-direction: column; gap: 0.4rem; align-self: stretch; min-height: 100%; }
 .showcase-tab {
   appearance: none; background: none; border: 0; cursor: pointer; text-align: left;
   font: inherit; color: #8f8d86; padding: 1rem 1.1rem; border-radius: 18px;
@@ -121,7 +123,7 @@
 .tab-progress { display: block; height: 2px; margin-top: 0.55rem; background: rgb(247 245 241 / 0.14); border-radius: 2px; overflow: hidden; }
 .tab-progress i { display: block; height: 100%; background: #2dd4bf; transform: scaleX(0); transform-origin: 0 50%; }
 .showcase-panels { position: relative; min-width: 0; }
-.showcase-panel { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: clamp(1.5rem, 3vw, 2.5rem); align-items: center; }
+.showcase-panel { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: clamp(1.5rem, 3vw, 2.5rem); align-items: stretch; height: 100%; }
 .showcase-panel[hidden] { display: none; }
 .panel-figure {
   border-radius: 24px; overflow: hidden; border: 1px solid rgb(247 245 241 / 0.16);
@@ -129,19 +131,19 @@
   box-shadow: 0 36px 72px -28px rgb(0 0 0 / 0.65);
 }
 .panel-figure { aspect-ratio: 4 / 3; }
-.panel-figure img { display: block; width: 100%; height: 100%; object-fit: contain; filter: contrast(1.38) saturate(1.14) brightness(0.99); }
-.panel-text { margin-top: 0; max-width: 38rem; }
+.panel-figure img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.panel-text { margin-top: 0; max-width: 38rem; display: flex; flex-direction: column; justify-content: center; }
 .panel-text h2 { color: var(--white); font-size: clamp(1.9rem, 3.4vw, 2.9rem); }
 .panel-text p { font-size: var(--text-lede); line-height: 1.6; margin: var(--space-4) 0 0; }
 .panel-text .more { display: inline-block; margin-top: var(--space-6); font-weight: 600; color: #5eead4; text-decoration: none; padding: 0.35rem 0; }
 
-section.block { padding-top: clamp(4.5rem, 8vw, 6.5rem); }
-.catalog-group { margin-top: clamp(3rem, 6vw, 4.5rem); }
+section.block { padding-top: clamp(3.25rem, 5.5vw, 4.5rem); }
+.catalog-group { margin-top: clamp(2rem, 4vw, 3rem); }
 
 /* Editorial heads: asymmetric, never center-all. */
 .head-row {
   display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  gap: clamp(1.5rem, 4vw, 4rem); align-items: end; margin-bottom: var(--space-16);
+  gap: clamp(1.5rem, 4vw, 4rem); align-items: end; margin-bottom: var(--space-8);
 }
 .head-row h2 em, .split h2 em, .cta h2 em { font-style: italic; color: var(--accent-ink); }
 .head-row p { font-size: var(--text-lede); line-height: 1.6; margin: 0; max-width: 30rem; justify-self: end; }
@@ -149,7 +151,7 @@ section.block { padding-top: clamp(4.5rem, 8vw, 6.5rem); }
 .stages { align-items: start; }
 .stages li { background: var(--surface); border: 1px solid var(--rule); border-top: 3px solid var(--accent); border-radius: 20px; padding: var(--space-6); box-shadow: var(--shadow-card); }
 
-.catalog-group { margin-top: var(--space-16); }
+.catalog-group { margin-top: var(--space-12); }
 .catalog-group > h3 {
   font-family: var(--mono); font-size: var(--text-label); font-weight: 600;
   letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent-ink);
@@ -159,13 +161,26 @@ section.block { padding-top: clamp(4.5rem, 8vw, 6.5rem); }
 .fig-grid.cols-4, .fig-grid.cols-3 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .fig-grid[data-count="6"] > .fig-card:nth-child(n+5) { grid-column: span 2; }
 .fig-grid[data-count="3"] > .fig-card:first-child { grid-column: span 2; }
+/* Wide cards run horizontal: plate keeps 4/3 and fills its half,
+   text sits beside it centered. No small subject floating in a
+   wide empty plate, no dead space under the text. */
+.fig-grid[data-count="6"] > .fig-card:nth-child(n+5),
+.fig-grid[data-count="3"] > .fig-card:first-child {
+  display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  grid-template-areas: "plate title" "plate body"; column-gap: var(--space-4);
+  align-items: center;
+}
 .fig-grid[data-count="6"] > .fig-card:nth-child(n+5) .plate,
-.fig-grid[data-count="3"] > .fig-card:first-child .plate { aspect-ratio: 12 / 5; }
+.fig-grid[data-count="3"] > .fig-card:first-child .plate { grid-area: plate; aspect-ratio: 4 / 3; height: 100%; }
+.fig-grid[data-count="6"] > .fig-card:nth-child(n+5) h4,
+.fig-grid[data-count="3"] > .fig-card:first-child h4 { grid-area: title; align-self: end; white-space: normal; }
+.fig-grid[data-count="6"] > .fig-card:nth-child(n+5) p,
+.fig-grid[data-count="3"] > .fig-card:first-child p { grid-area: body; align-self: start; min-height: 0; }
 .fig-grid > .fig-card:nth-child(even) .plate { background: linear-gradient(160deg, var(--surface), var(--plate-card) 58%); }
 .fig-card { display: flex; flex-direction: column; padding: var(--space-3); border-radius: 20px; transition: transform 260ms var(--ease-out), box-shadow 260ms var(--ease-hover); }
 .fig-card .plate { border-radius: 14px; overflow: hidden; background: linear-gradient(160deg, var(--accent-tint), var(--plate-card) 58%); }
 .fig-card .plate { aspect-ratio: 4 / 3; }
-.fig-card .plate img { display: block; width: 100%; height: 100%; object-fit: contain; filter: contrast(1.34) saturate(1.12) brightness(0.99); }
+.fig-card .plate img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .fig-card h4 { color: var(--ink); font-size: 1.05rem; margin: var(--space-4) var(--space-2) 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Two lines reserved for every value line, so cards in a row end at
    the same height and none leaves empty space under its text. */
@@ -188,18 +203,19 @@ section.block { padding-top: clamp(4.5rem, 8vw, 6.5rem); }
 .split-card code { white-space: nowrap; font-size: 0.85em; }
 .split-card .install-cmd { margin-top: var(--space-4); }
 
-.cta { padding: clamp(4.5rem, 8vw, 6.5rem) var(--gutter) var(--space-16); text-align: left; }
+.cta { padding: clamp(3.25rem, 5.5vw, 4.5rem) var(--gutter) var(--space-12); text-align: left; }
 .cta-card {
   max-width: 1240px; margin: 0 auto; border-radius: 36px; overflow: hidden; position: relative;
   background: radial-gradient(46rem 26rem at 88% -8rem, rgb(15 118 110 / 0.55), transparent 70%), var(--ink);
-  color: #c9c7c0; padding: clamp(2rem, 4vw, 3.2rem);
+  color: #c9c7c0; padding: clamp(1.6rem, 3vw, 2.4rem);
   display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-  gap: clamp(2rem, 5vw, 4.5rem); align-items: center;
+  gap: clamp(1.5rem, 4vw, 3.5rem); align-items: stretch;
 }
+.cta-copy { display: flex; flex-direction: column; justify-content: center; }
 .cta-copy p { margin: var(--space-6) 0 0; font-size: var(--text-lede); line-height: 1.6; max-width: 26rem; }
 .cta-action .install-cmd { margin-top: 0; }
 .cta h2 { color: var(--white); margin-inline: 0; font-size: clamp(2.4rem, 5vw, 4.2rem); }
-.cta-action { display: flex; flex-direction: column; justify-content: center; gap: var(--space-6); }
+.cta-action { display: flex; flex-direction: column; justify-content: center; gap: var(--space-4); }
 .cta h2 em { color: #5eead4; }
 .cta .install-cmd { margin: 0; max-width: 52rem; background: rgb(247 245 241 / 0.08); border-color: rgb(247 245 241 / 0.22); }
 .cta .actions { justify-content: flex-start; }
@@ -243,7 +259,9 @@ section.block { padding-top: clamp(4.5rem, 8vw, 6.5rem); }
   .fig-grid.cols-4, .fig-grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
   /* The 3-item group would leave a hole in 2 columns; its last card
      takes the full row instead. */
-  .fig-grid[data-count="3"] > .fig-card:first-child .plate { aspect-ratio: 12 / 5; }
+  .fig-grid[data-count="3"] > .fig-card:first-child { display: flex; }
+  .fig-grid[data-count="3"] > .fig-card:first-child .plate { aspect-ratio: 4 / 3; height: auto; }
+  .hero-copy { padding-bottom: 0; }
   .fig-card p { font-size: 0.9rem; }
   .stages { grid-template-columns: minmax(0, 1fr); }
   .showcase { padding-inline: 12px; }
