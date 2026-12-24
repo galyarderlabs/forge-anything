@@ -4,7 +4,7 @@
 # the machine grants capture (PipeWire) and input (Notify*). Frames
 # land as JPEG in the frame file (atomic rename); input events arrive
 # as JSON lines on stdin. Status lines go to the status file.
-import json, os, queue, shutil, signal, subprocess, sys, threading
+import json, os, queue, shutil, signal, subprocess, sys, threading, time
 
 FRAME, STATUS, TOKEN_FILE = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -201,6 +201,7 @@ def run():
         except Exception:
             return 0, 0
     phys_w, phys_h = geom("size")
+    pos_x, pos_y = geom("position")
     logical_w, logical_h = geom("logical_size")
     if not logical_w:
         logical_w, logical_h = phys_w, phys_h
@@ -244,12 +245,14 @@ def run():
         ["gst-launch-1.0", "-q",
          "pipewiresrc", "fd=%d" % pw_fd, "path=%d" % node_id,
          "!", "queue", "leaky=downstream", "max-size-buffers=1",
-         "!", "videorate", "!", "video/x-raw,framerate=15/1",
+         "!", "videorate", "!", "video/x-raw,framerate=20/1",
          ] + (["!", "videoscale", "add-borders=false", "!",
                "video/x-raw,width=%d,height=%d" % (frame_w, frame_h)]
               if frame_w and frame_h else []) + [
          "!", "videoconvert", "!", "jpegenc", "quality=28",
-         "!", "fdsink", "fd=1"],
+         # sync=false: fdsink otherwise paces on pipeline
+         # timestamps and adds buffering latency to every frame.
+         "!", "fdsink", "fd=1", "sync=false"],
         stdout=subprocess.PIPE, stderr=gst_log, pass_fds=(pw_fd,))
     STATE["gst"] = gst
     threading.Thread(target=frame_pump, args=(gst,), daemon=True).start()
@@ -297,7 +300,7 @@ def run():
                 continue
             try:
                 handle_input(session, node_id, ev, scale_x, scale_y,
-                                 logical_w, logical_h)
+                                 logical_w, logical_h, pos_x, pos_y)
             except Exception as e:
                 status("ready: input error: %s" % e)
 
@@ -317,6 +320,7 @@ def frame_pump(gst):
 def pump(gst):
     buf = b""
     last_frame = None
+    last_write = 0.0
     while True:
         # read1, not read: BufferedReader.read(n) blocks until n
         # bytes or EOF, so the tail of a frame sat in the buffer
@@ -339,12 +343,16 @@ def pump(gst):
                 break
             frame = buf[start:end + 2]
             buf = buf[end + 2:]
-            if frame == last_frame:
+            if frame == last_frame and time.time() - last_write < 10:
                 # Identical frame (videorate duplicates on a static
                 # desktop): rewriting it would bump mtime and
-                # defeat the viewer's ETag revalidation.
+                # defeat the viewer's ETag revalidation. Rewrite
+                # every 10s anyway as a heartbeat: the stall
+                # watchdog reads frame mtime, and a quiet desktop
+                # must not look stalled and force a new dialog.
                 continue
             last_frame = frame
+            last_write = time.time()
             tmp = FRAME + ".tmp"
             with open(tmp, "wb") as f:
                 f.write(frame)
@@ -376,18 +384,18 @@ def send_key(session, sym, state):
                GLib.Variant("(oa{sv}iu)", (session, {}, sym, state)))
 
 def handle_input(session, node_id, ev, scale_x=1.0, scale_y=None,
-                 logical_w=0, logical_h=0):
+                 logical_w=0, logical_h=0, pos_x=0, pos_y=0):
     kind = ev.get("type")
     if scale_y is None:
         scale_y = scale_x
-    x = float(ev.get("x", 0)) * scale_x
-    y = float(ev.get("y", 0)) * scale_y
+    x = pos_x + float(ev.get("x", 0)) * scale_x
+    y = pos_y + float(ev.get("y", 0)) * scale_y
     # Edge pixels are out of bounds for the portal ("Invalid
     # position"); clamp inside the logical stream.
     if logical_w:
-        x = min(max(x, 0.0), logical_w - 1)
+        x = min(max(x, pos_x), pos_x + logical_w - 1)
     if logical_h:
-        y = min(max(y, 0.0), logical_h - 1)
+        y = min(max(y, pos_y), pos_y + logical_h - 1)
     if kind in ("move", "click", "scroll", "down", "up"):
         notify("NotifyPointerMotionAbsolute",
                GLib.Variant("(oa{sv}udd)", (session, {}, node_id, x, y)))
