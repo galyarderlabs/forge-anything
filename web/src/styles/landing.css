@@ -52,13 +52,14 @@
 .hero-stage { position: relative; padding: 1.2rem 1.4rem 2.4rem; }
 .flow-card {
   position: relative; z-index: 2; border-radius: 28px; overflow: hidden;
-  border: 1px solid var(--plate-line); background: var(--plate-card);
+  border: 1px solid var(--plate-line);
+  background: linear-gradient(160deg, var(--accent-tint), var(--plate-card) 58%);
   box-shadow: 0 40px 80px -32px rgb(21 22 26 / 0.4);
   transform: rotate(-0.7deg); will-change: transform;
 }
 .flow-frame {
-  display: block; width: 100%; border: 0; background: var(--plate-card);
-  aspect-ratio: 4 / 3; pointer-events: none;
+  display: block; width: 100%; border: 0; background: transparent;
+  aspect-ratio: 3 / 2; pointer-events: none;
 }
 .stage-chips {
   list-style: none; display: flex; flex-wrap: wrap; gap: 0.45rem;
@@ -79,8 +80,10 @@
 }
 .float-card img { display: block; width: 100%; height: auto; filter: contrast(1.18) saturate(1.05); }
 .float-a { top: 0; right: 0; transform: rotate(4deg); }
-.float-card figcaption { font-family: var(--mono); font-size: 0.7rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); background: var(--surface); padding: 0.5rem 0.8rem; border-top: 1px solid var(--plate-line); }
-.float-b { bottom: 4.8rem; left: 0; transform: rotate(-4deg); }
+.float-card figcaption { font-family: var(--mono); font-size: 0.7rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink); background: var(--surface); padding: 0.5rem 0.8rem; border-top: 1px solid var(--plate-line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Bottom edge sits above the stage-chips row (chips top is ~6.1rem
+   from the stage bottom), so intention is never covered. */
+.float-b { bottom: 7.4rem; left: 0; transform: rotate(-4deg); }
 
 .hero .harness-strip { position: relative; margin-top: var(--space-4); background: color-mix(in srgb, var(--surface) 55%, transparent); }
 
@@ -112,10 +115,11 @@
 .showcase-panel[hidden] { display: none; }
 .panel-figure {
   border-radius: 24px; overflow: hidden; border: 1px solid rgb(247 245 241 / 0.16);
-  background: var(--plate-card); box-shadow: 0 36px 72px -28px rgb(0 0 0 / 0.65);
+  background: linear-gradient(160deg, var(--accent-tint), var(--plate-card) 58%);
+  box-shadow: 0 36px 72px -28px rgb(0 0 0 / 0.65);
 }
-.panel-figure { aspect-ratio: 4 / 3; }
-.panel-figure img { display: block; width: 100%; height: 100%; object-fit: cover; filter: contrast(1.18) saturate(1.05); }
+.panel-figure { aspect-ratio: 3 / 2; }
+.panel-figure img { display: block; width: 100%; height: 100%; object-fit: contain; filter: contrast(1.18) saturate(1.05); }
 .panel-text { margin-top: var(--space-8); max-width: 38rem; }
 .panel-text h2 { color: var(--white); font-size: clamp(1.9rem, 3.4vw, 2.9rem); }
 .panel-text p { font-size: var(--text-lede); line-height: 1.6; margin: var(--space-4) 0 0; }
@@ -138,19 +142,18 @@
   letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent-ink);
   text-align: left; margin-bottom: var(--space-6);
 }
-.fig-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); }
-.fig-grid > .fig-card:first-child { grid-column: span 2; }
-.fig-grid > .fig-card:first-child .plate { aspect-ratio: 16 / 9; }
-.fig-grid > .fig-card:first-child h4 { font-size: 1.3rem; }
-.fig-grid:has(> :nth-child(5)):not(:has(> :nth-child(6))) > .fig-card:nth-child(n+4) { grid-column: span 2; }
-.fig-grid:has(> :nth-child(6)) > .fig-card:nth-child(n+5) { grid-column: span 2; }
-.fig-grid > .fig-card:nth-child(even) .plate { background: var(--surface); }
-.fig-card { padding: var(--space-3); border-radius: 20px; transition: transform 260ms var(--ease-out), box-shadow 260ms var(--ease-hover); }
-.fig-card .plate { border-radius: 14px; overflow: hidden; background: var(--accent-tint); }
-.fig-card .plate { aspect-ratio: 4 / 3; }
-.fig-card .plate img { width: 100%; height: 100%; object-fit: cover; filter: contrast(1.22) saturate(1.06); }
-.fig-card h4 { color: var(--ink); font-size: 1.05rem; margin: var(--space-4) var(--space-2) 0; }
-.fig-card p { margin: var(--space-1) var(--space-2) var(--space-2); font-size: 0.96rem; line-height: 1.5; }
+.fig-grid { gap: var(--space-4); }
+.fig-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.fig-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fig-grid > .fig-card:nth-child(even) .plate { background: linear-gradient(160deg, var(--surface), var(--plate-card) 58%); }
+.fig-card { display: flex; flex-direction: column; padding: var(--space-3); border-radius: 20px; transition: transform 260ms var(--ease-out), box-shadow 260ms var(--ease-hover); }
+.fig-card .plate { border-radius: 14px; overflow: hidden; background: linear-gradient(160deg, var(--accent-tint), var(--plate-card) 58%); }
+.fig-card .plate { aspect-ratio: 3 / 2; }
+.fig-card .plate img { width: 100%; height: 100%; object-fit: contain; filter: contrast(1.22) saturate(1.06); }
+.fig-card h4 { color: var(--ink); font-size: 1.05rem; margin: var(--space-4) var(--space-2) 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Two lines reserved for every value line, so cards in a row end at
+   the same height and none leaves empty space under its text. */
+.fig-card p { margin: var(--space-1) var(--space-2) var(--space-2); font-size: 0.96rem; line-height: 1.5; min-height: 3em; }
 @media (hover: hover) and (pointer: fine) {
   .fig-card:hover { transform: translateY(-6px) rotate(-0.4deg); box-shadow: var(--shadow-float); }
 }
@@ -173,7 +176,7 @@
 }
 .cta h2 { color: var(--white); margin-inline: 0; font-size: clamp(2.6rem, 6vw, 5rem); }
 .cta h2 em { color: #5eead4; }
-.cta .install-cmd { margin: var(--space-10, 2.5rem) 0 0; max-width: 44rem; background: rgb(247 245 241 / 0.08); border-color: rgb(247 245 241 / 0.22); }
+.cta .install-cmd { margin: var(--space-10, 2.5rem) 0 0; max-width: 52rem; background: rgb(247 245 241 / 0.08); border-color: rgb(247 245 241 / 0.22); }
 .cta .actions { justify-content: flex-start; }
 .btn-light { background: var(--white); color: var(--ink); }
 .btn-outline-light { background: transparent; color: var(--white); border: 1px solid rgb(247 245 241 / 0.4); }
@@ -183,7 +186,7 @@
 }
 
 @media (max-width: 1080px) {
-  .fig-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .fig-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stages { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stages li:nth-child(even) { transform: none; }
 }
@@ -203,13 +206,15 @@
   .hero h1 { font-size: clamp(2.5rem, 11.5vw, 3.2rem); }
   .float-card { width: 34%; }
   .float-a { top: -0.4rem; right: -0.2rem; }
-  .float-b { bottom: 6.4rem; left: -0.2rem; }
-  .flow-frame { aspect-ratio: 4 / 3; }
+  /* Chips wrap to two rows on phones; keep the card above both. */
+  .float-b { bottom: 9.6rem; left: -0.2rem; }
+  .flow-frame { aspect-ratio: 3 / 2; }
   .stage-chips { gap: 0.35rem; padding-inline: 0.6rem; }
   .stage-chips li { font-size: 0.7rem; padding: 0.26rem 0.6rem; }
-  .fig-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
-  .fig-grid > .fig-card:first-child { grid-column: span 2; }
-  .fig-grid:has(> :nth-child(5)) > .fig-card:nth-child(n+4) { grid-column: span 1; }
+  .fig-grid.cols-4, .fig-grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+  /* The 3-item group would leave a hole in 2 columns; its last card
+     takes the full row instead. */
+  .fig-grid[data-count="3"] > .fig-card:last-child { grid-column: span 2; }
   .fig-card p { font-size: 0.9rem; }
   .stages { grid-template-columns: minmax(0, 1fr); }
   .showcase { padding-inline: 12px; }
