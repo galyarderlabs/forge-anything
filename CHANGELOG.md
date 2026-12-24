@@ -4,6 +4,14 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.15] - 2026-12-24
+
+### Fixed
+
+- **Computer-use session no longer refused by overlay check.**
+  cua-driver 0.84 `get_agent_cursor_state` has no `visible`
+  field; hidden overlay reports `position: null`.
+
 ## [4.26.14] - 2026-12-24
 
 ### Fixed
