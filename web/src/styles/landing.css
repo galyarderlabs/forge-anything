@@ -610,7 +610,7 @@ div.install-cmd > .copy-btn { flex: none; }
       linear-gradient(90deg, rgb(247 245 241 / 0.58), rgb(15 118 110 / 0.03));
   }
   .cta-facts { align-self: end; padding: var(--space-4) var(--space-3); }
-  .cta-card { row-gap: var(--space-6); padding: 2.1rem 1.25rem 1.4rem; border-radius: 28px; }
+  .cta-card { row-gap: var(--space-8); padding: 2.6rem 1.25rem 1.75rem; border-radius: 28px; }
   .cta { padding-inline: 12px; }
   .cta h2 { font-size: 2rem; }
   .cta-copy p { font-size: 1rem; }

@@ -712,11 +712,16 @@ main{position:relative;z-index:0}
       linear-gradient(180deg, rgb(247 245 241 / 0.95) 0%, rgb(247 245 241 / 0.8) 40%, rgb(227 239 236 / 0.26) 70%, rgb(247 245 241 / 0.5) 100%),
       linear-gradient(90deg, rgb(247 245 241 / 0.46), rgb(15 118 110 / 0.02));
   }
-  .footer-flow { padding-top: 2.25rem; font-size: 0.66rem; }
+  .footer-flow { padding-top: 3.5rem; font-size: 0.66rem; }
   .site-footer { padding-inline: 12px; }
-  .footer-card { padding: 1.7rem 1.25rem 1.2rem; border-radius: 28px; }
+  .footer-card { padding: 2.1rem 1.25rem 1.5rem; border-radius: 28px; }
   .footer-brand p { margin-top: var(--space-2); font-size: 0.97rem; }
   .footer-grid { gap: var(--space-4) var(--space-3); }
   .footer-grid nav a { font-size: 0.97rem; }
   .footer-base { margin-top: var(--space-3); padding-top: var(--space-3); font-size: 0.92rem; }
+}
+.nav-actions .nav-star { gap: 0.45rem; }
+.nav-star-count {
+  background: rgb(247 245 241 / 0.18); border-radius: var(--radius-pill);
+  padding: 0.08rem 0.5rem; font-size: 0.85em; font-variant-numeric: tabular-nums;
 }

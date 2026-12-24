@@ -60,7 +60,11 @@ const nav = [
           ))}
         </nav>
         <div class="nav-actions">
-          <a class="nav-cta" href={`${base}install/`} aria-current={current === 'install' ? 'page' : undefined}>Install</a>
+          <a class="nav-cta nav-star" href="https://github.com/galyarderlabs/forge-anything" aria-label="Star Forge Anything on GitHub">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.767 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg>
+            <span>Star</span>
+            <span class="nav-star-count" data-star-count>38</span>
+          </a>
           <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="site-nav">
             <span></span><span></span><span></span>
           </button>
@@ -114,6 +118,14 @@ const nav = [
       </div>
     </footer>
     <script>
+      // Live star count in the navbar; static fallback stays if offline.
+      fetch('https://api.github.com/repos/galyarderlabs/forge-anything')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          const el = document.querySelector('[data-star-count]');
+          if (el && d && typeof d.stargazers_count === 'number') el.textContent = String(d.stargazers_count);
+        })
+        .catch(() => {});
       // Mobile menu: one slim row, links drop below the bar.
       const toggle = document.querySelector('.nav-toggle');
       const header = document.querySelector('.site-header');
