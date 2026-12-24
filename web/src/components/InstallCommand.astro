@@ -2,9 +2,13 @@
 interface Props { command: string; }
 const { command } = Astro.props;
 // Break opportunities only after slashes and before the pipe, so the
-// command wraps at path boundaries and never mid-word.
+// command wraps at path boundaries and never mid-word. Hyphens become
+// non-breaking hyphens: a plain hyphen is itself a soft-wrap
+// opportunity, which is how the CTA box broke forge-/anything even
+// with the wbr hints in place.
 const display = command
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/-/g, '&#8209;')
   .replace(/\//g, '/<wbr />')
   .replace(/ \| /g, ' <wbr />| ');
 ---

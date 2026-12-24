@@ -5,7 +5,7 @@ import '../styles/landing.css';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
-const fig = (name: string) => `${base}figures/${name}.svg?v=fix1`;
+const fig = (name: string) => `${base}figures/${name}.svg?v=fix2`;
 const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const slides = [
@@ -24,13 +24,13 @@ const stages = [
 ];
 
 const groups = [
-  { name: 'The method', items: [
+  { name: 'The method', cols: 4, items: [
     ['agents', 'Agents', 'One agent per recurring job, memory included.'],
     ['commands', 'Commands', '/plan, /tdd, /review, /ship. Same everywhere.'],
     ['hooks', 'Hooks', 'Every session starts oriented, map injected once.'],
     ['planning', 'Planning', 'Goals break into checkable tasks first.'],
   ]},
-  { name: 'Delivery', items: [
+  { name: 'Delivery', cols: 3, items: [
     ['scaffold', 'Scaffold', 'Seventeen departments, ready in one command.'],
     ['cli', 'CLI', 'One binary. Scaffolds, serves, deploys, verifies.'],
     ['plugins', 'Plugins', 'Native plugins for every major harness.'],
@@ -38,7 +38,7 @@ const groups = [
     ['deploy', 'Deploy', 'Your tunnel, your token, your machine.'],
     ['upgrade', 'Upgrade', 'Checksum-verified releases, one command.'],
   ]},
-  { name: 'The machine', items: [
+  { name: 'The machine', cols: 3, items: [
     ['browser', 'Browser', 'Visible browser, persistent profile. Log in once.'],
     ['files', 'Files and shell', 'Atomic patches, not rewrites.'],
     ['media', 'Media', 'Images, video, and 3D ship with the work.'],
@@ -46,7 +46,7 @@ const groups = [
     ['memory', 'Memory', 'What one session learns, the next one finds.'],
     ['schedule', 'Schedule', 'Recurring work runs and reports back.'],
   ]},
-  { name: 'Company and proof', items: [
+  { name: 'Company and proof', cols: 3, items: [
     ['departments', 'Departments', 'Seventeen, from engineering to life.'],
     ['company', 'Company import', 'A whole agent company as one package.'],
     ['security', 'Security', 'Approval gates, byte-exact undo.'],
@@ -75,13 +75,13 @@ const groups = [
       </div>
       <div class="hero-stage" data-hero>
         <div class="flow-card" data-parallax="6">
-          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix1`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
+          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix2`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
           <ol class="stage-chips" aria-label="intention, goal, shipped, earned, hopeback">
             <li>intention</li><li>goal</li><li>shipped</li><li>earned</li><li>hopeback</li>
           </ol>
         </div>
-        <figure class="float-card float-a" data-parallax="18"><img src={fig('skills')} alt="" width="640" height="480" loading="eager" /><figcaption>Skills · the method</figcaption></figure>
-        <figure class="float-card float-b" data-parallax="26"><img src={fig('verify')} alt="" width="640" height="480" loading="eager" /><figcaption>Verify · proof first</figcaption></figure>
+        <figure class="float-card float-a" data-parallax="18"><img src={fig('skills')} alt="" width="640" height="480" loading="eager" /><figcaption>Skills</figcaption></figure>
+        <figure class="float-card float-b" data-parallax="26"><img src={fig('verify')} alt="" width="640" height="480" loading="eager" /><figcaption>Verify</figcaption></figure>
       </div>
     </div>
     <div class="harness-strip" aria-label="Works with Claude Code, Codex, Cursor, OpenCode, Copilot CLI, Hermes, Antigravity, OMP, and any chatbot through MCP">
@@ -138,7 +138,7 @@ const groups = [
     {groups.map((group) => (
       <div class="catalog-group">
         <h3 data-reveal>{group.name}</h3>
-        <div class="fig-grid">
+        <div class={`fig-grid cols-${group.cols}`} data-count={group.items.length}>
           {group.items.map(([src, title, value]) => (
             <article class="fig-card" data-reveal>
               <figure class="plate"><img src={fig(src)} alt={`${title} machine`} width="640" height="480" loading="lazy" decoding="async" /></figure>

@@ -373,14 +373,15 @@ const plate = (bodySvg) => K.plateHtml({
 });
 const MOBILE_CSS = `<style>
 :root{color-scheme:light}
-html,body{margin:0;background:#fbfbfa;overflow:hidden}
+/* Transparent page: the hero card's tint shows through the isometric
+   top corners instead of a white void. The svg fills the 3:2 frame
+   height (meet), so the machine is never clipped. */
+html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 .iso-plate-corners,.iso-legend{display:none}
-.iso-page{width:100%;margin:0}
-.iso-figure{margin:0}
-.iso-plate{padding:0;box-shadow:none;overflow:hidden;background:#fbfbfa}
-/* The svg viewBox is cropped to the machine (see cropViewBox), so it
-   fills the hero frame edge to edge instead of floating in white. */
-.iso-plate .iso-svg{width:100%;max-width:none;margin:0;display:block}
+.iso-page{width:100%;height:100%;margin:0}
+.iso-figure{margin:0;height:100%}
+.iso-plate{padding:0;height:100%;box-shadow:none;overflow:hidden;background:transparent}
+.iso-plate .iso-svg{width:100%;height:100%;max-width:none;margin:0;display:block}
 </style>`;
 // Crop the plate svg to the machine's drawn bounds, expanded to 4:3 to
 // match the hero frame aspect. Moving parts stay inside the base plate,
