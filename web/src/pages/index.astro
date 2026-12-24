@@ -5,7 +5,7 @@ import '../styles/landing.css';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
-const fig = (name: string) => `${base}figures/${name}.svg?v=fix2`;
+const fig = (name: string) => `${base}figures/${name}.svg?v=fix3`;
 const installCmd = 'curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh';
 
 const slides = [
@@ -30,7 +30,7 @@ const groups = [
     ['hooks', 'Hooks', 'Every session starts oriented, map injected once.'],
     ['planning', 'Planning', 'Goals break into checkable tasks first.'],
   ]},
-  { name: 'Delivery', cols: 3, items: [
+  { name: 'Delivery', cols: 4, items: [
     ['scaffold', 'Scaffold', 'Seventeen departments, ready in one command.'],
     ['cli', 'CLI', 'One binary. Scaffolds, serves, deploys, verifies.'],
     ['plugins', 'Plugins', 'Native plugins for every major harness.'],
@@ -38,7 +38,7 @@ const groups = [
     ['deploy', 'Deploy', 'Your tunnel, your token, your machine.'],
     ['upgrade', 'Upgrade', 'Checksum-verified releases, one command.'],
   ]},
-  { name: 'The machine', cols: 3, items: [
+  { name: 'The machine', cols: 4, items: [
     ['browser', 'Browser', 'Visible browser, persistent profile. Log in once.'],
     ['files', 'Files and shell', 'Atomic patches, not rewrites.'],
     ['media', 'Media', 'Images, video, and 3D ship with the work.'],
@@ -46,7 +46,7 @@ const groups = [
     ['memory', 'Memory', 'What one session learns, the next one finds.'],
     ['schedule', 'Schedule', 'Recurring work runs and reports back.'],
   ]},
-  { name: 'Company and proof', cols: 3, items: [
+  { name: 'Company and proof', cols: 4, items: [
     ['departments', 'Departments', 'Seventeen, from engineering to life.'],
     ['company', 'Company import', 'A whole agent company as one package.'],
     ['security', 'Security', 'Approval gates, byte-exact undo.'],
@@ -71,11 +71,15 @@ const groups = [
           <a class="btn btn-primary" href={`${base}install/`}>Install Forge</a>
           <a class="btn btn-ghost" href={`${repo}/docs/end-to-end-example.md`}>See one mission run</a>
         </div>
-        <p class="hero-proof" data-hero><strong>17</strong> departments <span aria-hidden="true">·</span> <strong>8</strong> harnesses + any chatbot <span aria-hidden="true">·</span> GPL-3.0</p>
+        <ul class="hero-proof" data-hero>
+          <li><strong>17</strong><span>departments</span></li>
+          <li><strong>8</strong><span>harnesses + any chatbot</span></li>
+          <li><strong>GPL-3.0</strong><span>free software</span></li>
+        </ul>
       </div>
       <div class="hero-stage" data-hero>
         <div class="flow-card" data-parallax="6">
-          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix2`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
+          <iframe class="flow-frame" src={`${base}figures/forge-flow.html?v=fix3`} title="The Forge flow machine, running intention to hopeback on its own" loading="eager"></iframe>
           <ol class="stage-chips" aria-label="intention, goal, shipped, earned, hopeback">
             <li>intention</li><li>goal</li><li>shipped</li><li>earned</li><li>hopeback</li>
           </ol>
@@ -168,11 +172,16 @@ const groups = [
 
   <section class="cta" aria-label="Install Forge">
     <div class="cta-card" data-reveal>
-      <h2>Give your agent<br />the <em>system.</em></h2>
-      <InstallCommand command={installCmd} />
-      <div class="actions">
-        <a class="btn btn-light" href={`${base}install/`}>Install Forge</a>
-        <a class="btn btn-outline-light" href="https://github.com/galyarderlabs/forge-anything">Star on GitHub</a>
+      <div class="cta-copy">
+        <h2>Give your agent<br />the <em>system.</em></h2>
+        <p>One install, every harness, proof at every stage. Free software, yours to run.</p>
+      </div>
+      <div class="cta-action">
+        <InstallCommand command={installCmd} />
+        <div class="actions">
+          <a class="btn btn-light" href={`${base}install/`}>Install Forge</a>
+          <a class="btn btn-outline-light" href="https://github.com/galyarderlabs/forge-anything">Star on GitHub</a>
+        </div>
       </div>
     </div>
   </section>
@@ -229,7 +238,7 @@ const groups = [
     const panels = [...document.querySelectorAll<HTMLElement>('[data-panel]')];
     let current = 0;
     let progressTween: gsap.core.Tween | null = null;
-    const DURATION = 5;
+    const DURATION = 9;
 
     function show(index: number, animate = true) {
       current = index;
