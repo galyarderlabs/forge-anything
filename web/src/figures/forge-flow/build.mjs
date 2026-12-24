@@ -373,14 +373,14 @@ const plate = (bodySvg) => K.plateHtml({
 });
 const MOBILE_CSS = `<style>
 :root{color-scheme:light}
+html,body{margin:0;background:#fbfbfa;overflow:hidden}
 .iso-plate-corners,.iso-legend{display:none}
-.iso-plate{padding:8px}
-@media (max-width:640px){
-  .iso-page{width:100%;margin:0}
-  .iso-figure{margin:0}
-  .iso-plate{padding:4px;box-shadow:none;overflow:hidden}
-  .iso-plate .iso-svg{width:100%;max-width:100%;margin-left:0}
-}
+.iso-page{width:100%;margin:0}
+.iso-figure{margin:0}
+.iso-plate{padding:0;box-shadow:none;overflow:hidden;background:#fbfbfa}
+/* The machine occupies the middle of its viewBox; scale into the empty
+   margins so it fills the hero frame instead of floating in white. */
+.iso-plate .iso-svg{width:100%;max-width:none;margin:0;transform:scale(1.32);transform-origin:50% 46%}
 </style>`;
 writeFileSync(new URL('../../../public/figures/forge-flow.html', import.meta.url),
   K.pageHtml({ title: 'The Forge flow', theme: 'light', body: plate(svgDark), script: kitScript() + live, width: 820 })
