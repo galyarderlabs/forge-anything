@@ -61,7 +61,7 @@ export function buildFigure(label, fn, { baseW = 228, baseD = 148, top = 168 } =
   // plate is light. Kit light tones are tuned for a large card; at
   // 390px the mid/lo lines sink, so deepen them and thicken strokes.
   const svg = K.figureSvg({ width: W, height: H, label, body, standalone: 'light' })
-    .replace('</svg>', `<style>.iso[data-theme="light"]{--anatomy-mid:#45454b;--anatomy-lo:#6f6f76;--anatomy-faint:#b9b9b2;--anatomy-shade-0:#b8b8af;--anatomy-shade-1:#c9c9c2;--anatomy-shade-2:#dbdbd4;--anatomy-shade-3:#eaeae4;--anatomy-face:#f2f2ed;--anatomy-lit-shade:#d3d3cb;--anatomy-weight:1.3px}</style></svg>`);
+    .replace('</svg>', `<style>.iso[data-theme="light"]{--anatomy-hi:#17181c;--anatomy-mid:#2e2f36;--anatomy-lo:#4b4c54;--anatomy-faint:#8f8f87;--anatomy-shade-0:#83837b;--anatomy-shade-1:#a3a39b;--anatomy-shade-2:#c0c0b8;--anatomy-shade-3:#dbdbd3;--anatomy-face:#e6e6de;--anatomy-top:#f0f0e8;--anatomy-lit:#0f766e;--anatomy-lit-top:#bfe8df;--anatomy-lit-shade:#7fc4b8;--anatomy-weight:1.5px}</style></svg>`);
   const result = A.audit(R, P);
   return { svg, parts, failures: A.failures(result), report: A.report(result) };
 }

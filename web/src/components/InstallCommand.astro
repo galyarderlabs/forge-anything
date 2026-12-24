@@ -10,7 +10,9 @@ const display = command
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/-/g, '&#8209;')
   .replace(/\//g, '/<wbr />')
-  .replace(/ \| /g, ' <wbr />| ');
+  .replace(/ \| /g, ' <wbr />| ')
+  .replace('raw.githubusercontent.com/', 'raw.githubusercontent.com/<br /><span class="cmd-cont">')
+  .replace(/^(.*<span class="cmd-cont">.*)$/, '$1</span>');
 ---
 <div class="install-cmd">
   <span class="prompt" aria-hidden="true">$</span>
