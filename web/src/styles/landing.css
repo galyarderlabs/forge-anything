@@ -44,7 +44,7 @@
 .hero .h1-a { color: var(--ink); }
 .hero .h1-b {
   font-family: Charter, "Bitstream Charter", Georgia, "Times New Roman", serif;
-  font-style: italic; font-weight: 500; color: var(--accent-ink);
+  font-style: italic; font-weight: 500; color: #9a4a12;
 }
 .hero .lede { margin: var(--space-6) 0 0; max-width: 34rem; }
 .hero .install-cmd { margin-top: var(--space-8); }

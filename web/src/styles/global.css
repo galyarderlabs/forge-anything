@@ -437,7 +437,7 @@ td.us { color: var(--ink); font-weight: 550; }
    difference does not read. */
 h1 em, h2 em {
   font-family: Charter, "Bitstream Charter", Georgia, "Times New Roman", serif;
-  font-style: italic; font-weight: 500; color: var(--accent-ink);
+  font-style: italic; font-weight: 500; color: #9a4a12;
 }
 h1, h2, h3, p, li, td, th { overflow-wrap: break-word; }
 .install-cmd { width: 100%; border: 1px solid #2a2c31; }
