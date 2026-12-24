@@ -1,0 +1,99 @@
+---
+import Base from '../layouts/Base.astro';
+
+const base = import.meta.env.BASE_URL;
+const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
+---
+
+<Base
+  title="Connect a chatbot"
+  description="Any chatbot that speaks MCP can use Forge Anything: the MCP carries the tools and the workflow, and the chatbot is just the chat window. Install once, deploy through your own Cloudflare account, connect, approve, and ask it to work."
+  current="chatbot"
+>
+  <div class="wrap">
+    <div class="page-head">
+      <p class="eyebrow">Chatbot</p>
+      <h1>A plain chatbot, made agentic.</h1>
+      <p class="lede">
+        Any chatbot that speaks MCP can use Forge Anything: the MCP carries
+        the tools and the workflow, and the chatbot is just the chat window.
+        Install it once, put it on the internet, connect the chatbot, approve
+        it, and ask it to work. The chatbot never installs the skills; it uses
+        the MCP.
+      </p>
+    </div>
+
+    <section class="block" aria-labelledby="steps">
+      <h2 id="steps">The steps</h2>
+      <ol class="stages">
+        <li>
+          <span class="n">1</span>
+          <div>
+            <h3>Install the CLI</h3>
+            <p>On the machine that will run the MCP server:</p>
+            <pre><code>curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
+forge-anything --version</code></pre>
+          </div>
+        </li>
+        <li>
+          <span class="n">2</span>
+          <div>
+            <h3>Give the MCP an address the chatbot can reach</h3>
+            <p>
+              Chatbots run in their company's cloud, so the server must be
+              reachable from the internet over HTTPS. <code>deploy</code> does
+              the whole thing through your own Cloudflare account: it logs in
+              once in your browser, creates the tunnel, sets the DNS record
+              for your domain, generates the bearer token, and installs the
+              MCP server and the tunnel as services that keep running after
+              the terminal closes.
+            </p>
+            <pre><code>forge-anything deploy --domain mcp.&lt;your-domain&gt; --dry-run
+forge-anything deploy --domain mcp.&lt;your-domain&gt;</code></pre>
+            <p>
+              It prints the public URL and the bearer token once. Save the
+              token: anyone with it can call the MCP, and the MCP can read and
+              write files and run shell commands, so do not publish the URL.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="n">3</span>
+          <div>
+            <h3>Connect the chatbot</h3>
+            <p>
+              Add the MCP URL as a custom MCP server in the chatbot, on a plan
+              that allows custom MCP servers. Browser clients connect with
+              OAuth at the same URL; the authorize screen asks for the bearer
+              token as the secret. Per-chatbot notes are in
+              <a href={`${repo}/docs/CHATBOT.md`}>docs/CHATBOT.md</a>.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="n">4</span>
+          <div>
+            <h3>Ask it to work</h3>
+            <p>
+              The chatbot now has the essential tools for an agentic company
+              or a personal assistant: files and shell, browser and desktop
+              control, memory, planning, scheduling, and the workflow that
+              carries all of it, intention to hopeback.
+            </p>
+          </div>
+        </li>
+      </ol>
+      <div class="note">
+        <strong>Your machine, your account, your token.</strong> The server
+        runs where you installed it, the tunnel is on your own Cloudflare
+        account, and every HTTP call is behind the bearer token. Stopping the
+        services and rotating the token are covered in
+        <a href={`${repo}/docs/DEPLOY.md`}>docs/DEPLOY.md</a>.
+      </div>
+      <div class="actions">
+        <a class="btn btn-primary" href={`${base}install/`}>Install the CLI</a>
+        <a class="btn btn-ghost" href={`${repo}/docs/CHATBOT.md`}>Full chatbot guide</a>
+      </div>
+    </section>
+  </div>
+</Base>

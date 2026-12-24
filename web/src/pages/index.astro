@@ -1,0 +1,233 @@
+---
+import Base from '../layouts/Base.astro';
+
+const base = import.meta.env.BASE_URL;
+---
+
+<Base
+  title="Forge Anything"
+  description="Forge Anything is the whole system around an AI agent: skills, agents, commands, a scaffold, a CLI, and an MCP server, so work is planned, built, checked against evidence, shipped, earned from, and given back. In your company, and in your life."
+  current="home"
+>
+  <div class="wrap">
+    <div class="hero">
+      <div class="hero-grid">
+        <div>
+          <p class="eyebrow">A whole system for AI agents</p>
+          <h1>Forge anything with AI agents.</h1>
+          <p class="lede">
+            Using an AI agent shouldn't be just generating code, and the agent
+            shouldn't be confused. Forge Anything is the foundation underneath:
+            the rules and the workflow that hold the work together, for a
+            company operation, a personal setup, or a plain chatbot that
+            becomes agentic the moment it connects.
+          </p>
+          <p class="flow-line">intention &gt; goal &gt; shipped &gt; earned &gt; hopeback</p>
+          <div class="actions">
+            <a class="btn btn-primary" href={`${base}install/`}>Install</a>
+            <a class="btn btn-ghost" href={`${base}how-it-works/`}>How it works</a>
+          </div>
+        </div>
+        <figure class="figure-card">
+          <div class="figure-frame">
+            <iframe
+              src={`${base}figures/forge-flow.html`}
+              title="Fig 1 — The Forge flow as a bench forge line: a billet is pressed to the die, crated, weighed, and part of what it earned rides back to the hopper"
+              loading="lazy"
+            ></iframe>
+          </div>
+          <figcaption>
+            <strong>Fig 1 — the flow as a forge line.</strong> A raw billet
+            (intention) rides the carriage: the press shapes it to the die
+            (goal), the gate crates it (shipped), the balance weighs what it
+            earned (earned), and the return carrier sends part of that back to
+            the hopper as feedstock for the next intention (hopeback). Drag
+            to scrub the cycle; every readout number comes from the same model
+            that moves the parts.
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+
+    <section class="block" aria-labelledby="why">
+      <h2 id="why">Why a system, not a piece</h2>
+      <p class="section-lede">
+        Left to itself, an AI agent takes the shortest path and stops at a
+        draft. It has no rules for what comes after the first output, no clean
+        place to start, no way to reach the tools and people it needs, and no
+        way to turn work into income. The work ends at a draft, not at
+        something shipped, sold, and given back.
+      </p>
+      <p class="section-lede">
+        Forge Anything is the whole system, not one piece. The rules and the
+        workflow hold it together, and it covers the whole company and life,
+        not just code: product, growth, security, infrastructure, legal and
+        finance, and knowledge, alongside engineering. Engineering is one
+        department of seventeen, not the whole point.
+      </p>
+    </section>
+
+    <section class="block" aria-labelledby="pieces">
+      <h2 id="pieces">Three pieces do the work</h2>
+      <ul class="pieces">
+        <li class="piece">
+          <p class="role">How each job is done</p>
+          <h3>Skills</h3>
+          <p>
+            One skill per job, a workflow with steps and exit criteria,
+            grouped by department, from engineering and product to finance,
+            legal, and life. The method lives in the skill, nowhere else.
+          </p>
+        </li>
+        <li class="piece">
+          <p class="role">Who does it</p>
+          <h3>Agents</h3>
+          <p>
+            One agent per recurring job, a role with a judgment standard, a
+            memory of what was decided, and the skills it reads to do the
+            work. An agent never grades its own work.
+          </p>
+        </li>
+        <li class="piece">
+          <p class="role">When it starts</p>
+          <h3>Commands</h3>
+          <p>
+            One line that dispatches agents or a skill, like <code>/ship</code>
+            for a release, so the operator starts the work instead of
+            explaining it.
+          </p>
+        </li>
+      </ul>
+      <h2 style="margin-top: 44px;">Three pieces deliver it to the agent</h2>
+      <ul class="pieces">
+        <li class="piece">
+          <p class="role">Start clean</p>
+          <h3>Scaffold</h3>
+          <p>
+            <code>forge-anything scaffold</code> drops a tidy repo into a
+            folder: the docs structure, the departments, and the empty
+            <code>.agents/</code> layout for the project's own skills,
+            agents, and commands. Start clean, not from a blank page.
+          </p>
+        </li>
+        <li class="piece">
+          <p class="role">Build, serve, check</p>
+          <h3>CLI</h3>
+          <p>
+            <code>forge-anything</code> scaffolds a project, imports company
+            packages, serves the MCP, smoke-tests the repo, deploys the MCP
+            to the internet through your own Cloudflare account, and upgrades
+            itself and the harness plugins.
+          </p>
+        </li>
+        <li class="piece">
+          <p class="role">Carries all of it</p>
+          <h3>MCP</h3>
+          <p>
+            <code>forge-anything mcp</code> gives any agent, or even a regular
+            chatbot, the essential tools for an agentic company or a personal
+            assistant: files and shell, browser and desktop control, memory,
+            planning, scheduling, and the workflow that carries all of it.
+            Install the MCP, not the skills.
+          </p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="block" aria-labelledby="flow">
+      <h2 id="flow">One flow, five stages</h2>
+      <p class="section-lede">
+        The same flow runs a company operation and a personal life. The flow
+        closes at give back, and the next cycle starts at Ideas.
+      </p>
+      <ol class="stages">
+        <li>
+          <span class="n">1</span>
+          <div>
+            <h3>Ideas</h3>
+            <p>
+              An intention worth keeping enters, with the story of why it
+              matters. It becomes something worth doing: a product, a service,
+              a piece of content, a system for your own life.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="n">2</span>
+          <div>
+            <h3>Goal</h3>
+            <p>
+              The ambition made checkable. Say what you want, in plain words,
+              and what done looks like; the work gets a plan, with the rules
+              and the workflow that fit it. A goal that serves no dream is
+              just a task.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="n">3</span>
+          <div>
+            <h3>Ship</h3>
+            <p>
+              The cold middle. The agent plans it, builds it, checks every
+              claim against evidence, and puts it in front of people, with
+              proof of what was intended, done, and verified. Distribution is
+              where the build loop ends, not a draft in a folder.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="n">4</span>
+          <div>
+            <h3>Earn</h3>
+            <p>
+              Price it, sell it, collect it, reconcile it. Work that cannot
+              earn is a hobby; income is a stage with real numbers, not a
+              metaphor.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="n">5</span>
+          <div>
+            <h3>Give back</h3>
+            <p>
+              Return what you earned, in whatever form fits (skills, content,
+              tools, time, money), so the next person has hope to start and
+              the next cycle starts at Ideas. Hope is the output, not a
+              slogan.
+            </p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="block" aria-labelledby="rules">
+      <h2 id="rules">The rules</h2>
+      <ul class="rules">
+        <li>
+          <p><strong>Human-directed.</strong> Public, financial, and production actions need a human's approval.</p>
+        </li>
+        <li>
+          <p><strong>Evidence before completion.</strong> No claim counts without proof you can check.</p>
+        </li>
+        <li>
+          <p><strong>Tests before fixes.</strong> Nothing ships unverified.</p>
+        </li>
+        <li>
+          <p><strong>Ship it.</strong> Distribution is where the build loop ends, not at a draft.</p>
+        </li>
+      </ul>
+      <div class="note">
+        <strong>Not a kanban board, not a prompt pack, not another AI agent.</strong>
+        This is the right way to work: rules and a workflow, simple as that,
+        in your company, and in your life. Free software under the
+        GPL-3.0-or-later, free and always will be.
+      </div>
+      <div class="actions">
+        <a class="btn btn-primary" href={`${base}install/`}>Install Forge Anything</a>
+        <a class="btn btn-ghost" href={`${base}chatbot/`}>Connect a chatbot</a>
+      </div>
+    </section>
+  </div>
+</Base>

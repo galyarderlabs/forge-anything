@@ -1,0 +1,109 @@
+---
+import Base from '../layouts/Base.astro';
+
+const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
+---
+
+<Base
+  title="Comparison"
+  description="How Forge Anything compares with Superpowers, Agent Skills, and Matt Pocock's skills: the difference is kind, not size. A whole system for work and life, against three skill collections for engineering."
+  current="comparison"
+>
+  <div class="wrap">
+    <div class="page-head">
+      <p class="eyebrow">Comparison</p>
+      <h1>The difference is kind, not size.</h1>
+      <p class="lede">
+        Forge Anything is a whole system for AI agents: essential skills,
+        agents, commands, hooks, a CLI, and an MCP server, for work and life,
+        where the best standard is the default path, not an option. The three
+        skill collections people hear about most are shaped differently, and
+        all three are good. This is an honest map so you can pick the one that
+        fits how you work, or borrow across all four.
+      </p>
+    </div>
+
+    <section class="block" aria-labelledby="glance">
+      <h2 id="glance">At a glance</h2>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col"></th>
+              <th scope="col">Forge Anything</th>
+              <th scope="col">Superpowers</th>
+              <th scope="col">Agent Skills</th>
+              <th scope="col">Matt Pocock's skills</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Core idea</th>
+              <td>A whole system for AI agents: essential skills, agents, commands, hooks, CLI, and MCP, for work and life</td>
+              <td>A complete software development methodology built on composable skills</td>
+              <td>Encode the full senior-engineering lifecycle as skills</td>
+              <td>One expert's Claude Code workflow, open-sourced and evolving</td>
+            </tr>
+            <tr>
+              <th scope="row">Scope</th>
+              <td>Company and life: seventeen departments from Executive and Engineering to Finance, Legal, and Life</td>
+              <td>Software development (coding)</td>
+              <td>Product lifecycle for software (Define to Ship)</td>
+              <td>Engineering and productivity (coding plus general workflow tools)</td>
+            </tr>
+            <tr>
+              <th scope="row">Workflow</th>
+              <td>Ideas, Goal, Ship, Earn, Give back; the build loop ends at distribution</td>
+              <td>A single disciplined loop: brainstorm, plan, execute, review</td>
+              <td>Define, Plan, Build, Verify, Review, Ship</td>
+              <td>A curated toolbox of focused, composable commands; grilling as the central primitive</td>
+            </tr>
+            <tr>
+              <th scope="row">MCP server</th>
+              <td>Yes: <code>forge-anything mcp</code>, stdio by default, HTTP and OAuth for browser clients, deployable to the internet. Install the MCP, not the skills</td>
+              <td>None mentioned in its README</td>
+              <td>None mentioned in its README</td>
+              <td>None mentioned in its README</td>
+            </tr>
+            <tr>
+              <th scope="row">Project scaffold</th>
+              <td>Yes: <code>forge-anything scaffold</code> creates the project structure; skills reach the agent through the MCP or the harness plugin</td>
+              <td>No (uses git worktrees for isolation, not a project scaffold)</td>
+              <td>No (starts from a spec, not a scaffolded repo)</td>
+              <td>No (a per-repo setup skill configures an existing repo)</td>
+            </tr>
+            <tr>
+              <th scope="row">License</th>
+              <td>GPL-3.0-or-later</td>
+              <td>MIT</td>
+              <td>MIT</td>
+              <td>MIT</td>
+            </tr>
+            <tr>
+              <th scope="row">Best for</th>
+              <td>Running a whole company or life workflow with an agent, and giving any agent or chatbot the tools plus the workflow through the MCP</td>
+              <td>Long, autonomous, reasoning-heavy coding runs you hand off and review later</td>
+              <td>Driving a feature through every phase with a human checkpoint at each</td>
+              <td>A pragmatic, battle-tested daily loop, strongest at getting requirements right before code</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note">
+        <strong>A note on evidence:</strong> this comparison is based on the
+        four repos' own docs, as read in November 2026. There is no controlled
+        head-to-head experiment for Forge Anything, and no benchmark is
+        claimed here. None of the four is "best" in the abstract; it depends
+        on the work in front of you.
+      </div>
+      <p class="section-lede">
+        The honest trade-offs on this side: the full repo is large and still
+        being curated down to essential only, and there is no in-repo
+        skill-behavior eval framework yet, so a skill regression is caught by
+        the smoke test and CI, not by a catalog-wide eval. The full
+        side-by-side, including install paths and quality measurement, is in
+        <a href={`${repo}/docs/comparison.md`}>docs/comparison.md</a>.
+      </p>
+    </section>
+  </div>
+</Base>
