@@ -7,7 +7,10 @@ skill. Every line: rule, number, check.
 
 - Colors come only from the GalyarderLabs tokens (galyarderlabs.com):
   `#f7f5f1`, `#15161a`, `#2b2c31`, `#6d6b66`, `#e3ded5`, `#0f766e`,
-  plus the anatomy kit dark-plate tones inside figures. Check: grep the
+  plus the anatomy kit light-plate tones inside figures (light ships;
+  dark plate on a light page sank at 390px, operator screenshot
+  24 Dec 2026). Page declares `color-scheme: light` so phone
+  browsers do not force-dark the light design. Check: grep the
   built CSS for hex values outside the token set; the old cream
   `#f0e2c9` and amber `#e99e41` must return zero hits.
 - Fonts: IBM Plex Sans (variable) + IBM Plex Mono only. Check:

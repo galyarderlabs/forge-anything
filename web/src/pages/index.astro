@@ -79,6 +79,12 @@ const groups = [
         MCP. That is the foundation under every agent you run.
       </p>
       <p class="flow-line">intention <b>&gt;</b> goal <b>&gt;</b> shipped <b>&gt;</b> earned <b>&gt;</b> hopeback</p>
+      <iframe
+        class="flow-frame flow-hero"
+        src={`${base}figures/forge-flow.html`}
+        title="Fig 1: The Forge flow as a bench forge line. Drag to scrub intention, goal, shipped, earned, hopeback."
+        loading="eager"
+      ></iframe>
       <InstallCommand command={installCmd} />
       <div class="actions">
         <a class="btn btn-primary" href={`${base}install/`}>Install Forge</a>
@@ -93,13 +99,7 @@ const groups = [
 
     <section class="block" aria-labelledby="flow">
       <SectionHead id="flow" title="Work that earns, then gives back."
-        lede="One flow runs a product, a company, or a life. Drag the line." />
-      <iframe
-        class="flow-frame"
-        src={`${base}figures/forge-flow.html`}
-        title="Fig 1: The Forge flow as a bench forge line. Drag to scrub intention, goal, shipped, earned, hopeback."
-        loading="lazy"
-      ></iframe>
+        lede="One flow runs a product, a company, or a life." />
       <ol class="stages">
         {stages.map((s) => (
           <li><span class="n">{s.n}</span><h3>{s.name}</h3><p>{s.body}</p></li>
