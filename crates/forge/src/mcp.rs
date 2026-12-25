@@ -7953,9 +7953,54 @@ type AtspiProbe = (
     Option<(f64, f64, f64, f64)>,
 );
 
-fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
+/// Focus the target app's first entry through AT-SPI
+/// `grab_focus`. This is the reliable focus proof: entry
+/// extents mix coordinate spaces (maximized Xwayland reports
+/// 2x logical, windowed reports physical pixels, and neither
+/// divisor clicked the entry in both states live — the miss
+/// typed into app shortcuts, opening now-playing and pausing
+/// playback). grab_focus needs no coordinates at all and
+/// landed the text in the BitChord search entry live.
+const ATSPI_FOCUS: &str = r#"
+import sys
+import gi
+gi.require_version('Atspi', '2.0')
+from gi.repository import Atspi
+Atspi.init()
+target = int(sys.argv[1])
+desktop = Atspi.get_desktop(0)
+def walk(o, depth=0):
+    if depth > 14:
+        return None
+    try:
+        if o.get_role_name() in ('entry', 'text', 'password text'):
+            return o
+        for i in range(o.get_child_count()):
+            found = walk(o.get_child_at_index(i), depth + 1)
+            if found:
+                return found
+    except Exception:
+        pass
+    return None
+for i in range(desktop.get_child_count()):
+    app = desktop.get_child_at_index(i)
+    try:
+        if app.get_process_id() != target:
+            continue
+    except Exception:
+        continue
+    entry = walk(app)
+    if entry:
+        try:
+            print('focused' if entry.grab_focus() else 'refused')
+        except Exception:
+            print('refused')
+        break
+"#;
+
+fn atspi_run(script: &str, pid: i64) -> Option<String> {
     let mut cmd = Command::new("python3");
-    cmd.arg("-c").arg(ATSPI_PROBE).arg(pid.to_string());
+    cmd.arg("-c").arg(script).arg(pid.to_string());
     for (k, v) in fresh_display_env() {
         cmd.env(k, v);
     }
@@ -7997,7 +8042,15 @@ fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
     if !out.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn atspi_grab_focus(pid: i64) -> bool {
+    atspi_run(ATSPI_FOCUS, pid).is_some_and(|t| t.trim() == "focused")
+}
+
+fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
+    let text = atspi_run(ATSPI_PROBE, pid)?;
     let mut active = false;
     let mut entry = None;
     let mut entry_value = String::new();
@@ -8162,9 +8215,21 @@ fn gnome_keyboard_fallback(
             .unwrap_or_default()
             .to_string();
         let mut last = None;
-        for divisor in divisors {
-            if !click_entry(session, divisor) {
-                continue;
+        // grab_focus first: no coordinates, no guessing which
+        // pixel space the extents are in. Coordinate clicks
+        // remain only as a retry when grab_focus typing left
+        // the value completely unchanged (a partial landing
+        // must not be typed over).
+        let mut attempts: Vec<Option<f64>> = Vec::new();
+        if atspi_grab_focus(pid) {
+            attempts.push(None);
+        }
+        attempts.extend(divisors.iter().map(|d| Some(*d)));
+        for attempt in attempts {
+            if let Some(divisor) = attempt {
+                if !click_entry(session, divisor) {
+                    continue;
+                }
             }
             std::thread::sleep(Duration::from_millis(300));
             last = desktop_call(session);
@@ -8180,6 +8245,9 @@ fn gnome_keyboard_fallback(
                     verified = true;
                     break;
                 }
+                if value != before_value {
+                    break;
+                }
             }
         }
         // Success is gated on verification: a mis-targeted click
@@ -8192,7 +8260,7 @@ fn gnome_keyboard_fallback(
         last?
     } else {
         if entry.is_some() {
-            if !click_entry(session, divisors[0]) {
+            if !atspi_grab_focus(pid) && !click_entry(session, divisors[0]) {
                 return None;
             }
             std::thread::sleep(Duration::from_millis(300));
