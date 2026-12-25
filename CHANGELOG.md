@@ -4,6 +4,64 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.18] - 2026-12-25
+
+### Fixed
+
+- **`/desktop` mobile controls no longer crop off-screen.** The
+  five-button controller bar was ~484px wide with no cap, so on
+  a phone it overflowed both edges and Left / Ctrl+Alt+Del were
+  cut off. It is now capped to the viewport, wraps to a second
+  row, and compacts under 560px.
+- **`/desktop` overlay cursor matches the laptop cursor.** The
+  overlay was a fixed 24px arrow; on a phone portrait frame
+  (whole desktop in 390x219 CSS px) it spanned several rows, so
+  its body sat a row below the laptop cursor. It now scales
+  with the frame (~14 frame px, clamped 12-24px), anchors to
+  the img rect instead of offset rounding, and the SVG tip is
+  the exact point. Trackpad vertical gain uses the y scale,
+  layout rounds instead of flooring both axes, and
+  visualViewport resizes (mobile chrome/keyboard) relayout.
+
+## [4.26.17] - 2026-12-25
+
+### Fixed
+
+- **GNOME typing focus via AT-SPI `grab_focus`, not coordinate
+  guessing.** Entry extents mix pixel spaces (maximized
+  Xwayland reports 2x logical, windowed reports physical
+  pixels); live on BitChord both divisors missed the search
+  entry in one state or the other and the typed text fired
+  app shortcuts. The keyboard fallback now focuses the entry
+  with `grab_focus` first — no coordinates — and only retries
+  a coordinate click when the value stayed completely
+  unchanged.
+
+## [4.26.16] - 2026-12-25
+
+### Fixed
+
+- **GNOME computer-use typing actually lands and verifies.** The
+  AT-SPI probe read the entry value through
+  `iface.get_text(0, -1)`, which hits the PyGObject
+  `Accessible.get_text()` override and always raised, so the
+  value was always empty and the keyboard fallback never
+  verified. It now calls `Atspi.Text.get_text` explicitly.
+  The focus click also divided entry extents by the compositor
+  scale factor (or 1), but Xwayland apps report physical
+  pixels (BitChord: 3072-wide frame on a 1536 logical
+  desktop), so both clicks missed the entry, focus never
+  landed, and typed text fired app shortcuts. The divisor
+  now comes from the app's own frame width over the logical
+  screen width, and verification requires the value to have
+  changed and contain the text.
+- **`end_session` proves portal cleanup.** Portal session
+  paths are snapshotted before the driver spawns; after
+  shutdown Forge polls until every session created during
+  the run is gone and reports pre-existing other-app
+  sessions as untouched instead of counting them as a
+  leftover, and errors naming any session still open.
+
 ## [4.26.15] - 2026-12-24
 
 ### Fixed
