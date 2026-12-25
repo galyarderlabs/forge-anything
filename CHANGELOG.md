@@ -4,6 +4,20 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.17] - 2026-12-25
+
+### Fixed
+
+- **GNOME typing focus via AT-SPI `grab_focus`, not coordinate
+  guessing.** Entry extents mix pixel spaces (maximized
+  Xwayland reports 2x logical, windowed reports physical
+  pixels); live on BitChord both divisors missed the search
+  entry in one state or the other and the typed text fired
+  app shortcuts. The keyboard fallback now focuses the entry
+  with `grab_focus` first — no coordinates — and only retries
+  a coordinate click when the value stayed completely
+  unchanged.
+
 ## [4.26.16] - 2026-12-25
 
 ### Fixed
