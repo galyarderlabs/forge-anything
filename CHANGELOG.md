@@ -4,6 +4,25 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.18] - 2026-12-25
+
+### Fixed
+
+- **`/desktop` mobile controls no longer crop off-screen.** The
+  five-button controller bar was ~484px wide with no cap, so on
+  a phone it overflowed both edges and Left / Ctrl+Alt+Del were
+  cut off. It is now capped to the viewport, wraps to a second
+  row, and compacts under 560px.
+- **`/desktop` overlay cursor matches the laptop cursor.** The
+  overlay was a fixed 24px arrow; on a phone portrait frame
+  (whole desktop in 390x219 CSS px) it spanned several rows, so
+  its body sat a row below the laptop cursor. It now scales
+  with the frame (~14 frame px, clamped 12-24px), anchors to
+  the img rect instead of offset rounding, and the SVG tip is
+  the exact point. Trackpad vertical gain uses the y scale,
+  layout rounds instead of flooring both axes, and
+  visualViewport resizes (mobile chrome/keyboard) relayout.
+
 ## [4.26.17] - 2026-12-25
 
 ### Fixed
