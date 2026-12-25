@@ -4,6 +4,31 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.26.16] - 2026-12-25
+
+### Fixed
+
+- **GNOME computer-use typing actually lands and verifies.** The
+  AT-SPI probe read the entry value through
+  `iface.get_text(0, -1)`, which hits the PyGObject
+  `Accessible.get_text()` override and always raised, so the
+  value was always empty and the keyboard fallback never
+  verified. It now calls `Atspi.Text.get_text` explicitly.
+  The focus click also divided entry extents by the compositor
+  scale factor (or 1), but Xwayland apps report physical
+  pixels (BitChord: 3072-wide frame on a 1536 logical
+  desktop), so both clicks missed the entry, focus never
+  landed, and typed text fired app shortcuts. The divisor
+  now comes from the app's own frame width over the logical
+  screen width, and verification requires the value to have
+  changed and contain the text.
+- **`end_session` proves portal cleanup.** Portal session
+  paths are snapshotted before the driver spawns; after
+  shutdown Forge polls until every session created during
+  the run is gone and reports pre-existing other-app
+  sessions as untouched instead of counting them as a
+  leftover, and errors naming any session still open.
+
 ## [4.26.15] - 2026-12-24
 
 ### Fixed
