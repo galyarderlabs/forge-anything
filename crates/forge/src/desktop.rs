@@ -467,13 +467,26 @@ fn viewer_page() -> String {
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Forge Desktop</title><style>
 body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif;overscroll-behavior:none}
-#bar{display:flex;gap:.5rem;align-items:center;padding:.4rem .7rem;background:#1c1c1c;height:48px;box-sizing:border-box}
+#bar{display:flex;gap:.5rem;align-items:center;padding:.4rem .7rem;background:#1c1c1c;height:48px;box-sizing:border-box;overflow:hidden}
+#bar strong{white-space:nowrap}
 #bar button,#controls button{background:#333;color:#eee;border:0;border-radius:6px;padding:.4rem .8rem;cursor:pointer;font-size:.95rem}
+/* Controller bar must fit a phone: five nowrap buttons are ~484px
+   wide, so on a 390px viewport the centered bar cropped Left and
+   Ctrl+Alt+Del off both edges. Cap it to the viewport, wrap to a
+   second row, and compact the buttons on narrow screens. */
 #controls{position:fixed;left:50%;transform:translateX(-50%);
- bottom:calc(14px + env(safe-area-inset-bottom));z-index:4;display:flex;gap:.5rem;
- background:rgba(28,28,28,.88);padding:.45rem;border-radius:999px;
+ bottom:calc(10px + env(safe-area-inset-bottom));z-index:4;display:flex;gap:.4rem;
+ flex-wrap:wrap;justify-content:center;box-sizing:border-box;
+ width:max-content;max-width:calc(100vw - 16px);
+ background:rgba(28,28,28,.88);padding:.4rem;border-radius:22px;
  box-shadow:0 4px 18px rgba(0,0,0,.55);backdrop-filter:blur(6px)}
-#controls button{border-radius:999px;padding:.5rem 1rem;white-space:nowrap}
+#controls button{border-radius:999px;padding:.5rem .85rem;white-space:nowrap}
+@media (max-width:560px){
+ #controls{gap:.3rem;padding:.35rem}
+ #controls button{padding:.45rem .6rem;font-size:.85rem}
+ #bar{gap:.35rem;padding:.4rem .5rem}
+ #bar button{padding:.35rem .55rem;font-size:.85rem;white-space:nowrap}
+}
 #wrap{position:relative;height:calc(100dvh - 48px);display:flex;align-items:center;justify-content:center;overflow:hidden}
 /* The img element itself is sized to the exact displayed frame
    rect (layout() below), never object-fit letterboxed inside a
@@ -484,8 +497,8 @@ body{margin:0;background:#000;color:#eee;font-family:system-ui,sans-serif;oversc
 :fullscreen #wrap{height:100dvh}
 :fullscreen #bar{position:fixed;top:0;left:0;right:0;z-index:3;opacity:.9}
 #cur{position:absolute;width:18px;height:24px;pointer-events:none;z-index:2;display:none;
- filter:drop-shadow(0 0 2px #000)}
-#msg{color:#ffb74d}
+ transform-origin:0 0;filter:drop-shadow(0 0 2px #000)}
+#msg{color:#ffb74d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 #kb{position:fixed;left:0;bottom:0;width:10px;height:10px;opacity:.01;border:0;padding:0}
 </style></head><body>
 <div id="bar"><strong>Forge Desktop</strong><span id="msg"></span>
@@ -519,8 +532,11 @@ img.addEventListener('load',()=>{if(img.naturalWidth){fw=img.naturalWidth;fh=img
 // mapping is then a plain rect scale with no letterbox offset.
 function layout(){if(!fw||!fh)return;const w=wrap.clientWidth,h=wrap.clientHeight;
   const k=Math.min(w/fw,h/fh);
-  img.style.width=Math.floor(fw*k)+'px';img.style.height=Math.floor(fh*k)+'px';}
+  // Round, not floor both axes: flooring width and height
+  // independently distorts the aspect the pointer maps through.
+  img.style.width=Math.round(fw*k)+'px';img.style.height=Math.round(fh*k)+'px';}
 addEventListener('resize',()=>{layout();drawCur();});
+if(window.visualViewport)visualViewport.addEventListener('resize',()=>{layout();drawCur();});
 // A hung fetch must never freeze the viewer: every frame request
 // times out, busy always resets, and the new frame is decoded
 // off-screen before swapping so the picture never blanks. An
@@ -606,9 +622,22 @@ function pos(e){const v=view();
 // GNOME does not embed the cursor in the stream.
 let cx=null,cy=null;
 function drawCur(){if(cx===null||!fw)return;const v=view();
+  const wr=wrap.getBoundingClientRect();
   cur.style.display='block';
-  cur.style.left=(img.offsetLeft+cx/v.s)+'px';
-  cur.style.top=(img.offsetTop+cy/v.sy)+'px';}
+  // Anchor to the img rect relative to the wrap (the cursor's
+  // offset parent), not offsetLeft/offsetTop rounding.
+  // Scale the overlay like the laptop cursor it stands for:
+  // ~14 frame pixels tall. A fixed 24px cursor on a phone
+  // portrait frame (390x219 CSS px for the whole desktop)
+  // spans several song rows, so its body sat a row below the
+  // laptop cursor even with the tip in the right place.
+  // Clamp so it stays visible on small frames and sane on big.
+  const h=Math.max(12,Math.min(24,14/v.sy));
+  // The SVG tip sits at (1,1) in its 18x24 box; shift by the
+  // scaled tip offset so the tip, not the box corner, is the point.
+  cur.style.left=(v.r.left-wr.left+cx/v.s-h/24)+'px';
+  cur.style.top=(v.r.top-wr.top+cy/v.sy-h/24)+'px';
+  cur.style.transform='scale('+(h/24)+')';}
 function moveTo(x,y){if(!fw||!fh)return;
   cx=Math.max(0,Math.min(fw-1,x));
   cy=Math.max(0,Math.min(fh-1,y));drawCur();
@@ -637,7 +666,7 @@ img.addEventListener('pointermove',e=>{
     if(Math.abs(scrollAcc)>24){send({type:'scroll',x:cx,y:cy,dy:scrollAcc>0?-1:1});scrollAcc=0;}
     return;}
   const v=view(),gain=1.6;
-  moveTo(cx+dx*v.s*gain,cy+dy*v.s*gain);
+  moveTo(cx+dx*v.s*gain,cy+dy*v.sy*gain);
 });
 function endTouch(e,cancelled){
   if(e.pointerType==='mouse'){const p=pos(e);
@@ -2254,7 +2283,7 @@ mod tests {
             // Controls live in a bottom-center controller bar; the
             // top navbar is name + logout only.
             "id=\"controls\"",
-            "bottom:calc(14px",
+            "bottom:calc(10px",
             // A hung frame fetch must not freeze the viewer.
             "AbortController",
             "finally{clearTimeout(timer);busy=false;}",
@@ -2270,9 +2299,18 @@ mod tests {
             "id=\"right\"",
             // Exact-fit img sizing, no object-fit letterbox math:
             // the img box is the picture, mapping is a plain
-            // rect scale and the overlay anchors to offsetLeft.
+            // rect scale and the overlay anchors to the img rect.
             "function layout()",
-            "img.offsetLeft",
+            "v.r.left-wr.left",
+            // Controller bar fits a phone: capped to the
+            // viewport and wrapping, never cropped off-edge.
+            "max-width:calc(100vw - 16px)",
+            "flex-wrap:wrap",
+            "@media (max-width:560px)",
+            // Overlay cursor scales with the frame (~14 frame
+            // px), not a fixed 24px spanning several rows on a
+            // phone portrait frame.
+            "14/v.sy",
             "addEventListener('resize'",
             "/desktop/ws",
             "new WebSocket",
