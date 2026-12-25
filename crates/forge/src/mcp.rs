@@ -601,6 +601,12 @@ struct State {
     artcraft: HashMap<(String, bool, String), Arc<Mutex<ArtcraftSession>>>,
     computer: Option<Arc<Mutex<ArtcraftSession>>>,
     computer_label: Option<String>,
+    /// Portal session object paths that existed before the
+    /// current driver spawned. end_session verifies the
+    /// sessions created during the run are gone, without
+    /// blaming the run for another app's session (a Brave
+    /// portal session was misread as a Forge leftover live).
+    computer_portal_before: Vec<String>,
 }
 
 impl Default for State {
@@ -627,6 +633,7 @@ impl Default for State {
             artcraft: HashMap::new(),
             computer: None,
             computer_label: None,
+            computer_portal_before: Vec::new(),
         }
     }
 }
@@ -4514,6 +4521,11 @@ impl Server {
                 Some(s) => Arc::clone(s),
                 None => {
                     drop(locked);
+                    // Snapshot portal sessions before the driver
+                    // exists, so end_session can prove the
+                    // sessions this run created are gone and
+                    // another app's session is not blamed on it.
+                    let portal_before = portal_session_paths();
                     let spawned = spawn_driver(timeout).map_err(|e| {
                         format!("computer-call: cannot start cua-driver's MCP server: {e}")
                     })?;
@@ -4523,6 +4535,7 @@ impl Server {
                         .lock()
                         .map_err(|_| "server state is poisoned".to_string())?;
                     locked.computer = Some(Arc::clone(&arc));
+                    locked.computer_portal_before = portal_before;
                     arc
                 }
             }
@@ -4576,10 +4589,13 @@ impl Server {
             // die with it. The next computer-call respawns it.
             session.shutdown();
             drop(session);
-            if let Ok(mut locked) = self.state.lock() {
+            let portal_before = if let Ok(mut locked) = self.state.lock() {
                 locked.computer = None;
                 locked.computer_label = None;
-            }
+                std::mem::take(&mut locked.computer_portal_before)
+            } else {
+                Vec::new()
+            };
             // A fallback (non---direct) driver proxies to a
             // daemon that can hold the portal session after the
             // proxy dies; stop it too so the GNOME remote
@@ -4589,10 +4605,42 @@ impl Server {
                 crate::voice::narrate_failure(&tool);
                 return Err(call.text);
             }
+            // Prove it at the portal layer, not by claim: poll
+            // until every portal session created during this
+            // run is gone. Sessions that predate the run belong
+            // to other apps (Brave held one live and it was
+            // misread as a Forge leftover) and are reported as
+            // untouched, never counted as this run's leak.
+            let mut leftover: Vec<String> = Vec::new();
+            let mut preexisting = 0usize;
+            if crate::desktop::portal_applies() {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    let now = portal_session_paths();
+                    preexisting = now.iter().filter(|p| portal_before.contains(p)).count();
+                    leftover = now
+                        .into_iter()
+                        .filter(|p| !portal_before.contains(p))
+                        .collect();
+                    if leftover.is_empty() || Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+            if !leftover.is_empty() {
+                crate::voice::narrate_failure(&tool);
+                return Err(format!(
+                    "{}\ncomputer-call: driver process closed, but {} portal session(s) created during this run are still open: {}. The remote indicator may still be on.",
+                    call.text,
+                    leftover.len(),
+                    leftover.join(", ")
+                ));
+            }
             return Ok((
                 format!(
-                    "{}\ncomputer-call: driver process closed; remote interaction session closed.",
-                    call.text
+                    "{}\ncomputer-call: driver process closed; portal sessions created by this run verified gone ({} pre-existing other-app session(s) untouched).",
+                    call.text, preexisting
                 ),
                 call.image_png,
             ));
@@ -7810,9 +7858,20 @@ fn parse_screen_size(text: &str) -> Option<(f64, f64)> {
 }
 
 /// AT-SPI probe for the GNOME keyboard fallback: prints
-/// `active <pid>` for the app whose window is active and
-/// `entry <x> <y> <w> <h>` (screen extents, physical pixels)
-/// for the first entry of the app with the given pid.
+/// `active <pid>` for the app whose window is active,
+/// `entry <x> <y> <w> <h>` (screen extents) for the first
+/// entry of the app with the given pid, `frame <x> <y> <w> <h>`
+/// for that app's top-level window extents, and the entry's
+/// current value. Extents are NOT reliably logical pixels:
+/// an Xwayland app (BitChord) reports physical pixels at
+/// twice the logical desktop size, while a native Wayland
+/// app reports logical ones. The frame extents are the
+/// yardstick: frame width over logical screen width is the
+/// divisor that maps entry extents back to desktop
+/// coordinates. Dividing by the compositor scale factor
+/// (1.25) or by 1 both missed the BitChord entry live, the
+/// click stole focus, and the typed text went to app
+/// shortcuts instead of the search field.
 const ATSPI_PROBE: &str = r#"
 import sys
 import gi
@@ -7823,21 +7882,35 @@ target = int(sys.argv[1])
 desktop = Atspi.get_desktop(0)
 def states(o):
     return [s.value_nick for s in o.get_state_set().get_states()]
+def extents(o):
+    c = o.get_component_iface()
+    if not c:
+        return None
+    r = c.get_extents(Atspi.CoordType.SCREEN)
+    if r.width > 0 and r.height > 0:
+        return (r.x, r.y, r.width, r.height)
+    return None
 def walk(o, depth=0):
     if depth > 14:
         return None
     try:
         if o.get_role_name() in ('entry', 'text', 'password text'):
-            c = o.get_component_iface()
-            if c:
-                r = c.get_extents(Atspi.CoordType.SCREEN)
-                if r.width > 0 and r.height > 0:
-                    value = ''
-                    try:
-                        value = o.get_text_iface().get_text(0, -1) or ''
-                    except Exception:
-                        pass
-                    return (r.x, r.y, r.width, r.height, value)
+            r = extents(o)
+            if r:
+                value = ''
+                try:
+                    # Atspi.Text.get_text explicitly: the
+                    # PyGObject Accessible.get_text() override
+                    # shadows the Text interface method and
+                    # takes no range, so iface.get_text(0, -1)
+                    # raised TypeError and the probe value was
+                    # always empty. Verification then never
+                    # matched and the whole fallback reported
+                    # failure even when typing had landed.
+                    value = Atspi.Text.get_text(o.get_text_iface(), 0, -1) or ''
+                except Exception:
+                    pass
+                return (r[0], r[1], r[2], r[3], value)
         for i in range(o.get_child_count()):
             found = walk(o.get_child_at_index(i), depth + 1)
             if found:
@@ -7862,13 +7935,72 @@ for i in range(desktop.get_child_count()):
         if entry:
             print('entry', *entry[:4])
             print('entryvalue\t' + entry[4].replace('\n', ' '))
+            for j in range(app.get_child_count()):
+                try:
+                    r = extents(app.get_child_at_index(j))
+                except Exception:
+                    r = None
+                if r:
+                    print('frame', *r)
+                    break
 "#;
 
-type AtspiProbe = (bool, Option<(f64, f64, f64, f64)>, String);
+/// (target window active, entry extents, entry value, frame extents)
+type AtspiProbe = (
+    bool,
+    Option<(f64, f64, f64, f64)>,
+    String,
+    Option<(f64, f64, f64, f64)>,
+);
 
-fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
+/// Focus the target app's first entry through AT-SPI
+/// `grab_focus`. This is the reliable focus proof: entry
+/// extents mix coordinate spaces (maximized Xwayland reports
+/// 2x logical, windowed reports physical pixels, and neither
+/// divisor clicked the entry in both states live — the miss
+/// typed into app shortcuts, opening now-playing and pausing
+/// playback). grab_focus needs no coordinates at all and
+/// landed the text in the BitChord search entry live.
+const ATSPI_FOCUS: &str = r#"
+import sys
+import gi
+gi.require_version('Atspi', '2.0')
+from gi.repository import Atspi
+Atspi.init()
+target = int(sys.argv[1])
+desktop = Atspi.get_desktop(0)
+def walk(o, depth=0):
+    if depth > 14:
+        return None
+    try:
+        if o.get_role_name() in ('entry', 'text', 'password text'):
+            return o
+        for i in range(o.get_child_count()):
+            found = walk(o.get_child_at_index(i), depth + 1)
+            if found:
+                return found
+    except Exception:
+        pass
+    return None
+for i in range(desktop.get_child_count()):
+    app = desktop.get_child_at_index(i)
+    try:
+        if app.get_process_id() != target:
+            continue
+    except Exception:
+        continue
+    entry = walk(app)
+    if entry:
+        try:
+            print('focused' if entry.grab_focus() else 'refused')
+        except Exception:
+            print('refused')
+        break
+"#;
+
+fn atspi_run(script: &str, pid: i64) -> Option<String> {
     let mut cmd = Command::new("python3");
-    cmd.arg("-c").arg(ATSPI_PROBE).arg(pid.to_string());
+    cmd.arg("-c").arg(script).arg(pid.to_string());
     for (k, v) in fresh_display_env() {
         cmd.env(k, v);
     }
@@ -7910,16 +8042,33 @@ fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
     if !out.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn atspi_grab_focus(pid: i64) -> bool {
+    atspi_run(ATSPI_FOCUS, pid).is_some_and(|t| t.trim() == "focused")
+}
+
+fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
+    let text = atspi_run(ATSPI_PROBE, pid)?;
     let mut active = false;
     let mut entry = None;
     let mut entry_value = String::new();
+    let mut frame = None;
     for line in text.lines() {
         let parts: Vec<&str> = line.split_whitespace().collect();
         match parts.as_slice() {
             ["active", p] if p.parse::<i64>().ok() == Some(pid) => active = true,
             ["entry", x, y, w, h] => {
                 entry = Some((
+                    x.parse().ok()?,
+                    y.parse().ok()?,
+                    w.parse().ok()?,
+                    h.parse().ok()?,
+                ));
+            }
+            ["frame", x, y, w, h] => {
+                frame = Some((
                     x.parse().ok()?,
                     y.parse().ok()?,
                     w.parse().ok()?,
@@ -7933,7 +8082,7 @@ fn atspi_probe(pid: i64) -> Option<AtspiProbe> {
             }
         }
     }
-    Some((active, entry, entry_value))
+    Some((active, entry, entry_value, frame))
 }
 
 /// Whether a driver refusal is the GNOME no-trusted-adapter
@@ -7944,7 +8093,9 @@ fn gnome_keyboard_refusal(tool: &str, error: &str) -> bool {
             || error.contains("foreground_unavailable")
             || error.contains("background_unavailable")
             || error.contains("uinput")
-            || error.contains("EditableText"))
+            || error.contains("EditableText")
+            || error.contains("NotSupported")
+            || error.contains("not supported"))
 }
 
 fn gnome_keyboard_fallback(
@@ -7959,7 +8110,7 @@ fn gnome_keyboard_fallback(
     }
     let pid = arg_i64(arguments, "pid")
         .or_else(|| arguments.get("target").and_then(|t| arg_i64(t, "pid")))?;
-    let (active, entry, _) = atspi_probe(pid)?;
+    let (active, entry, before_value, frame) = atspi_probe(pid)?;
     let label = arguments
         .get("session")
         .and_then(Json::as_str)
@@ -8008,33 +8159,53 @@ fn gnome_keyboard_fallback(
         }
         matches!(session.call("click", &json::obj(args), timeout), Ok(c) if !c.is_error)
     };
-    let scale = {
+    let (scale, screen_w) = {
         let mut args = vec![];
         if let Some(label) = &label {
             args.push(("session", Json::Str(label.clone())));
         }
-        session
+        let text = session
             .call("get_screen_size", &json::obj(args), timeout)
             .ok()
-            .and_then(|c| {
-                let marker = "\"scale_factor\":";
-                let start = c.text.find(marker)? + marker.len();
-                let rest = c.text[start..].trim_start();
-                let end = rest
-                    .find(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
-                    .unwrap_or(rest.len());
-                rest[..end].parse::<f64>().ok()
-            })
-            .filter(|s| *s > 0.0)
-            .unwrap_or(1.0)
+            .map(|c| c.text)
+            .unwrap_or_default();
+        // Last match: per-monitor widths precede the desktop
+        // frame's own width in the structured content.
+        let num = |marker: &str| -> Option<f64> {
+            let start = text.rfind(marker)? + marker.len();
+            let rest = text[start..].trim_start();
+            let end = rest
+                .find(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
+                .unwrap_or(rest.len());
+            rest[..end].parse::<f64>().ok().filter(|s| *s > 0.0)
+        };
+        (
+            num("\"scale_factor\":").unwrap_or(1.0),
+            num("\"width\":").unwrap_or(0.0),
+        )
     };
     // Focus proof: a real pointer click on the target app's
-    // entry (extents from AT-SPI). Extents are physical pixels
-    // on some apps and logical on others, so type_text tries
-    // scaled then raw coordinates and verifies the entry value
-    // through AT-SPI before claiming success. A bare key
-    // clicks the entry when there is one, else needs the
-    // target already owning the active window.
+    // entry (extents from AT-SPI), then verify the entry value
+    // through AT-SPI before claiming success. The divisor
+    // mapping extents to logical desktop coordinates comes
+    // from the app's own frame: frame width over logical
+    // screen width. BitChord (Xwayland) reports a 3072-wide
+    // frame on a 1536-wide logical desktop, so the divisor
+    // is 2; the compositor scale factor (1.25) and raw
+    // coordinates both clicked below the entry live, focus
+    // never landed, and the text fired app shortcuts. When
+    // the frame is known it is the only candidate tried: a
+    // wrong-coordinate retry types into whatever the miss
+    // focused. Without a frame, scaled then raw remains.
+    // A bare key clicks the entry when there is one, else
+    // needs the target already owning the active window.
+    let divisors: Vec<f64> = match frame {
+        Some((_, _, frame_w, _)) if screen_w > 0.0 && frame_w > 0.0 => {
+            vec![frame_w / screen_w]
+        }
+        _ if scale != 1.0 => vec![scale, 1.0],
+        _ => vec![1.0],
+    };
     let mut verified = false;
     let call = if tool == "type_text" {
         entry?;
@@ -8044,12 +8215,21 @@ fn gnome_keyboard_fallback(
             .unwrap_or_default()
             .to_string();
         let mut last = None;
-        for divisor in [scale, 1.0] {
-            if divisor == 1.0 && scale == 1.0 && last.is_some() {
-                break;
-            }
-            if !click_entry(session, divisor) {
-                continue;
+        // grab_focus first: no coordinates, no guessing which
+        // pixel space the extents are in. Coordinate clicks
+        // remain only as a retry when grab_focus typing left
+        // the value completely unchanged (a partial landing
+        // must not be typed over).
+        let mut attempts: Vec<Option<f64>> = Vec::new();
+        if atspi_grab_focus(pid) {
+            attempts.push(None);
+        }
+        attempts.extend(divisors.iter().map(|d| Some(*d)));
+        for attempt in attempts {
+            if let Some(divisor) = attempt {
+                if !click_entry(session, divisor) {
+                    continue;
+                }
             }
             std::thread::sleep(Duration::from_millis(300));
             last = desktop_call(session);
@@ -8057,9 +8237,15 @@ fn gnome_keyboard_fallback(
                 continue;
             }
             std::thread::sleep(Duration::from_millis(300));
-            if let Some((_, _, value)) = atspi_probe(pid) {
-                if !text.is_empty() && value.contains(&text) {
+            if let Some((_, _, value, _)) = atspi_probe(pid) {
+                // Changed AND contains: a value that already
+                // held the text before typing must not verify
+                // a typing that never landed.
+                if !text.is_empty() && value != before_value && value.contains(&text) {
                     verified = true;
+                    break;
+                }
+                if value != before_value {
                     break;
                 }
             }
@@ -8074,7 +8260,7 @@ fn gnome_keyboard_fallback(
         last?
     } else {
         if entry.is_some() {
-            if !click_entry(session, scale) {
+            if !atspi_grab_focus(pid) && !click_entry(session, divisors[0]) {
                 return None;
             }
             std::thread::sleep(Duration::from_millis(300));
@@ -8286,6 +8472,63 @@ fn newest_matching(dir: &Path, prefix: &str) -> Option<PathBuf> {
         }
     }
     best.map(|(_, p)| p)
+}
+
+/// Leaf portal session object paths currently registered on
+/// the session bus, e.g.
+/// `/org/freedesktop/portal/desktop/session/1_1439/ashpd_...`.
+/// Empty when busctl or the portal is unavailable. Bounded:
+/// a wedged bus must not hang end_session.
+fn portal_session_paths() -> Vec<String> {
+    if !crate::desktop::portal_applies() {
+        return Vec::new();
+    }
+    let mut cmd = Command::new("busctl");
+    cmd.args(["--user", "tree", "org.freedesktop.portal.Desktop"]);
+    for (k, v) in fresh_display_env() {
+        cmd.env(k, v);
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    let Ok(mut child) = cmd.spawn() else {
+        return Vec::new();
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let out = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => match child.wait_with_output() {
+                Ok(out) => break out,
+                Err(_) => return Vec::new(),
+            },
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Vec::new();
+            }
+        }
+    };
+    parse_portal_session_paths(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Leaf session paths from `busctl tree` output: a session
+/// node `/session/<sender>` and its child
+/// `/session/<sender>/<token>` both appear; only the child
+/// (the actual session object) counts.
+fn parse_portal_session_paths(text: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    for line in text.lines() {
+        let Some(start) = line.find("/org/freedesktop/portal/desktop/session/") else {
+            continue;
+        };
+        let path = line[start..].trim();
+        let rest = &path["/org/freedesktop/portal/desktop/session/".len()..];
+        if rest.contains('/') && !paths.iter().any(|p: &String| p == path) {
+            paths.push(path.to_string());
+        }
+    }
+    paths
 }
 
 /// Stop a cua-driver daemon (the non---direct proxy target) so
@@ -12176,8 +12419,43 @@ mod tests {
             "type_text",
             "EditableText.InsertText failed: editing operation is not supported"
         ));
+        // The exact live BitChord refusal.
+        assert!(gnome_keyboard_refusal(
+            "type_text",
+            "type_text: the AT-SPI text write was sent, but EditableText.InsertText failed: org.freedesktop.DBus.Error.NotSupported: editing operation is not supported"
+        ));
         assert!(!gnome_keyboard_refusal("click", "foreground_unavailable"));
         assert!(!gnome_keyboard_refusal("type_text", "window not found"));
+    }
+
+    #[test]
+    fn atspi_probe_reads_value_and_frame() {
+        // Regression: iface.get_text(0, -1) hits the PyGObject
+        // Accessible override and always raised, so the probe
+        // value was empty and typing never verified. The frame
+        // extents are the coordinate yardstick (Xwayland apps
+        // report physical pixels, 2x the logical desktop).
+        assert!(ATSPI_PROBE.contains("Atspi.Text.get_text(o.get_text_iface(), 0, -1)"));
+        assert!(ATSPI_PROBE.contains("print('frame', *r)"));
+    }
+
+    #[test]
+    fn portal_session_paths_parse_leaf_only() {
+        let tree = "\
+└─ /org/freedesktop/portal/desktop/session\n\
+          ├─ /org/freedesktop/portal/desktop/session/1_1439\n\
+          │ └─ /org/freedesktop/portal/desktop/session/1_1439/ashpd_HxRi8hP4fJ\n\
+          └─ /org/freedesktop/portal/desktop/session/1_95\n\
+            └─ /org/freedesktop/portal/desktop/session/1_95/98D86CFD8B8C3905A50CC63EEB0E7891\n";
+        assert_eq!(
+            parse_portal_session_paths(tree),
+            vec![
+                "/org/freedesktop/portal/desktop/session/1_1439/ashpd_HxRi8hP4fJ".to_string(),
+                "/org/freedesktop/portal/desktop/session/1_95/98D86CFD8B8C3905A50CC63EEB0E7891"
+                    .to_string(),
+            ]
+        );
+        assert!(parse_portal_session_paths("no sessions").is_empty());
     }
 
     #[test]
