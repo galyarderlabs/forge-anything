@@ -167,10 +167,16 @@ jobs:
     # Windows and macOS run the same test suite and a live MCP smoke,
     # not just the installer. Headless runners cannot prove notify,
     # clipboard, or screenshot; everything else must pass here.
+    # macOS runs on the Intel pool for now: GitHub's macOS arm64
+    # runners (macos-latest) are capacity-constrained and cancel
+    # queued jobs after ~15 minutes with no runner assigned
+    # (Dec 2026, repeatedly on this repo). Move back to
+    # macos-latest once arm64 jobs are picked up reliably again;
+    # release builds still target aarch64-apple-darwin.
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
