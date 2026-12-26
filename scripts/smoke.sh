@@ -12,7 +12,7 @@ echo "🚀 Starting Forge Smoke Test..."
 
 # Detect if we are in the Framework Source or a Project HQ.
 IS_SOURCE=false
-if [ -f "package.json" ] && [ -d "agents" ] && [ -d "skills" ] && [ -d "commands" ]; then
+if [ -f "package.json" ] && [ -d ".agents/agents" ] && [ -d ".agents/skills" ] && [ -d ".agents/commands" ]; then
     IS_SOURCE=true
     echo "[*] Detected: Forge Anything Source Environment"
 else
@@ -22,7 +22,7 @@ fi
 # 1. Structural Verification
 echo "[1/8] Verifying Runtime Integrity..."
 if [ "$IS_SOURCE" = true ]; then
-    RUNTIME_DIRS=("agents" "skills" "commands")
+    RUNTIME_DIRS=(".agents/agents" ".agents/skills" ".agents/commands")
     for dir in "${RUNTIME_DIRS[@]}"; do
         if [ ! -d "$dir" ]; then
             echo "❌ Error: Canonical runtime directory '$dir' is missing in source."
