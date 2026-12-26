@@ -221,8 +221,10 @@ GitHub issues, and Galih's calls.
   README; the old plain `landing/index.html` was removed 27 Dec 2026.
 - [x] Backups in `~/workspace/forge-anything-unclear-docs/`. Deleted
   29 Nov 2026 (recoverable trash, 30 days).
-- [ ] Three install refs accepted as-is (OMP short name, Copilot
-  marketplace, Cursor listing). Galih tests OMP himself.
+- [x] Three install refs accepted as-is (OMP short name, Copilot
+  marketplace, Cursor listing). OMP tested by Galih himself
+  (27 Dec 2026); Copilot/Cursor unused by him and accepted
+  as-is.
 - [x] Codex SessionStart bootstrap has no home in the scaffold anymore
   (2 Dec 2026: the scaffold is the project, nothing harness-specific, so
   `.codex/hooks.json` + `hooks/session-start` no longer ship in it). The
