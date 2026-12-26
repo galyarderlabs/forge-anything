@@ -126,7 +126,9 @@ PY
     echo "✅ Neural Link lookup is lazy."
 
     echo "[7/8] Checking for broken symlinks..."
-    BROKEN_LINKS=$(find . -path './.git' -prune -o -xtype l -print)
+    # -xtype is GNU find only; BSD find (macOS) rejects it. A symlink
+    # whose target does not exist is broken on both.
+    BROKEN_LINKS=$(find . -path './.git' -prune -o -type l ! -exec test -e {} \; -print)
     if [ -n "$BROKEN_LINKS" ]; then
         echo "$BROKEN_LINKS" | sed -n '1,40p'
         echo "❌ Error: Broken symlinks detected. Remove legacy nested skill links."
