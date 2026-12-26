@@ -117,7 +117,7 @@ PY
     echo "[6/8] Checking lazy Neural Link policy..."
     if grep -R -n -E --exclude='graph.json' --exclude='smoke.sh' \
         'Check the Map First|God Nodes|MUST read `docs/graph\.json`' \
-        agents skills commands scripts docs \
+        .agents/agents .agents/skills .agents/commands agents skills scripts docs \
         >/tmp/forge-anything-mandatory-graph.txt; then
         sed -n '1,40p' /tmp/forge-anything-mandatory-graph.txt
         echo "❌ Error: Neural Link/World-Map access must be lazy, not mandatory for normal execution."
@@ -148,7 +148,7 @@ if plugin.get('name') not in ('forge-anything', '@galyarderlabs/forge-anything')
 source = plugin.get('source')
 if source not in ('.', './'):
     raise SystemExit(f"Marketplace source must point at canonical repo root, got {source!r}")
-for required in ('agents', 'skills', 'commands'):
+for required in ('agents', '.agents/skills', '.agents/commands'):
     if not Path(required).is_dir():
         raise SystemExit(f"Canonical marketplace source is missing {required}/")
 PY
