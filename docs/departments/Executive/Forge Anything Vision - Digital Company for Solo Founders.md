@@ -55,4 +55,4 @@ The coordinators are `forge-ceo`, `forge-cfo`, `forge-coo`, `forge-cmo`, `forge-
 Useful work leaves a readable artifact: a report, a release note, a decision, a PR, an issue, a doc, or a reusable skill. Department reports go to the founder in a short, factual form: current state, what changed, risks, and decisions needed. See the report templates in `docs/templates/Forge-Department-Reports/` and `docs/templates/Forge-Anything Founder Report Templates.md`.
 
 ## Where it is going
-The direction is curation to essential only. The scaffold ships structure only, no skills; the full repo is long-term curation work. The MCP grows toward the full coding-agent tool set. The landing page is live at `landing/index.html`, linked from the README. See `ROADMAP.md`.
+The direction is curation to essential only. The scaffold ships structure only, no skills; the full repo is long-term curation work. The MCP grows toward the full coding-agent tool set. The website is live at https://galyarderlabs.github.io/forge-anything/ (source in `web/`), linked from the README. See `ROADMAP.md`.

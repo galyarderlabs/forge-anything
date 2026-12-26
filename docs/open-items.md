@@ -216,9 +216,9 @@ GitHub issues, and Galih's calls.
 
 ## Other
 
-- [ ] Landing page. NOT done: the plain `landing/index.html` (29 Nov
-  2026, linked from the README) does not count. Galih, 2 Dec 2026:
-  later, only when Forge is fully working.
+- [x] Landing page. DONE: the Astro site in `web/` is live at
+  https://galyarderlabs.github.io/forge-anything/ and linked from the
+  README; the old plain `landing/index.html` was removed 27 Dec 2026.
 - [x] Backups in `~/workspace/forge-anything-unclear-docs/`. Deleted
   29 Nov 2026 (recoverable trash, 30 days).
 - [ ] Three install refs accepted as-is (OMP short name, Copilot

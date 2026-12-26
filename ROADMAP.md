@@ -74,9 +74,9 @@ behind usage evidence from `session-search` and `mcp-events`.
 
 What is not there yet:
 
-- **No docs site.** The old docs site was removed; the old site URL is
-  404. The docs live in `docs/` in the repo. A plain landing page is
-  live at `landing/index.html`, linked from the README.
+- **No full docs site.** The website in `web/` is live at
+  https://galyarderlabs.github.io/forge-anything/, linked from the
+  README; the deep docs live in `docs/` in the repo.
 - **CHANGELOG.md now covers through 4.20.2.** The full `[3.0.2]`
   entry was written 29 Nov 2026 (rebrand, license change, Rust scaffold and
   CLI, plugin surface, Hermes hook, integrations removal, distribution

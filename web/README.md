@@ -63,5 +63,5 @@ for the operator's approval; merging that workflow to `main` is what turns
 push-to-deploy on. If a custom domain is attached later, set `site` to that
 domain in `astro.config.mjs` and remove `base`.
 
-The plain page at `../landing/index.html` stays until this site is approved
-and live; only then does the README link move here.
+This site replaced the old plain `landing/index.html`, removed
+27 Dec 2026; the README links here.
