@@ -6805,14 +6805,23 @@ fn notchfolk_http_post(
     if body.len() > MAX_MCP_BODY {
         return Err("Notchfolk MCP request is larger than 1 MiB".to_string());
     }
+    // The bearer token travels in a 0600 curl config file, never in argv
+    // (readable via ps / /proc/<pid>/cmdline by local users).
+    if token.chars().any(|c| c.is_whitespace() || c == '"' || c == '\\') {
+        return Err("NOTCHFOLK_MCP_TOKEN contains characters curl config cannot carry".to_string());
+    }
     let body_file = temp_file("forge-notchfolk-body", "json");
     let headers_file = temp_file("forge-notchfolk-headers", "txt");
-    fs::write(&body_file, body).map_err(|e| format!("cannot write temp body: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&body_file, fs::Permissions::from_mode(0o600));
+    let config_file = temp_file("forge-notchfolk-curl", "conf");
+    write_private_file(&body_file, body).map_err(|e| format!("cannot write temp body: {e}"))?;
+    // Pre-create 0600 so curl's header dump (Mcp-Session-Id) is never 0644.
+    write_private_file(&headers_file, "").map_err(|e| format!("cannot write temp headers: {e}"))?;
+    let mut config = format!("header = \"Authorization: Bearer {token}\"\n");
+    if let Some(session_id) = session_id {
+        config.push_str(&format!("header = \"Mcp-Session-Id: {session_id}\"\n"));
     }
+    write_private_file(&config_file, &config)
+        .map_err(|e| format!("cannot write temp curl config: {e}"))?;
     let mut cmd = Command::new("curl");
     cmd.arg("-sS")
         .arg("--max-time")
@@ -6827,11 +6836,8 @@ fn notchfolk_http_post(
         .arg("Accept: application/json, text/event-stream")
         .arg("-H")
         .arg("Content-Type: application/json")
-        .arg("-H")
-        .arg(format!("Authorization: Bearer {token}"));
-    if let Some(session_id) = session_id {
-        cmd.arg("-H").arg(format!("Mcp-Session-Id: {session_id}"));
-    }
+        .arg("-K")
+        .arg(&config_file);
     let data = format!("@{}", body_file.display());
     let output = cmd
         .arg("-d")
@@ -6841,6 +6847,7 @@ fn notchfolk_http_post(
         .output()
         .map_err(|e| format!("curl is not available: {e}"));
     let _ = fs::remove_file(&body_file);
+    let _ = fs::remove_file(&config_file);
     let output = output?;
     let headers = fs::read_to_string(&headers_file).unwrap_or_default();
     let _ = fs::remove_file(&headers_file);
@@ -7086,6 +7093,21 @@ fn run_curl_bytes(url: &str, key: &str, max_time_secs: u64) -> Result<(Vec<u8>, 
 }
 
 /// A temp file path under the system temp directory.
+/// Create a file 0600 from the first byte (no 0644 window), refusing to
+/// follow a pre-existing path.
+fn write_private_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(contents.as_bytes())
+}
+
 fn temp_file(prefix: &str, ext: &str) -> PathBuf {
     let epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
