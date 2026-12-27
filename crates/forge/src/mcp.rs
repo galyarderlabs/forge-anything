@@ -6855,6 +6855,12 @@ fn notchfolk_http_post(
     let headers = fs::read_to_string(&headers_file).unwrap_or_default();
     let _ = fs::remove_file(&headers_file);
     let (body, code) = split_http_code(output.stdout);
+    // curl exit 63 is CURLE_FILESIZE_EXCEEDED (--max-filesize): the peer
+    // sent more than the cap, so name the cap instead of handing the
+    // truncated body to the JSON parser as a mystery parse failure.
+    if output.status.code() == Some(63) || body.len() > MAX_MCP_BODY {
+        return Err("Notchfolk MCP response is larger than 1 MiB".to_string());
+    }
     let body = curl_body_with_stderr(
         String::from_utf8_lossy(&body).into_owned(),
         &output.stderr,
@@ -13550,6 +13556,68 @@ mod tests {
         server.join().unwrap();
         assert!(error.contains("unreachable"), "{error}");
         assert!(error.to_ascii_lowercase().contains("timed out"), "{error}");
+    }
+
+    #[test]
+    fn notchfolk_bridge_maps_non_2xx_peer_response() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let responses = vec![
+            mock_http_response(
+                "200 OK",
+                Some("fixture-session"),
+                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n",
+            ),
+            mock_http_response("202 Accepted", None, ""),
+            mock_http_response("500 Internal Server Error", None, "peer exploded"),
+        ];
+        let server = std::thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = read_mock_http_request(&mut stream);
+                std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
+            }
+        });
+        let error = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            "fixture-token",
+            "list_tasks",
+            &json::obj(vec![]),
+            5,
+        )
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("returned HTTP 500"), "{error}");
+        assert!(error.contains("peer exploded"), "{error}");
+        assert!(!error.contains("fixture-token"), "{error}");
+    }
+
+    #[test]
+    fn notchfolk_bridge_rejects_oversized_peer_response() {
+        // One byte over the 1 MiB cap, declared up front so curl's
+        // --max-filesize refuses the body instead of buffering it.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let oversized = "x".repeat(1_048_577);
+        let response = mock_http_response("200 OK", Some("fixture-session"), &oversized);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = read_mock_http_request(&mut stream);
+            // curl may stop reading once the cap trips; a broken pipe
+            // on the mock side is the cap working, not a test failure.
+            let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
+        });
+        let error = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            "fixture-token",
+            "list_tasks",
+            &json::obj(vec![]),
+            5,
+        )
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("response is larger than 1 MiB"), "{error}");
+        assert!(!error.contains("fixture-token"), "{error}");
     }
 
     #[test]
