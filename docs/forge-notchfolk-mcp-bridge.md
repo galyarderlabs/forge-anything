@@ -19,8 +19,8 @@ is optional, there is no startup probe, and an absent or failed peer produces
 a plain tool error without affecting unrelated tools.
 
 This change adds no release, version, site, or deployment work. It uses each
-server's existing streamable HTTP JSON-RPC endpoint and bearer authentication.
-Calls have a deadline of at most 30 seconds.
+server's existing streamable HTTP JSON-RPC endpoint. Calls have a deadline
+of at most 30 seconds.
 
 ## Architecture
 
@@ -34,11 +34,18 @@ Forge adds one generic forwarding tool, following its existing
 `tool` is the exact existing Notchfolk MCP tool name (for example
 `list_tasks` or `add_task`) and `arguments` is that tool's existing MCP
 argument object. Any existing Notchfolk tool name forwards; there is no
-allowlist. The downstream Notchfolk token and its scopes are the authority:
-a read needs the matching read scope, a write such as `add_task` needs the
-matching `:write` scope, and a tool the token cannot call fails on the
-Notchfolk side. The Forge tool is conservatively annotated as destructive
-and open-world because the forwarded tool may write. It performs the MCP
+allowlist. The downstream Notchfolk server is the authority. Same machine
+needs no configuration: Notchfolk listens on loopback
+`http://127.0.0.1:8765/mcp` by default (its `NOTCHFOLK_MCP_PORT` moves the
+port, and Forge honors the same variable for its default), allows keyless
+loopback reads, and gates keyless writes by its own
+`NOTCHFOLK_MCP_WRITE_TOOLS` — the same trust boundary as `artcraft-call`
+spawning a local CLI over stdio with no URL or key. When a token is
+configured, its scopes are the authority instead: a read needs the
+matching read scope, a write such as `add_task` needs the matching
+`:write` scope, and a tool the token cannot call fails on the Notchfolk
+side. The Forge tool is conservatively annotated as destructive and
+open-world because the forwarded tool may write. It performs the MCP
 initialize/initialized handshake, preserves the returned session id, then
 calls `tools/call` over streamable HTTP.
 
@@ -67,22 +74,29 @@ each side; there are no allowlist variables.
 | --- | --- | --- |
 | Notchfolk | `FORGE_MCP_URL` | Exact Forge streamable HTTP endpoint, normally `http://127.0.0.1:8931/mcp` |
 | Notchfolk | `FORGE_MCP_KEY` | Forge HTTP bearer key |
-| Forge | `NOTCHFOLK_MCP_URL` | Exact Notchfolk streamable HTTP endpoint, normally `http://127.0.0.1:8765/mcp` |
-| Forge | `NOTCHFOLK_MCP_TOKEN` | Notchfolk bearer token |
+| Forge | `NOTCHFOLK_MCP_URL` | Optional override of the Notchfolk endpoint; unset defaults to `http://127.0.0.1:8765/mcp` |
+| Forge | `NOTCHFOLK_MCP_PORT` | Optional; moves the loopback default's port (same variable Notchfolk itself reads). Ignored when `NOTCHFOLK_MCP_URL` is set |
+| Forge | `NOTCHFOLK_MCP_TOKEN` | Optional Notchfolk bearer token for a remote or token-protected peer; unset sends no `Authorization` header |
 
-Both URL and credential are required on their respective bridge side.
-Missing values return an actionable not-configured error. URLs and peer
-error bodies may appear in returned diagnostics; bearer values never do,
-and the Forge side passes its bearer to curl through a config file, never
-in curl's argv.
+The Notchfolk side still requires both `FORGE_MCP_URL` and `FORGE_MCP_KEY`:
+Forge's HTTP endpoint always has a token, so there is no keyless default in
+that direction. On the Forge side both variables are optional overrides —
+same machine works with neither set, and an absent peer returns a plain
+unreachable error naming the default endpoint. URLs and peer error bodies
+may appear in returned diagnostics; bearer tokens never do, and the Forge
+side passes its bearer token to curl through a config file, never in
+curl's argv.
 
 ## Security and loop prevention
 
-- The peer credential and its scopes are the authority in each direction.
-  Neither side curates which peer tools may be named; least privilege is
-  set by issuing a peer credential with only the scopes that direction
-  needs. A write forwarded without the matching peer scope is refused by
-  the peer, not by an allowlist on the forwarding side.
+- The peer server is the authority in each direction. Neither side
+  curates which peer tools may be named. Towards Forge, least privilege is
+  the peer credential's scopes. Towards Notchfolk on the same machine,
+  keyless loopback is Notchfolk's own trust boundary: reads are open to
+  local processes and writes need `NOTCHFOLK_MCP_WRITE_TOOLS` there; with
+  a token configured, least privilege is that token's scopes. A write
+  forwarded without the matching authority is refused by the peer, not by
+  an allowlist on the forwarding side.
 - Notchfolk's `forge_call` is itself gated by `forge:write`, so a
   read-only Notchfolk client cannot reach Forge through it at all.
 - Forge's `notchfolk-call` is annotated conservatively (destructive,
@@ -102,7 +116,7 @@ in curl's argv.
 
 | Failure | Tool result |
 | --- | --- |
-| URL or bearer variable missing | Names the missing variables and says how to configure them |
+| Forge-side URL/token unset | Not an error: loopback default, keyless. Notchfolk-side `FORGE_MCP_URL`/`FORGE_MCP_KEY` missing names the variables |
 | Peer refuses authentication or authorization (scope) | Plain peer/HTTP error; other local tools remain available |
 | DNS, connection, TLS, or timeout failure | Plain `unreachable` error with the endpoint and bounded timeout; no stack trace |
 | Unknown peer tool name | Plain peer error from the peer that owns the tool list |
@@ -126,11 +140,13 @@ in curl's argv.
 ### Forge Anything
 
 - Unit-test the Notchfolk client against a local mock HTTP transport:
-  initialize/session handshake and success, missing configuration,
-  unreachable/timeout, generic forwarding validation (a write name such as
-  `add_task` passes; authority is the downstream token), bridge-name loop
-  rejection, HTTP errors, SSE parsing, oversized peer response, and
-  upstream `isError` mapping.
+  initialize/session handshake and success, same-machine default
+  configuration (loopback URL, `NOTCHFOLK_MCP_PORT` honored, token
+  optional, no `Authorization` header when keyless, header present when a
+  token is set), unreachable/timeout, generic forwarding validation (a
+  write name such as `add_task` passes; authority is the downstream
+  server), bridge-name loop rejection, HTTP errors, SSE parsing,
+  oversized peer response, and upstream `isError` mapping.
 - Extend the MCP list/call acceptance test and pinned internal tool count.
 - Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test --locked`, and the repository smoke check used by CI.
@@ -144,6 +160,26 @@ results may remain unproved on a headless host; record that distinction in
 the handoff report.
 
 ## Rollout
+
+1. Merge and deploy either repository independently. On the same machine,
+   `notchfolk-call` works with no bridge environment variables at all
+   (loopback default); `forge_call` still needs `FORGE_MCP_URL` /
+   `FORGE_MCP_KEY` on the Notchfolk side.
+2. For a remote or token-protected Notchfolk peer, create a
+   least-privilege bearer credential and set `NOTCHFOLK_MCP_URL` /
+   `NOTCHFOLK_MCP_TOKEN` in the Forge service environment, then restart
+   that one service. A non-default local port only needs
+   `NOTCHFOLK_MCP_PORT`.
+3. Verify one read call and one refusal (a keyless write not in
+   `NOTCHFOLK_MCP_WRITE_TOOLS`, or a write the peer credential cannot
+   perform) before widening access.
+4. Widen access on the peer side — `NOTCHFOLK_MCP_WRITE_TOOLS` for keyless
+   loopback, credential scopes otherwise — never by adding names
+   anywhere; on Notchfolk, callers also need `forge:write` to see
+   `forge_call` at all.
+5. Roll back by removing the bridge environment variables and restarting;
+   no data migration or uninstall is required.
+
 
 1. Merge and deploy either repository independently; with no bridge
    environment variables, existing behavior is unchanged.

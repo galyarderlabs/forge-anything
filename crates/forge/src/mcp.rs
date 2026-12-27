@@ -5036,12 +5036,18 @@ impl Server {
         }
     }
 
-    /// `notchfolk-call`: forward one tool call to a configured
-    /// Notchfolk MCP peer and return its result text, the same
-    /// generic MCP-as-tools shape as `artcraft-call`/`computer-call`.
-    /// Any existing Notchfolk tool name forwards; the downstream
-    /// token's scopes are the authority. Only the loop guard below
-    /// refuses a name, so a call cannot bounce back into Forge.
+    /// `notchfolk-call`: forward one tool call to the Notchfolk MCP
+    /// server and return its result text, the same generic
+    /// MCP-as-tools shape as `artcraft-call`/`computer-call`. Same
+    /// machine needs no configuration: Notchfolk listens on loopback
+    /// (`http://127.0.0.1:8765/mcp`, `NOTCHFOLK_MCP_PORT` honored)
+    /// and allows keyless loopback reads, with writes gated by its
+    /// own `NOTCHFOLK_MCP_WRITE_TOOLS`. `NOTCHFOLK_MCP_URL` /
+    /// `NOTCHFOLK_MCP_TOKEN` are optional overrides for a remote or
+    /// token-protected peer. Any existing Notchfolk tool name
+    /// forwards; the downstream server is the authority. Only the
+    /// loop guard below refuses a name, so a call cannot bounce
+    /// back into Forge.
     fn tool_notchfolk_call(&self, args: &Json) -> Result<String, String> {
         let tool = arg_str(args, "tool")
             .ok_or("notchfolk-call needs a 'tool' argument (the Notchfolk tool name)")?;
@@ -5049,12 +5055,13 @@ impl Server {
         let (url, token) = notchfolk_config(
             std::env::var("NOTCHFOLK_MCP_URL").ok(),
             std::env::var("NOTCHFOLK_MCP_TOKEN").ok(),
+            std::env::var("NOTCHFOLK_MCP_PORT").ok(),
         )?;
         let arguments = args.get("arguments").cloned().unwrap_or(Json::Obj(vec![]));
         if !matches!(arguments, Json::Obj(_)) {
             return Err("notchfolk-call 'arguments' must be an object".to_string());
         }
-        notchfolk_call(&url, &token, &tool, &arguments, 30)
+        notchfolk_call(&url, token.as_deref(), &tool, &arguments, 30)
     }
 
     // -- Workflow tools -----------------------------------------------------
@@ -6711,7 +6718,7 @@ fn run_curl_json(
 }
 
 /// Loop guard only: any existing Notchfolk MCP tool name forwards
-/// (the downstream token's scopes are the authority), except the
+/// (the downstream server is the authority), except the
 /// Notchfolk-side bridge back into Forge, so Forge -> Notchfolk ->
 /// Forge cannot be constructed.
 fn validate_notchfolk_tool(tool: &str) -> Result<(), String> {
@@ -6723,22 +6730,39 @@ fn validate_notchfolk_tool(tool: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Same-machine default: Notchfolk's MCP server listens on loopback
+/// `http://127.0.0.1:8765/mcp` (its `NOTCHFOLK_MCP_PORT` moves the
+/// port) and allows keyless loopback reads, so neither variable is
+/// required here. `NOTCHFOLK_MCP_URL` / `NOTCHFOLK_MCP_TOKEN` are
+/// optional overrides for a remote or token-protected peer; the
+/// token, when set, is sent as a bearer header, and when unset no
+/// Authorization header is sent at all.
 fn notchfolk_config(
     url: Option<String>,
     token: Option<String>,
-) -> Result<(String, String), String> {
+    port: Option<String>,
+) -> Result<(String, Option<String>), String> {
     let url = url.unwrap_or_default().trim().to_string();
-    let token = token.unwrap_or_default().trim().to_string();
-    if url.is_empty() || token.is_empty() {
-        return Err(
-            "Notchfolk MCP is not configured; set NOTCHFOLK_MCP_URL and NOTCHFOLK_MCP_TOKEN"
-                .to_string(),
-        );
-    }
+    let url = if url.is_empty() {
+        let port = port.unwrap_or_default();
+        let port = port.trim();
+        let port: u16 = if port.is_empty() {
+            8765
+        } else {
+            port.parse()
+                .ok()
+                .filter(|port| *port != 0)
+                .ok_or("NOTCHFOLK_MCP_PORT must be a port number (1-65535)")?
+        };
+        format!("http://127.0.0.1:{port}/mcp")
+    } else {
+        url
+    };
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("NOTCHFOLK_MCP_URL must be an http or https MCP endpoint".to_string());
     }
-    Ok((url, token))
+    let token = token.unwrap_or_default().trim().to_string();
+    Ok((url, (!token.is_empty()).then_some(token)))
 }
 
 struct McpHttpResponse {
@@ -6751,7 +6775,7 @@ struct McpHttpResponse {
 /// capped at 1 MiB, and the bearer value is never copied into an error.
 fn notchfolk_http_post(
     url: &str,
-    token: &str,
+    token: Option<&str>,
     session_id: Option<&str>,
     body: &str,
     max_time: Duration,
@@ -6760,13 +6784,18 @@ fn notchfolk_http_post(
     if body.len() > MAX_MCP_BODY {
         return Err("Notchfolk MCP request is larger than 1 MiB".to_string());
     }
-    // The bearer token travels in a 0600 curl config file, never in argv
-    // (readable via ps / /proc/<pid>/cmdline by local users).
-    if token
-        .chars()
-        .any(|c| c.is_whitespace() || c == '"' || c == '\\')
-    {
-        return Err("NOTCHFOLK_MCP_TOKEN contains characters curl config cannot carry".to_string());
+    // The bearer token, when one is configured, travels in a 0600 curl
+    // config file, never in argv (readable via ps / /proc/<pid>/cmdline
+    // by local users). Keyless loopback sends no Authorization header.
+    if let Some(token) = token {
+        if token
+            .chars()
+            .any(|c| c.is_whitespace() || c == '"' || c == '\\')
+        {
+            return Err(
+                "NOTCHFOLK_MCP_TOKEN contains characters curl config cannot carry".to_string(),
+            );
+        }
     }
     let body_file = temp_file("forge-notchfolk-body", "json");
     let headers_file = temp_file("forge-notchfolk-headers", "txt");
@@ -6774,7 +6803,10 @@ fn notchfolk_http_post(
     write_private_file(&body_file, body).map_err(|e| format!("cannot write temp body: {e}"))?;
     // Pre-create 0600 so curl's header dump (Mcp-Session-Id) is never 0644.
     write_private_file(&headers_file, "").map_err(|e| format!("cannot write temp headers: {e}"))?;
-    let mut config = format!("header = \"Authorization: Bearer {token}\"\n");
+    let mut config = String::new();
+    if let Some(token) = token {
+        config.push_str(&format!("header = \"Authorization: Bearer {token}\"\n"));
+    }
     if let Some(session_id) = session_id {
         config.push_str(&format!("header = \"Mcp-Session-Id: {session_id}\"\n"));
     }
@@ -6925,7 +6957,7 @@ fn notchfolk_http_error(url: &str, response: &McpHttpResponse) -> String {
 
 fn notchfolk_call(
     url: &str,
-    token: &str,
+    token: Option<&str>,
     action: &str,
     arguments: &Json,
     timeout_secs: u64,
@@ -9769,7 +9801,7 @@ fn tool_annotations(name: &str) -> Json {
         // Mutations that only stop something: repeating them is harmless.
         "session-interrupt" | "stop-job" => (false, false, true, false),
         // Any Notchfolk tool may be forwarded, including writes and
-        // open URLs; the downstream token's scopes are the authority.
+        // open URLs; the downstream server is the authority.
         "notchfolk-call" => (false, true, false, true),
         // Destructive or arbitrary: code execution, money, arbitrary
         // URLs, driving a browser or a GUI app as the operator, and
@@ -10790,7 +10822,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "notchfolk-call",
-            "Call one tool on a configured Notchfolk MCP peer: forwards the call to the existing Notchfolk MCP server (NOTCHFOLK_MCP_URL/NOTCHFOLK_MCP_TOKEN) and returns its result, the same generic shape as artcraft-call/computer-call. tool is the exact existing Notchfolk MCP tool name (e.g. list_tasks, add_task) and arguments is that tool's existing argument object. Any Notchfolk tool forwards; the downstream token's scopes are the authority, so a write needs the token's matching write scope. Unconfigured returns a plain error and other tools are unaffected. Conservatively destructive and open-world because the forwarded tool may write. Refuses forge_call/forge_* so a call cannot loop back into Forge.",
+            "Call one tool on the Notchfolk MCP server and return its result, the same generic shape as artcraft-call/computer-call. Same machine needs no configuration: defaults to Notchfolk's loopback endpoint http://127.0.0.1:8765/mcp (NOTCHFOLK_MCP_PORT honored) with no token, since Notchfolk allows keyless loopback reads and gates keyless writes by its own NOTCHFOLK_MCP_WRITE_TOOLS. NOTCHFOLK_MCP_URL/NOTCHFOLK_MCP_TOKEN optionally override the endpoint and add a bearer token for a remote or token-protected peer. tool is the exact existing Notchfolk MCP tool name (e.g. list_tasks, add_task) and arguments is that tool's existing argument object. Any Notchfolk tool forwards; the downstream server is the authority. An absent peer returns a plain unreachable error and other tools are unaffected. Conservatively destructive and open-world because the forwarded tool may write. Refuses forge_call/forge_* so a call cannot loop back into Forge.",
             vec![
                 (
                     "tool",
@@ -13391,18 +13423,55 @@ mod tests {
 
     #[test]
     fn notchfolk_bridge_config_loop_guard_and_generic_forwarding() {
-        assert!(
-            notchfolk_config(None, None)
-                .unwrap_err()
-                .contains("not configured")
+        // Same machine needs no configuration: loopback default, no token.
+        assert_eq!(
+            notchfolk_config(None, None, None).unwrap(),
+            ("http://127.0.0.1:8765/mcp".to_string(), None)
+        );
+        // Empty strings count as unset.
+        assert_eq!(
+            notchfolk_config(Some("  ".into()), Some("".into()), Some("".into())).unwrap(),
+            ("http://127.0.0.1:8765/mcp".to_string(), None)
+        );
+        // Notchfolk's own port variable moves the default endpoint.
+        assert_eq!(
+            notchfolk_config(None, None, Some("9000".into())).unwrap(),
+            ("http://127.0.0.1:9000/mcp".to_string(), None)
         );
         assert!(
-            notchfolk_config(Some("file:///tmp/x".into()), Some("fixture-token".into()))
+            notchfolk_config(None, None, Some("not-a-port".into()))
                 .unwrap_err()
-                .contains("http or https")
+                .contains("NOTCHFOLK_MCP_PORT")
+        );
+        assert!(
+            notchfolk_config(None, None, Some("0".into()))
+                .unwrap_err()
+                .contains("NOTCHFOLK_MCP_PORT")
+        );
+        // URL override works with or without a token; token alone keeps
+        // the loopback default endpoint.
+        assert_eq!(
+            notchfolk_config(Some("https://peer.example/mcp".into()), None, None).unwrap(),
+            ("https://peer.example/mcp".to_string(), None)
+        );
+        assert_eq!(
+            notchfolk_config(None, Some("fixture-token".into()), None).unwrap(),
+            (
+                "http://127.0.0.1:8765/mcp".to_string(),
+                Some("fixture-token".to_string())
+            )
+        );
+        assert!(
+            notchfolk_config(
+                Some("file:///tmp/x".into()),
+                Some("fixture-token".into()),
+                None
+            )
+            .unwrap_err()
+            .contains("http or https")
         );
         // Generic forwarding: reads and writes alike pass validation;
-        // the downstream token's scopes are the authority.
+        // the downstream server is the authority.
         assert!(validate_notchfolk_tool("list_tasks").is_ok());
         assert!(validate_notchfolk_tool("add_task").is_ok());
         assert!(
@@ -13446,7 +13515,7 @@ mod tests {
         });
         let result = notchfolk_call(
             &format!("http://{address}/mcp"),
-            "fixture-token",
+            Some("fixture-token"),
             "list_tasks",
             &json::obj(vec![]),
             5,
@@ -13463,6 +13532,59 @@ mod tests {
             requests[2]
                 .to_ascii_lowercase()
                 .contains("mcp-session-id: fixture-session")
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.contains("Authorization: Bearer fixture-token")),
+            "token must ride every request: {requests:?}"
+        );
+    }
+
+    #[test]
+    fn notchfolk_bridge_keyless_loopback_sends_no_authorization() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        let responses = vec![
+            mock_http_response(
+                "200 OK",
+                Some("fixture-session"),
+                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n",
+            ),
+            mock_http_response("202 Accepted", None, ""),
+            mock_http_response(
+                "200 OK",
+                None,
+                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"tasks ok\"}],\"isError\":false}}\n\n",
+            ),
+        ];
+        let server = std::thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_mock_http_request(&mut stream);
+                seen.lock().unwrap().push(request);
+                std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
+            }
+        });
+        let result = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            None,
+            "list_tasks",
+            &json::obj(vec![]),
+            5,
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(result, "tasks ok");
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(
+            requests
+                .iter()
+                .all(|request| !request.to_ascii_lowercase().contains("authorization:")),
+            "keyless loopback must send no Authorization header: {requests:?}"
         );
     }
 
@@ -13482,7 +13604,7 @@ mod tests {
         drop(listener);
         let error = notchfolk_call(
             &format!("http://{address}/mcp"),
-            "fixture-token",
+            Some("fixture-token"),
             "list_tasks",
             &json::obj(vec![]),
             2,
@@ -13502,7 +13624,7 @@ mod tests {
         });
         let error = notchfolk_call(
             &format!("http://{address}/mcp"),
-            "fixture-token",
+            Some("fixture-token"),
             "list_tasks",
             &json::obj(vec![]),
             1,
@@ -13535,7 +13657,7 @@ mod tests {
         });
         let error = notchfolk_call(
             &format!("http://{address}/mcp"),
-            "fixture-token",
+            Some("fixture-token"),
             "list_tasks",
             &json::obj(vec![]),
             5,
@@ -13564,7 +13686,7 @@ mod tests {
         });
         let error = notchfolk_call(
             &format!("http://{address}/mcp"),
-            "fixture-token",
+            Some("fixture-token"),
             "list_tasks",
             &json::obj(vec![]),
             5,
