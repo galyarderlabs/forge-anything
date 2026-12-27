@@ -179,18 +179,3 @@ the handoff report.
    `forge_call` at all.
 5. Roll back by removing the bridge environment variables and restarting;
    no data migration or uninstall is required.
-
-
-1. Merge and deploy either repository independently; with no bridge
-   environment variables, existing behavior is unchanged.
-2. Start the peer on loopback HTTP and create a least-privilege bearer
-   credential for the direction being enabled.
-3. Configure only the peer URL and credential in the service environment,
-   then restart that one service.
-4. Verify one read call and one scope refusal (a write the peer credential
-   cannot perform) before widening the credential's scopes.
-5. Widen access by widening the peer credential's scopes, never by adding
-   names anywhere; on Notchfolk, callers also need `forge:write` to see
-   `forge_call` at all.
-6. Roll back by removing the bridge environment variables and restarting;
-   no data migration or uninstall is required.
