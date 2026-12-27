@@ -147,6 +147,32 @@ machine to anyone who reaches it.
 `forge-anything deploy --domain "<your-domain>"` generates the
 token for you; see [docs/DEPLOY.md](DEPLOY.md).
 
+### Optional Notchfolk bridge
+
+The `notchfolk` tool calls an independently installed Notchfolk streamable HTTP
+MCP. Configure its exact endpoint and a least-privilege Notchfolk bearer token in
+the Forge service environment:
+
+```sh
+NOTCHFOLK_MCP_URL=http://127.0.0.1:8765/mcp
+NOTCHFOLK_MCP_TOKEN=replace-with-a-notchfolk-client-token
+```
+
+The tool schema is `notchfolk(action, arguments={})`: `action` is an exact real
+Notchfolk MCP tool name and `arguments` is that tool's existing argument object.
+By default it allows only Notchfolk's read-only core tools. Set
+`NOTCHFOLK_MCP_ACTIONS` to replace that allowlist with comma-separated exact names;
+this is required to opt into write actions such as `add_task` or `add_reminder`, and
+the downstream token must still carry the matching Notchfolk write scope. The tool
+performs the streamable HTTP session handshake and has a 30-second overall deadline.
+Missing configuration, an unreachable peer, and peer errors are returned as plain
+tool errors without affecting other Forge tools.
+
+The bridge always refuses `forge_call` and every `forge_` action, even if the
+environment allowlist names one. This prevents Notchfolk from proxying a call back
+into Forge. The complete default action list, failure model, and rollout are in the
+[bridge plan](forge-notchfolk-mcp-bridge.md).
+
 ### OAuth for browser-based clients
 
 Browser-based MCP clients (Gemini web, Claude web, ChatGPT) cannot
@@ -202,7 +228,7 @@ user scope and the copy built into the binary. Add
 `"args": ["mcp", "--source", "~/forge-anything"]`
 only to serve a different checkout.
 
-## The tools (68)
+## The tools
 
 Five groups. The Forge tools read the repo itself; the OpenCode tools
 are the general coding-agent set; the rest are the Forge additions
@@ -283,7 +309,7 @@ projects in one call share a 60-second budget.
 | `automation` | Run a script file through the local shell (same timeout as `shell`). Needs `script`. |
 | `machine` | This machine's facts (OS, architecture, working directory, CPU count, `forge-anything` version). |
 
-### Forge additions (37)
+### Forge additions
 
 | Tool | What it does |
 | --- | --- |
@@ -320,6 +346,7 @@ projects in one call share a 60-second budget.
 | `blender` | Drive installed Blender (bridge, never downloads it): op `status` reports the binary (`FORGE_BLENDER_DIR`, PATH, usual locations) and whether the community MCP-for-Blender addon socket answers (127.0.0.1:9876, no auth, localhost only); op `run` executes Python headless (`blender -b [blend] --python script` / `--python-expr code`); op `socket` calls the live session (`get_scene_info`, `execute_code`, `ping`). Missing Blender/addon errors in plain words with install guidance. |
 | `mobbin` | Mobbin design-reference state/setup: official hosted MCP at `https://api.mobbin.com/mcp` (Streamable HTTP, OAuth, no API key, Pro/Team/Enterprise). Op `status` probes the endpoint; op `config` returns the exact client config. Forge holds no Mobbin token; the harness connects directly. Read-only. |
 | `colab` | Google Colab GPU-offload state/setup: official `googlecolab/colab-mcp` bridges a local agent to a browser Colab session (uvx, Google sign-in; no official Colab CLI). Op `status` reports uvx readiness; op `config` returns the client config plus honest free-tier limits (T4 typical, never guaranteed, 12h max, idle reclaim, mining/torrents/multi-account prohibited). Read-only. |
+| `notchfolk` | Call one explicitly allowed tool on an optional Notchfolk MCP peer. Needs `action`; `arguments` is the selected Notchfolk tool's existing object. Read actions are allowed by default; `NOTCHFOLK_MCP_ACTIONS` is the explicit replacement allowlist for any writes. |
 | `notify` | Show a desktop notification on the operator's screen. Needs `title`; `body` optional. |
 | `clipboard` | Read or write the operator's clipboard text. Op `read` returns it; op `write` needs `text`. |
 | `desktop-screenshot` | Screenshot the whole desktop screen as PNG, saved under workdir `images/` and returned as image content. Optional `output`. |

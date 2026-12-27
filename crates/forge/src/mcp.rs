@@ -1285,6 +1285,7 @@ impl Server {
             "blender" => self.tool_blender(args),
             "mobbin" => self.tool_mobbin(args),
             "colab" => self.tool_colab(args),
+            "notchfolk" => self.tool_notchfolk(args),
             "skill" => self.tool_skill(args),
             "subagent" => self.tool_subagent(args),
             "todo" => self.tool_todo(args),
@@ -5035,6 +5036,25 @@ impl Server {
         }
     }
 
+    /// Call one explicitly allowed tool on an optional Notchfolk MCP peer.
+    fn tool_notchfolk(&self, args: &Json) -> Result<String, String> {
+        let action =
+            arg_str(args, "action").ok_or("notchfolk needs an 'action' argument (string)")?;
+        validate_notchfolk_action(
+            &action,
+            std::env::var("NOTCHFOLK_MCP_ACTIONS").ok().as_deref(),
+        )?;
+        let (url, token) = notchfolk_config(
+            std::env::var("NOTCHFOLK_MCP_URL").ok(),
+            std::env::var("NOTCHFOLK_MCP_TOKEN").ok(),
+        )?;
+        let arguments = args.get("arguments").cloned().unwrap_or(Json::Obj(vec![]));
+        if !matches!(arguments, Json::Obj(_)) {
+            return Err("notchfolk arguments must be an object".to_string());
+        }
+        notchfolk_call(&url, &token, &action, &arguments, 30)
+    }
+
     // -- Workflow tools -----------------------------------------------------
 
     /// `skill`: read a skill by name (the OpenCode-named skill tool).
@@ -6686,6 +6706,332 @@ fn run_curl_json(
         out.status.code(),
     );
     Ok((body, code, url))
+}
+
+const DEFAULT_NOTCHFOLK_ACTIONS: &[&str] = &[
+    "list_tasks",
+    "list_calendar_events",
+    "list_calendars",
+    "get_meeting_link",
+    "parse_event_text",
+    "list_reminders",
+    "list_reminder_history",
+    "list_food_entries",
+    "get_water_entries",
+    "prayer_schedule",
+    "now_playing",
+    "list_media_players",
+    "get_lyrics",
+    "focus_state",
+    "focus_config",
+    "get_app_usage",
+    "list_notifications",
+    "get_notification_summary",
+    "get_system_state",
+    "get_router_stats",
+    "get_usage_quota",
+    "list_shelf_items",
+    "get_latest_update",
+    "search_clipboard",
+    "get_clipboard_text",
+];
+
+fn notchfolk_actions(configured: Option<&str>) -> Vec<String> {
+    match configured {
+        Some(value) => value
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+            .collect(),
+        None => DEFAULT_NOTCHFOLK_ACTIONS
+            .iter()
+            .map(|item| (*item).to_string())
+            .collect(),
+    }
+}
+
+fn validate_notchfolk_action(action: &str, configured: Option<&str>) -> Result<(), String> {
+    if action == "forge_call" || action.starts_with("forge_") {
+        return Err(format!(
+            "Notchfolk bridge loop blocked: action '{action}' cannot be proxied"
+        ));
+    }
+    if !notchfolk_actions(configured)
+        .iter()
+        .any(|name| name == action)
+    {
+        return Err(format!(
+            "Notchfolk action '{action}' is not allowed; add it to NOTCHFOLK_MCP_ACTIONS to opt in"
+        ));
+    }
+    Ok(())
+}
+
+fn notchfolk_config(
+    url: Option<String>,
+    token: Option<String>,
+) -> Result<(String, String), String> {
+    let url = url.unwrap_or_default().trim().to_string();
+    let token = token.unwrap_or_default().trim().to_string();
+    if url.is_empty() || token.is_empty() {
+        return Err(
+            "Notchfolk MCP is not configured; set NOTCHFOLK_MCP_URL and NOTCHFOLK_MCP_TOKEN"
+                .to_string(),
+        );
+    }
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("NOTCHFOLK_MCP_URL must be an http or https MCP endpoint".to_string());
+    }
+    Ok((url, token))
+}
+
+struct McpHttpResponse {
+    body: String,
+    code: i32,
+    session_id: Option<String>,
+}
+
+/// One streamable HTTP POST through curl. Request and response bodies are
+/// capped at 1 MiB, and the bearer value is never copied into an error.
+fn notchfolk_http_post(
+    url: &str,
+    token: &str,
+    session_id: Option<&str>,
+    body: &str,
+    max_time: Duration,
+) -> Result<McpHttpResponse, String> {
+    const MAX_MCP_BODY: usize = 1_048_576;
+    if body.len() > MAX_MCP_BODY {
+        return Err("Notchfolk MCP request is larger than 1 MiB".to_string());
+    }
+    let body_file = temp_file("forge-notchfolk-body", "json");
+    let headers_file = temp_file("forge-notchfolk-headers", "txt");
+    fs::write(&body_file, body).map_err(|e| format!("cannot write temp body: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&body_file, fs::Permissions::from_mode(0o600));
+    }
+    let mut cmd = Command::new("curl");
+    cmd.arg("-sS")
+        .arg("--max-time")
+        .arg(format!("{:.6}", max_time.as_secs_f64().clamp(0.001, 30.0)))
+        .arg("--max-filesize")
+        .arg(MAX_MCP_BODY.to_string())
+        .arg("-D")
+        .arg(&headers_file)
+        .arg("-w")
+        .arg("\n%{http_code}")
+        .arg("-H")
+        .arg("Accept: application/json, text/event-stream")
+        .arg("-H")
+        .arg("Content-Type: application/json")
+        .arg("-H")
+        .arg(format!("Authorization: Bearer {token}"));
+    if let Some(session_id) = session_id {
+        cmd.arg("-H").arg(format!("Mcp-Session-Id: {session_id}"));
+    }
+    let data = format!("@{}", body_file.display());
+    let output = cmd
+        .arg("-d")
+        .arg(data)
+        .arg(url)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("curl is not available: {e}"));
+    let _ = fs::remove_file(&body_file);
+    let output = output?;
+    let headers = fs::read_to_string(&headers_file).unwrap_or_default();
+    let _ = fs::remove_file(&headers_file);
+    let (body, code) = split_http_code(output.stdout);
+    let body = curl_body_with_stderr(
+        String::from_utf8_lossy(&body).into_owned(),
+        &output.stderr,
+        output.status.code(),
+    );
+    let session_id = headers.lines().rev().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if !name.trim().eq_ignore_ascii_case("mcp-session-id") {
+            return None;
+        }
+        let value = value.trim();
+        if !value.is_empty()
+            && value.len() <= 256
+            && value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            Some(value.to_string())
+        } else {
+            None
+        }
+    });
+    Ok(McpHttpResponse {
+        body,
+        code,
+        session_id,
+    })
+}
+
+fn mcp_response_json(body: &str) -> Result<Json, String> {
+    let trimmed = body.trim();
+    if trimmed.starts_with('{') {
+        return json::parse(trimmed).map_err(|e| format!("invalid JSON response: {e}"));
+    }
+    for line in body.lines().rev() {
+        if let Some(data) = line.strip_prefix("data:") {
+            let data = data.trim();
+            if data.starts_with('{') {
+                return json::parse(data).map_err(|e| format!("invalid SSE JSON response: {e}"));
+            }
+        }
+    }
+    Err("response was neither JSON nor an MCP SSE message".to_string())
+}
+
+fn mcp_response_error(response: &Json) -> Option<String> {
+    response
+        .get("error")
+        .and_then(|error| error.get("message"))
+        .and_then(Json::as_str)
+        .map(str::to_string)
+}
+
+fn notchfolk_tool_text(response: &Json) -> Result<String, String> {
+    if let Some(message) = mcp_response_error(response) {
+        return Err(format!("Notchfolk MCP protocol error: {message}"));
+    }
+    let result = response
+        .get("result")
+        .ok_or("Notchfolk MCP response has no result")?;
+    let mut texts = Vec::new();
+    if let Some(Json::Arr(content)) = result.get("content") {
+        for block in content {
+            if let Some(text) = block.get("text").and_then(Json::as_str) {
+                texts.push(text.to_string());
+            }
+        }
+    }
+    let text = if texts.is_empty() {
+        result
+            .get("structuredContent")
+            .unwrap_or(result)
+            .to_string_compact()
+    } else {
+        texts.join("\n")
+    };
+    if result.get("isError").and_then(Json::as_bool) == Some(true) {
+        Err(format!("Notchfolk tool error: {text}"))
+    } else {
+        Ok(text)
+    }
+}
+
+fn notchfolk_http_error(url: &str, response: &McpHttpResponse) -> String {
+    let detail = response.body.trim();
+    if response.code == 0 {
+        format!(
+            "Notchfolk MCP at {url} is unreachable: {}",
+            if detail.is_empty() {
+                "connection failed"
+            } else {
+                detail
+            }
+        )
+    } else {
+        format!(
+            "Notchfolk MCP at {url} returned HTTP {}: {}",
+            response.code,
+            if detail.is_empty() {
+                "empty response"
+            } else {
+                detail
+            }
+        )
+    }
+}
+
+fn notchfolk_call(
+    url: &str,
+    token: &str,
+    action: &str,
+    arguments: &Json,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.clamp(1, 30));
+    let remaining = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| format!("Notchfolk MCP at {url} timed out"))
+    };
+    let initialize = json::obj(vec![
+        ("jsonrpc", Json::Str("2.0".to_string())),
+        ("id", Json::Num(1.0)),
+        ("method", Json::Str("initialize".to_string())),
+        (
+            "params",
+            json::obj(vec![
+                ("protocolVersion", Json::Str(PROTOCOL_VERSION.to_string())),
+                ("capabilities", json::obj(vec![])),
+                (
+                    "clientInfo",
+                    json::obj(vec![
+                        ("name", Json::Str(SERVER_NAME.to_string())),
+                        ("version", Json::Str(crate::version::version())),
+                    ]),
+                ),
+            ]),
+        ),
+    ])
+    .to_string_compact();
+    let initialized = notchfolk_http_post(url, token, None, &initialize, remaining()?)?;
+    if !(200..300).contains(&initialized.code) {
+        return Err(notchfolk_http_error(url, &initialized));
+    }
+    let initialized_json = mcp_response_json(&initialized.body)
+        .map_err(|e| format!("Notchfolk MCP initialize failed: {e}"))?;
+    if let Some(message) = mcp_response_error(&initialized_json) {
+        return Err(format!("Notchfolk MCP initialize failed: {message}"));
+    }
+    if initialized_json.get("result").is_none() {
+        return Err("Notchfolk MCP initialize response has no result".to_string());
+    }
+    let session_id = initialized
+        .session_id
+        .ok_or("Notchfolk MCP initialize response has no session id")?;
+
+    let notification = json::obj(vec![
+        ("jsonrpc", Json::Str("2.0".to_string())),
+        ("method", Json::Str("notifications/initialized".to_string())),
+    ])
+    .to_string_compact();
+    let notified = notchfolk_http_post(url, token, Some(&session_id), &notification, remaining()?)?;
+    if !(200..300).contains(&notified.code) {
+        return Err(notchfolk_http_error(url, &notified));
+    }
+
+    let call = json::obj(vec![
+        ("jsonrpc", Json::Str("2.0".to_string())),
+        ("id", Json::Num(2.0)),
+        ("method", Json::Str("tools/call".to_string())),
+        (
+            "params",
+            json::obj(vec![
+                ("name", Json::Str(action.to_string())),
+                ("arguments", arguments.clone()),
+            ]),
+        ),
+    ])
+    .to_string_compact();
+    let called = notchfolk_http_post(url, token, Some(&session_id), &call, remaining()?)?;
+    if !(200..300).contains(&called.code) {
+        return Err(notchfolk_http_error(url, &called));
+    }
+    let response = mcp_response_json(&called.body)
+        .map_err(|e| format!("Notchfolk MCP tools/call failed: {e}"))?;
+    notchfolk_tool_text(&response)
 }
 
 /// GET a URL with a bearer key (through `curl`), returning (body, HTTP code).
@@ -9372,6 +9718,7 @@ const TOOL_NAMES: &[&str] = &[
     "blender",
     "mobbin",
     "colab",
+    "notchfolk",
     "notify",
     "clipboard",
     "desktop-screenshot",
@@ -9435,6 +9782,8 @@ fn tool_annotations(name: &str) -> Json {
         | "skill-create" | "skill-patch" => (false, false, false, false),
         // Mutations that only stop something: repeating them is harmless.
         "session-interrupt" | "stop-job" => (false, false, true, false),
+        // The configured Notchfolk action set may include writes and open URLs.
+        "notchfolk" => (false, true, false, true),
         // Destructive or arbitrary: code execution, money, arbitrary
         // URLs, driving a browser or a GUI app as the operator, and
         // the security control plane itself (approve/deny/undo).
@@ -9448,7 +9797,7 @@ fn tool_annotations(name: &str) -> Json {
     ])
 }
 
-/// The `tools/list` payload: all 71 tools with their input schemas.
+/// The `tools/list` payload with every tool's input schema.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -10451,6 +10800,21 @@ fn tools_list() -> Json {
             "Google Colab GPU offload state and setup. The official googlecolab/colab-mcp server bridges a local agent to a Colab session in the browser (uvx over stdio, Google sign-in, client must support notifications/tools/list_changed); there is no official Colab CLI. Forge does not proxy it or hold Google credentials. Op status reports uvx readiness; op config returns the exact client config plus honest free-tier limits (typically T4 when available, never guaranteed, 12h max session, idle reclaim, no background execution, mining/torrents/multi-account prohibited). Use to offload heavy renders (Blender Cycles, video) when the local GPU is absent or weak. Read-only.",
             vec![("op", str_prop("status (default) or config."))],
             vec!["op"],
+        ),
+        tool(
+            "notchfolk",
+            "Call one explicitly allowed tool on a configured Notchfolk MCP peer. action is the exact Notchfolk tool name and arguments is that tool's existing argument object. The default allowlist contains only Notchfolk's read-only core tools; NOTCHFOLK_MCP_ACTIONS replaces it, so write actions are explicit opt-ins and still require the downstream token's matching scope. Conservatively destructive and open-world because an operator may opt into writes.",
+            vec![
+                (
+                    "action",
+                    str_prop("The exact allowed Notchfolk MCP tool name."),
+                ),
+                (
+                    "arguments",
+                    obj_prop("The selected Notchfolk tool's argument object (default {})."),
+                ),
+            ],
+            vec!["action"],
         ),
         tool(
             "notify",
@@ -12996,6 +13360,173 @@ mod tests {
         assert_eq!(curl_body_with_stderr("ok".into(), b"", Some(0)), "ok");
     }
 
+    fn read_mock_http_request(stream: &mut std::net::TcpStream) -> String {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+        let mut bytes = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let read = std::io::Read::read(stream, &mut buffer).unwrap_or(0);
+            if read == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&buffer[..read]);
+            let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&bytes[..end]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            if bytes.len() >= end + 4 + content_length {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn mock_http_response(status: &str, session: Option<&str>, body: &str) -> String {
+        let session = session
+            .map(|value| format!("Mcp-Session-Id: {value}\r\n"))
+            .unwrap_or_default();
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{session}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[test]
+    fn notchfolk_bridge_config_allowlist_and_loop_guard() {
+        assert!(
+            notchfolk_config(None, None)
+                .unwrap_err()
+                .contains("not configured")
+        );
+        assert!(
+            notchfolk_config(Some("file:///tmp/x".into()), Some("fixture-token".into()))
+                .unwrap_err()
+                .contains("http or https")
+        );
+        assert!(validate_notchfolk_action("list_tasks", None).is_ok());
+        assert!(
+            validate_notchfolk_action("add_task", None)
+                .unwrap_err()
+                .contains("NOTCHFOLK_MCP_ACTIONS")
+        );
+        assert!(validate_notchfolk_action("add_task", Some("add_task")).is_ok());
+        assert!(
+            validate_notchfolk_action("forge_call", Some("forge_call"))
+                .unwrap_err()
+                .contains("loop blocked")
+        );
+        assert!(
+            validate_notchfolk_action("forge_read_skill", Some("forge_read_skill"))
+                .unwrap_err()
+                .contains("loop blocked")
+        );
+    }
+
+    #[test]
+    fn notchfolk_bridge_mock_transport_success_and_handshake() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        let responses = vec![
+            mock_http_response(
+                "200 OK",
+                Some("fixture-session"),
+                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n",
+            ),
+            mock_http_response("202 Accepted", None, ""),
+            mock_http_response(
+                "200 OK",
+                None,
+                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"tasks ok\"}],\"isError\":false}}\n\n",
+            ),
+        ];
+        let server = std::thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_mock_http_request(&mut stream);
+                seen.lock().unwrap().push(request);
+                std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
+            }
+        });
+        let result = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            "fixture-token",
+            "list_tasks",
+            &json::obj(vec![]),
+            5,
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(result, "tasks ok");
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].contains("\"method\":\"initialize\""));
+        assert!(requests[1].contains("\"method\":\"notifications/initialized\""));
+        assert!(requests[2].contains("\"method\":\"tools/call\""));
+        assert!(
+            requests[2]
+                .to_ascii_lowercase()
+                .contains("mcp-session-id: fixture-session")
+        );
+    }
+
+    #[test]
+    fn notchfolk_bridge_maps_upstream_error_and_unreachable_transport() {
+        let response = json::parse(
+            "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"permission denied\"}],\"isError\":true}}",
+        )
+        .unwrap();
+        assert_eq!(
+            notchfolk_tool_text(&response).unwrap_err(),
+            "Notchfolk tool error: permission denied"
+        );
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let error = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            "fixture-token",
+            "list_tasks",
+            &json::obj(vec![]),
+            2,
+        )
+        .unwrap_err();
+        assert!(error.contains("unreachable"), "{error}");
+    }
+
+    #[test]
+    fn notchfolk_bridge_timeout_is_bounded_and_plain() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = read_mock_http_request(&mut stream);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        });
+        let error = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            "fixture-token",
+            "list_tasks",
+            &json::obj(vec![]),
+            1,
+        )
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("unreachable"), "{error}");
+        assert!(error.to_ascii_lowercase().contains("timed out"), "{error}");
+    }
+
     #[test]
     fn diagnostics_detection_follows_markers_and_extensions() {
         let dir = scratch_dir("diagnostics-detect");
@@ -13434,7 +13965,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 71);
+        assert_eq!(TOOL_NAMES.len(), 72);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();
