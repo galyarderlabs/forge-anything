@@ -6807,7 +6807,10 @@ fn notchfolk_http_post(
     }
     // The bearer token travels in a 0600 curl config file, never in argv
     // (readable via ps / /proc/<pid>/cmdline by local users).
-    if token.chars().any(|c| c.is_whitespace() || c == '"' || c == '\\') {
+    if token
+        .chars()
+        .any(|c| c.is_whitespace() || c == '"' || c == '\\')
+    {
         return Err("NOTCHFOLK_MCP_TOKEN contains characters curl config cannot carry".to_string());
     }
     let body_file = temp_file("forge-notchfolk-body", "json");
