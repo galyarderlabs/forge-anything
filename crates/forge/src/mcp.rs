@@ -1285,7 +1285,7 @@ impl Server {
             "blender" => self.tool_blender(args),
             "mobbin" => self.tool_mobbin(args),
             "colab" => self.tool_colab(args),
-            "notchfolk" => self.tool_notchfolk(args),
+            "notchfolk-call" => self.tool_notchfolk_call(args),
             "skill" => self.tool_skill(args),
             "subagent" => self.tool_subagent(args),
             "todo" => self.tool_todo(args),
@@ -5036,23 +5036,25 @@ impl Server {
         }
     }
 
-    /// Call one explicitly allowed tool on an optional Notchfolk MCP peer.
-    fn tool_notchfolk(&self, args: &Json) -> Result<String, String> {
-        let action =
-            arg_str(args, "action").ok_or("notchfolk needs an 'action' argument (string)")?;
-        validate_notchfolk_action(
-            &action,
-            std::env::var("NOTCHFOLK_MCP_ACTIONS").ok().as_deref(),
-        )?;
+    /// `notchfolk-call`: forward one tool call to a configured
+    /// Notchfolk MCP peer and return its result text, the same
+    /// generic MCP-as-tools shape as `artcraft-call`/`computer-call`.
+    /// Any existing Notchfolk tool name forwards; the downstream
+    /// token's scopes are the authority. Only the loop guard below
+    /// refuses a name, so a call cannot bounce back into Forge.
+    fn tool_notchfolk_call(&self, args: &Json) -> Result<String, String> {
+        let tool = arg_str(args, "tool")
+            .ok_or("notchfolk-call needs a 'tool' argument (the Notchfolk tool name)")?;
+        validate_notchfolk_tool(&tool)?;
         let (url, token) = notchfolk_config(
             std::env::var("NOTCHFOLK_MCP_URL").ok(),
             std::env::var("NOTCHFOLK_MCP_TOKEN").ok(),
         )?;
         let arguments = args.get("arguments").cloned().unwrap_or(Json::Obj(vec![]));
         if !matches!(arguments, Json::Obj(_)) {
-            return Err("notchfolk arguments must be an object".to_string());
+            return Err("notchfolk-call 'arguments' must be an object".to_string());
         }
-        notchfolk_call(&url, &token, &action, &arguments, 30)
+        notchfolk_call(&url, &token, &tool, &arguments, 30)
     }
 
     // -- Workflow tools -----------------------------------------------------
@@ -6708,61 +6710,14 @@ fn run_curl_json(
     Ok((body, code, url))
 }
 
-const DEFAULT_NOTCHFOLK_ACTIONS: &[&str] = &[
-    "list_tasks",
-    "list_calendar_events",
-    "list_calendars",
-    "get_meeting_link",
-    "parse_event_text",
-    "list_reminders",
-    "list_reminder_history",
-    "list_food_entries",
-    "get_water_entries",
-    "prayer_schedule",
-    "now_playing",
-    "list_media_players",
-    "get_lyrics",
-    "focus_state",
-    "focus_config",
-    "get_app_usage",
-    "list_notifications",
-    "get_notification_summary",
-    "get_system_state",
-    "get_router_stats",
-    "get_usage_quota",
-    "list_shelf_items",
-    "get_latest_update",
-    "search_clipboard",
-    "get_clipboard_text",
-];
-
-fn notchfolk_actions(configured: Option<&str>) -> Vec<String> {
-    match configured {
-        Some(value) => value
-            .split(',')
-            .map(str::trim)
-            .filter(|item| !item.is_empty())
-            .map(str::to_string)
-            .collect(),
-        None => DEFAULT_NOTCHFOLK_ACTIONS
-            .iter()
-            .map(|item| (*item).to_string())
-            .collect(),
-    }
-}
-
-fn validate_notchfolk_action(action: &str, configured: Option<&str>) -> Result<(), String> {
-    if action == "forge_call" || action.starts_with("forge_") {
+/// Loop guard only: any existing Notchfolk MCP tool name forwards
+/// (the downstream token's scopes are the authority), except the
+/// Notchfolk-side bridge back into Forge, so Forge -> Notchfolk ->
+/// Forge cannot be constructed.
+fn validate_notchfolk_tool(tool: &str) -> Result<(), String> {
+    if tool == "forge_call" || tool.starts_with("forge_") {
         return Err(format!(
-            "Notchfolk bridge loop blocked: action '{action}' cannot be proxied"
-        ));
-    }
-    if !notchfolk_actions(configured)
-        .iter()
-        .any(|name| name == action)
-    {
-        return Err(format!(
-            "Notchfolk action '{action}' is not allowed; add it to NOTCHFOLK_MCP_ACTIONS to opt in"
+            "Notchfolk bridge loop blocked: tool '{tool}' cannot be proxied"
         ));
     }
     Ok(())
@@ -9749,7 +9704,7 @@ const TOOL_NAMES: &[&str] = &[
     "blender",
     "mobbin",
     "colab",
-    "notchfolk",
+    "notchfolk-call",
     "notify",
     "clipboard",
     "desktop-screenshot",
@@ -9813,8 +9768,9 @@ fn tool_annotations(name: &str) -> Json {
         | "skill-create" | "skill-patch" => (false, false, false, false),
         // Mutations that only stop something: repeating them is harmless.
         "session-interrupt" | "stop-job" => (false, false, true, false),
-        // The configured Notchfolk action set may include writes and open URLs.
-        "notchfolk" => (false, true, false, true),
+        // Any Notchfolk tool may be forwarded, including writes and
+        // open URLs; the downstream token's scopes are the authority.
+        "notchfolk-call" => (false, true, false, true),
         // Destructive or arbitrary: code execution, money, arbitrary
         // URLs, driving a browser or a GUI app as the operator, and
         // the security control plane itself (approve/deny/undo).
@@ -10833,19 +10789,21 @@ fn tools_list() -> Json {
             vec!["op"],
         ),
         tool(
-            "notchfolk",
-            "Call one explicitly allowed tool on a configured Notchfolk MCP peer. action is the exact Notchfolk tool name and arguments is that tool's existing argument object. The default allowlist contains only Notchfolk's read-only core tools; NOTCHFOLK_MCP_ACTIONS replaces it, so write actions are explicit opt-ins and still require the downstream token's matching scope. Conservatively destructive and open-world because an operator may opt into writes.",
+            "notchfolk-call",
+            "Call one tool on a configured Notchfolk MCP peer: forwards the call to the existing Notchfolk MCP server (NOTCHFOLK_MCP_URL/NOTCHFOLK_MCP_TOKEN) and returns its result, the same generic shape as artcraft-call/computer-call. tool is the exact existing Notchfolk MCP tool name (e.g. list_tasks, add_task) and arguments is that tool's existing argument object. Any Notchfolk tool forwards; the downstream token's scopes are the authority, so a write needs the token's matching write scope. Unconfigured returns a plain error and other tools are unaffected. Conservatively destructive and open-world because the forwarded tool may write. Refuses forge_call/forge_* so a call cannot loop back into Forge.",
             vec![
                 (
-                    "action",
-                    str_prop("The exact allowed Notchfolk MCP tool name."),
+                    "tool",
+                    str_prop(
+                        "The exact existing Notchfolk MCP tool name (e.g. list_tasks, add_task).",
+                    ),
                 ),
                 (
                     "arguments",
-                    obj_prop("The selected Notchfolk tool's argument object (default {})."),
+                    obj_prop("The Notchfolk tool's arguments object (optional, default {})."),
                 ),
             ],
-            vec!["action"],
+            vec!["tool"],
         ),
         tool(
             "notify",
@@ -13432,7 +13390,7 @@ mod tests {
     }
 
     #[test]
-    fn notchfolk_bridge_config_allowlist_and_loop_guard() {
+    fn notchfolk_bridge_config_loop_guard_and_generic_forwarding() {
         assert!(
             notchfolk_config(None, None)
                 .unwrap_err()
@@ -13443,20 +13401,17 @@ mod tests {
                 .unwrap_err()
                 .contains("http or https")
         );
-        assert!(validate_notchfolk_action("list_tasks", None).is_ok());
+        // Generic forwarding: reads and writes alike pass validation;
+        // the downstream token's scopes are the authority.
+        assert!(validate_notchfolk_tool("list_tasks").is_ok());
+        assert!(validate_notchfolk_tool("add_task").is_ok());
         assert!(
-            validate_notchfolk_action("add_task", None)
-                .unwrap_err()
-                .contains("NOTCHFOLK_MCP_ACTIONS")
-        );
-        assert!(validate_notchfolk_action("add_task", Some("add_task")).is_ok());
-        assert!(
-            validate_notchfolk_action("forge_call", Some("forge_call"))
+            validate_notchfolk_tool("forge_call")
                 .unwrap_err()
                 .contains("loop blocked")
         );
         assert!(
-            validate_notchfolk_action("forge_read_skill", Some("forge_read_skill"))
+            validate_notchfolk_tool("forge_read_skill")
                 .unwrap_err()
                 .contains("loop blocked")
         );

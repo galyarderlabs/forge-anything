@@ -224,7 +224,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "artcraft-open",
         "artcraft-call",
         "artcraft-list",
-        "notchfolk",
+        "notchfolk-call",
     ] {
         assert!(
             lines[1].contains(&format!("\"name\":\"{tool}\"")),

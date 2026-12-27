@@ -149,8 +149,10 @@ token for you; see [docs/DEPLOY.md](DEPLOY.md).
 
 ### Optional Notchfolk bridge
 
-The `notchfolk` tool calls an independently installed Notchfolk streamable HTTP
-MCP. Configure its exact endpoint and a least-privilege Notchfolk bearer token in
+The `notchfolk-call` tool forwards one call to an independently installed
+Notchfolk streamable HTTP MCP server — one generic tool calling the existing
+MCP, the same shape as `artcraft-call`/`computer-call`, not new typed tools.
+Configure its exact endpoint and a least-privilege Notchfolk bearer token in
 the Forge service environment:
 
 ```sh
@@ -158,19 +160,19 @@ NOTCHFOLK_MCP_URL=http://127.0.0.1:8765/mcp
 NOTCHFOLK_MCP_TOKEN=replace-with-a-notchfolk-client-token
 ```
 
-The tool schema is `notchfolk(action, arguments={})`: `action` is an exact real
-Notchfolk MCP tool name and `arguments` is that tool's existing argument object.
-By default it allows only Notchfolk's read-only core tools. Set
-`NOTCHFOLK_MCP_ACTIONS` to replace that allowlist with comma-separated exact names;
-this is required to opt into write actions such as `add_task` or `add_reminder`, and
-the downstream token must still carry the matching Notchfolk write scope. The tool
-performs the streamable HTTP session handshake and has a 30-second overall deadline.
-Missing configuration, an unreachable peer, and peer errors are returned as plain
+The tool schema is `notchfolk-call(tool, arguments={})`: `tool` is an exact
+existing Notchfolk MCP tool name (for example `list_tasks` or `add_task`) and
+`arguments` is that tool's existing argument object. Any existing Notchfolk
+tool forwards; there is no allowlist — the downstream token's scopes are the
+authority, so a write needs the token's matching Notchfolk write scope. The
+tool performs the streamable HTTP session handshake and has a 30-second
+overall deadline, with request/response bodies capped at 1 MiB. Missing
+configuration, an unreachable peer, and peer errors are returned as plain
 tool errors without affecting other Forge tools.
 
-The bridge always refuses `forge_call` and every `forge_` action, even if the
-environment allowlist names one. This prevents Notchfolk from proxying a call back
-into Forge. The complete default action list, failure model, and rollout are in the
+The bridge always refuses `forge_call` and every `forge_` tool name. This
+prevents Notchfolk from proxying a call back into Forge. The shared design,
+failure model, and rollout are in the
 [bridge plan](forge-notchfolk-mcp-bridge.md).
 
 ### OAuth for browser-based clients
@@ -346,7 +348,7 @@ projects in one call share a 60-second budget.
 | `blender` | Drive installed Blender (bridge, never downloads it): op `status` reports the binary (`FORGE_BLENDER_DIR`, PATH, usual locations) and whether the community MCP-for-Blender addon socket answers (127.0.0.1:9876, no auth, localhost only); op `run` executes Python headless (`blender -b [blend] --python script` / `--python-expr code`); op `socket` calls the live session (`get_scene_info`, `execute_code`, `ping`). Missing Blender/addon errors in plain words with install guidance. |
 | `mobbin` | Mobbin design-reference state/setup: official hosted MCP at `https://api.mobbin.com/mcp` (Streamable HTTP, OAuth, no API key, Pro/Team/Enterprise). Op `status` probes the endpoint; op `config` returns the exact client config. Forge holds no Mobbin token; the harness connects directly. Read-only. |
 | `colab` | Google Colab GPU-offload state/setup: official `googlecolab/colab-mcp` bridges a local agent to a browser Colab session (uvx, Google sign-in; no official Colab CLI). Op `status` reports uvx readiness; op `config` returns the client config plus honest free-tier limits (T4 typical, never guaranteed, 12h max, idle reclaim, mining/torrents/multi-account prohibited). Read-only. |
-| `notchfolk` | Call one explicitly allowed tool on an optional Notchfolk MCP peer. Needs `action`; `arguments` is the selected Notchfolk tool's existing object. Read actions are allowed by default; `NOTCHFOLK_MCP_ACTIONS` is the explicit replacement allowlist for any writes. |
+| `notchfolk-call` | Call one tool on a configured Notchfolk MCP peer: forwards to the existing Notchfolk MCP server (`NOTCHFOLK_MCP_URL`/`NOTCHFOLK_MCP_TOKEN`), same generic shape as `artcraft-call`/`computer-call`. Needs `tool` (the exact existing Notchfolk tool name); `arguments` is that tool's existing object. Any Notchfolk tool forwards, no allowlist; the downstream token's scopes are the authority. Refuses `forge_call`/`forge_*`. See [Optional Notchfolk bridge](#optional-notchfolk-bridge). |
 | `notify` | Show a desktop notification on the operator's screen. Needs `title`; `body` optional. |
 | `clipboard` | Read or write the operator's clipboard text. Op `read` returns it; op `write` needs `text`. |
 | `desktop-screenshot` | Screenshot the whole desktop screen as PNG, saved under workdir `images/` and returned as image content. Optional `output`. |
