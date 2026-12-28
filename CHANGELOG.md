@@ -4,6 +4,18 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.27.0] - 2026-12-28
+
+### Added
+
+- **`notchfolk-call` MCP tool.** One generic tool forwards any
+  existing Notchfolk MCP tool by name (the MCP-as-a-tool pattern,
+  like `artcraft-call` for FigCraft) instead of typed wrappers.
+  Same-machine default: `http://127.0.0.1:8765/mcp` keyless
+  loopback, no URL or key to configure; `NOTCHFOLK_MCP_URL` /
+  `NOTCHFOLK_MCP_TOKEN` remain optional remote overrides, and a
+  loop guard refuses to proxy Forge's own tools back.
+
 ## [4.26.18] - 2026-12-25
 
 ### Fixed
