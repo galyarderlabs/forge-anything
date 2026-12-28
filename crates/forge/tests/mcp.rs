@@ -224,6 +224,7 @@ fn mcp_session_answers_initialize_list_and_calls() {
         "artcraft-open",
         "artcraft-call",
         "artcraft-list",
+        "notchfolk-call",
     ] {
         assert!(
             lines[1].contains(&format!("\"name\":\"{tool}\"")),
@@ -932,7 +933,7 @@ fn mcp_file_and_workflow_tools_work() {
         response_for(&lines, 33)
     );
     assert!(
-        response_for(&lines, 33).contains("tools: 71"),
+        response_for(&lines, 33).contains("tools: 72"),
         "forge tool count: {}",
         response_for(&lines, 33)
     );
@@ -3298,9 +3299,9 @@ fn mcp_security_model_opt_in_policy() {
         "policy op reports public mode: {}",
         response_for(&lines, 18)
     );
-    // The tool count is 64.
+    // The tool count stays in sync with the server registry.
     assert!(
-        response_for(&lines, 19).contains("tools: 71"),
+        response_for(&lines, 19).contains("tools: 72"),
         "forge tool count: {}",
         response_for(&lines, 19)
     );

@@ -1285,6 +1285,7 @@ impl Server {
             "blender" => self.tool_blender(args),
             "mobbin" => self.tool_mobbin(args),
             "colab" => self.tool_colab(args),
+            "notchfolk-call" => self.tool_notchfolk_call(args),
             "skill" => self.tool_skill(args),
             "subagent" => self.tool_subagent(args),
             "todo" => self.tool_todo(args),
@@ -5035,6 +5036,34 @@ impl Server {
         }
     }
 
+    /// `notchfolk-call`: forward one tool call to the Notchfolk MCP
+    /// server and return its result text, the same generic
+    /// MCP-as-tools shape as `artcraft-call`/`computer-call`. Same
+    /// machine needs no configuration: Notchfolk listens on loopback
+    /// (`http://127.0.0.1:8765/mcp`, `NOTCHFOLK_MCP_PORT` honored)
+    /// and allows keyless loopback reads, with writes gated by its
+    /// own `NOTCHFOLK_MCP_WRITE_TOOLS`. `NOTCHFOLK_MCP_URL` /
+    /// `NOTCHFOLK_MCP_TOKEN` are optional overrides for a remote or
+    /// token-protected peer. Any existing Notchfolk tool name
+    /// forwards; the downstream server is the authority. Only the
+    /// loop guard below refuses a name, so a call cannot bounce
+    /// back into Forge.
+    fn tool_notchfolk_call(&self, args: &Json) -> Result<String, String> {
+        let tool = arg_str(args, "tool")
+            .ok_or("notchfolk-call needs a 'tool' argument (the Notchfolk tool name)")?;
+        validate_notchfolk_tool(&tool)?;
+        let (url, token) = notchfolk_config(
+            std::env::var("NOTCHFOLK_MCP_URL").ok(),
+            std::env::var("NOTCHFOLK_MCP_TOKEN").ok(),
+            std::env::var("NOTCHFOLK_MCP_PORT").ok(),
+        )?;
+        let arguments = args.get("arguments").cloned().unwrap_or(Json::Obj(vec![]));
+        if !matches!(arguments, Json::Obj(_)) {
+            return Err("notchfolk-call 'arguments' must be an object".to_string());
+        }
+        notchfolk_call(&url, token.as_deref(), &tool, &arguments, 30)
+    }
+
     // -- Workflow tools -----------------------------------------------------
 
     /// `skill`: read a skill by name (the OpenCode-named skill tool).
@@ -6688,6 +6717,326 @@ fn run_curl_json(
     Ok((body, code, url))
 }
 
+/// Loop guard only: any existing Notchfolk MCP tool name forwards
+/// (the downstream server is the authority), except the
+/// Notchfolk-side bridge back into Forge, so Forge -> Notchfolk ->
+/// Forge cannot be constructed.
+fn validate_notchfolk_tool(tool: &str) -> Result<(), String> {
+    if tool == "forge_call" || tool.starts_with("forge_") {
+        return Err(format!(
+            "Notchfolk bridge loop blocked: tool '{tool}' cannot be proxied"
+        ));
+    }
+    Ok(())
+}
+
+/// Same-machine default: Notchfolk's MCP server listens on loopback
+/// `http://127.0.0.1:8765/mcp` (its `NOTCHFOLK_MCP_PORT` moves the
+/// port) and allows keyless loopback reads, so neither variable is
+/// required here. `NOTCHFOLK_MCP_URL` / `NOTCHFOLK_MCP_TOKEN` are
+/// optional overrides for a remote or token-protected peer; the
+/// token, when set, is sent as a bearer header, and when unset no
+/// Authorization header is sent at all.
+fn notchfolk_config(
+    url: Option<String>,
+    token: Option<String>,
+    port: Option<String>,
+) -> Result<(String, Option<String>), String> {
+    let url = url.unwrap_or_default().trim().to_string();
+    let url = if url.is_empty() {
+        let port = port.unwrap_or_default();
+        let port = port.trim();
+        let port: u16 = if port.is_empty() {
+            8765
+        } else {
+            port.parse()
+                .ok()
+                .filter(|port| *port != 0)
+                .ok_or("NOTCHFOLK_MCP_PORT must be a port number (1-65535)")?
+        };
+        format!("http://127.0.0.1:{port}/mcp")
+    } else {
+        url
+    };
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("NOTCHFOLK_MCP_URL must be an http or https MCP endpoint".to_string());
+    }
+    let token = token.unwrap_or_default().trim().to_string();
+    Ok((url, (!token.is_empty()).then_some(token)))
+}
+
+struct McpHttpResponse {
+    body: String,
+    code: i32,
+    session_id: Option<String>,
+}
+
+/// One streamable HTTP POST through curl. Request and response bodies are
+/// capped at 1 MiB, and the bearer value is never copied into an error.
+fn notchfolk_http_post(
+    url: &str,
+    token: Option<&str>,
+    session_id: Option<&str>,
+    body: &str,
+    max_time: Duration,
+) -> Result<McpHttpResponse, String> {
+    const MAX_MCP_BODY: usize = 1_048_576;
+    if body.len() > MAX_MCP_BODY {
+        return Err("Notchfolk MCP request is larger than 1 MiB".to_string());
+    }
+    // The bearer token, when one is configured, travels in a 0600 curl
+    // config file, never in argv (readable via ps / /proc/<pid>/cmdline
+    // by local users). Keyless loopback sends no Authorization header.
+    if let Some(token) = token {
+        if token
+            .chars()
+            .any(|c| c.is_whitespace() || c == '"' || c == '\\')
+        {
+            return Err(
+                "NOTCHFOLK_MCP_TOKEN contains characters curl config cannot carry".to_string(),
+            );
+        }
+    }
+    let body_file = temp_file("forge-notchfolk-body", "json");
+    let headers_file = temp_file("forge-notchfolk-headers", "txt");
+    let config_file = temp_file("forge-notchfolk-curl", "conf");
+    write_private_file(&body_file, body).map_err(|e| format!("cannot write temp body: {e}"))?;
+    // Pre-create 0600 so curl's header dump (Mcp-Session-Id) is never 0644.
+    write_private_file(&headers_file, "").map_err(|e| format!("cannot write temp headers: {e}"))?;
+    let mut config = String::new();
+    if let Some(token) = token {
+        config.push_str(&format!("header = \"Authorization: Bearer {token}\"\n"));
+    }
+    if let Some(session_id) = session_id {
+        config.push_str(&format!("header = \"Mcp-Session-Id: {session_id}\"\n"));
+    }
+    write_private_file(&config_file, &config)
+        .map_err(|e| format!("cannot write temp curl config: {e}"))?;
+    let mut cmd = Command::new("curl");
+    cmd.arg("-sS")
+        .arg("--max-time")
+        .arg(format!("{:.6}", max_time.as_secs_f64().clamp(0.001, 30.0)))
+        .arg("--max-filesize")
+        .arg(MAX_MCP_BODY.to_string())
+        .arg("-D")
+        .arg(&headers_file)
+        .arg("-w")
+        .arg("\n%{http_code}")
+        .arg("-H")
+        .arg("Accept: application/json, text/event-stream")
+        .arg("-H")
+        .arg("Content-Type: application/json")
+        .arg("-K")
+        .arg(&config_file);
+    let data = format!("@{}", body_file.display());
+    let output = cmd
+        .arg("-d")
+        .arg(data)
+        .arg(url)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("curl is not available: {e}"));
+    let _ = fs::remove_file(&body_file);
+    let _ = fs::remove_file(&config_file);
+    let output = output?;
+    let headers = fs::read_to_string(&headers_file).unwrap_or_default();
+    let _ = fs::remove_file(&headers_file);
+    let (body, code) = split_http_code(output.stdout);
+    // curl exit 63 is CURLE_FILESIZE_EXCEEDED (--max-filesize): the peer
+    // sent more than the cap, so name the cap instead of handing the
+    // truncated body to the JSON parser as a mystery parse failure.
+    if output.status.code() == Some(63) || body.len() > MAX_MCP_BODY {
+        return Err("Notchfolk MCP response is larger than 1 MiB".to_string());
+    }
+    let body = curl_body_with_stderr(
+        String::from_utf8_lossy(&body).into_owned(),
+        &output.stderr,
+        output.status.code(),
+    );
+    let session_id = headers.lines().rev().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if !name.trim().eq_ignore_ascii_case("mcp-session-id") {
+            return None;
+        }
+        let value = value.trim();
+        if !value.is_empty()
+            && value.len() <= 256
+            && value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            Some(value.to_string())
+        } else {
+            None
+        }
+    });
+    Ok(McpHttpResponse {
+        body,
+        code,
+        session_id,
+    })
+}
+
+fn mcp_response_json(body: &str) -> Result<Json, String> {
+    let trimmed = body.trim();
+    if trimmed.starts_with('{') {
+        return json::parse(trimmed).map_err(|e| format!("invalid JSON response: {e}"));
+    }
+    for line in body.lines().rev() {
+        if let Some(data) = line.strip_prefix("data:") {
+            let data = data.trim();
+            if data.starts_with('{') {
+                return json::parse(data).map_err(|e| format!("invalid SSE JSON response: {e}"));
+            }
+        }
+    }
+    Err("response was neither JSON nor an MCP SSE message".to_string())
+}
+
+fn mcp_response_error(response: &Json) -> Option<String> {
+    response
+        .get("error")
+        .and_then(|error| error.get("message"))
+        .and_then(Json::as_str)
+        .map(str::to_string)
+}
+
+fn notchfolk_tool_text(response: &Json) -> Result<String, String> {
+    if let Some(message) = mcp_response_error(response) {
+        return Err(format!("Notchfolk MCP protocol error: {message}"));
+    }
+    let result = response
+        .get("result")
+        .ok_or("Notchfolk MCP response has no result")?;
+    let mut texts = Vec::new();
+    if let Some(Json::Arr(content)) = result.get("content") {
+        for block in content {
+            if let Some(text) = block.get("text").and_then(Json::as_str) {
+                texts.push(text.to_string());
+            }
+        }
+    }
+    let text = if texts.is_empty() {
+        result
+            .get("structuredContent")
+            .unwrap_or(result)
+            .to_string_compact()
+    } else {
+        texts.join("\n")
+    };
+    if result.get("isError").and_then(Json::as_bool) == Some(true) {
+        Err(format!("Notchfolk tool error: {text}"))
+    } else {
+        Ok(text)
+    }
+}
+
+fn notchfolk_http_error(url: &str, response: &McpHttpResponse) -> String {
+    let detail = response.body.trim();
+    if response.code == 0 {
+        format!(
+            "Notchfolk MCP at {url} is unreachable: {}",
+            if detail.is_empty() {
+                "connection failed"
+            } else {
+                detail
+            }
+        )
+    } else {
+        format!(
+            "Notchfolk MCP at {url} returned HTTP {}: {}",
+            response.code,
+            if detail.is_empty() {
+                "empty response"
+            } else {
+                detail
+            }
+        )
+    }
+}
+
+fn notchfolk_call(
+    url: &str,
+    token: Option<&str>,
+    action: &str,
+    arguments: &Json,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.clamp(1, 30));
+    let remaining = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| format!("Notchfolk MCP at {url} timed out"))
+    };
+    let initialize = json::obj(vec![
+        ("jsonrpc", Json::Str("2.0".to_string())),
+        ("id", Json::Num(1.0)),
+        ("method", Json::Str("initialize".to_string())),
+        (
+            "params",
+            json::obj(vec![
+                ("protocolVersion", Json::Str(PROTOCOL_VERSION.to_string())),
+                ("capabilities", json::obj(vec![])),
+                (
+                    "clientInfo",
+                    json::obj(vec![
+                        ("name", Json::Str(SERVER_NAME.to_string())),
+                        ("version", Json::Str(crate::version::version())),
+                    ]),
+                ),
+            ]),
+        ),
+    ])
+    .to_string_compact();
+    let initialized = notchfolk_http_post(url, token, None, &initialize, remaining()?)?;
+    if !(200..300).contains(&initialized.code) {
+        return Err(notchfolk_http_error(url, &initialized));
+    }
+    let initialized_json = mcp_response_json(&initialized.body)
+        .map_err(|e| format!("Notchfolk MCP initialize failed: {e}"))?;
+    if let Some(message) = mcp_response_error(&initialized_json) {
+        return Err(format!("Notchfolk MCP initialize failed: {message}"));
+    }
+    if initialized_json.get("result").is_none() {
+        return Err("Notchfolk MCP initialize response has no result".to_string());
+    }
+    let session_id = initialized
+        .session_id
+        .ok_or("Notchfolk MCP initialize response has no session id")?;
+
+    let notification = json::obj(vec![
+        ("jsonrpc", Json::Str("2.0".to_string())),
+        ("method", Json::Str("notifications/initialized".to_string())),
+    ])
+    .to_string_compact();
+    let notified = notchfolk_http_post(url, token, Some(&session_id), &notification, remaining()?)?;
+    if !(200..300).contains(&notified.code) {
+        return Err(notchfolk_http_error(url, &notified));
+    }
+
+    let call = json::obj(vec![
+        ("jsonrpc", Json::Str("2.0".to_string())),
+        ("id", Json::Num(2.0)),
+        ("method", Json::Str("tools/call".to_string())),
+        (
+            "params",
+            json::obj(vec![
+                ("name", Json::Str(action.to_string())),
+                ("arguments", arguments.clone()),
+            ]),
+        ),
+    ])
+    .to_string_compact();
+    let called = notchfolk_http_post(url, token, Some(&session_id), &call, remaining()?)?;
+    if !(200..300).contains(&called.code) {
+        return Err(notchfolk_http_error(url, &called));
+    }
+    let response = mcp_response_json(&called.body)
+        .map_err(|e| format!("Notchfolk MCP tools/call failed: {e}"))?;
+    notchfolk_tool_text(&response)
+}
+
 /// GET a URL with a bearer key (through `curl`), returning (body, HTTP code).
 fn run_curl_get(url: &str, key: &str, max_time_secs: u64) -> Result<(String, i32), String> {
     let auth = format!("Authorization: Bearer {key}");
@@ -6740,6 +7089,21 @@ fn run_curl_bytes(url: &str, key: &str, max_time_secs: u64) -> Result<(Vec<u8>, 
 }
 
 /// A temp file path under the system temp directory.
+/// Create a file 0600 from the first byte (no 0644 window), refusing to
+/// follow a pre-existing path.
+fn write_private_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(contents.as_bytes())
+}
+
 fn temp_file(prefix: &str, ext: &str) -> PathBuf {
     let epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -9372,6 +9736,7 @@ const TOOL_NAMES: &[&str] = &[
     "blender",
     "mobbin",
     "colab",
+    "notchfolk-call",
     "notify",
     "clipboard",
     "desktop-screenshot",
@@ -9435,6 +9800,9 @@ fn tool_annotations(name: &str) -> Json {
         | "skill-create" | "skill-patch" => (false, false, false, false),
         // Mutations that only stop something: repeating them is harmless.
         "session-interrupt" | "stop-job" => (false, false, true, false),
+        // Any Notchfolk tool may be forwarded, including writes and
+        // open URLs; the downstream server is the authority.
+        "notchfolk-call" => (false, true, false, true),
         // Destructive or arbitrary: code execution, money, arbitrary
         // URLs, driving a browser or a GUI app as the operator, and
         // the security control plane itself (approve/deny/undo).
@@ -9448,7 +9816,7 @@ fn tool_annotations(name: &str) -> Json {
     ])
 }
 
-/// The `tools/list` payload: all 71 tools with their input schemas.
+/// The `tools/list` payload with every tool's input schema.
 fn tools_list() -> Json {
     let tool =
         |name: &str, description: &str, properties: Vec<(&str, Json)>, required: Vec<&str>| {
@@ -10451,6 +10819,23 @@ fn tools_list() -> Json {
             "Google Colab GPU offload state and setup. The official googlecolab/colab-mcp server bridges a local agent to a Colab session in the browser (uvx over stdio, Google sign-in, client must support notifications/tools/list_changed); there is no official Colab CLI. Forge does not proxy it or hold Google credentials. Op status reports uvx readiness; op config returns the exact client config plus honest free-tier limits (typically T4 when available, never guaranteed, 12h max session, idle reclaim, no background execution, mining/torrents/multi-account prohibited). Use to offload heavy renders (Blender Cycles, video) when the local GPU is absent or weak. Read-only.",
             vec![("op", str_prop("status (default) or config."))],
             vec!["op"],
+        ),
+        tool(
+            "notchfolk-call",
+            "Call one tool on the Notchfolk MCP server and return its result, the same generic shape as artcraft-call/computer-call. Same machine needs no configuration: defaults to Notchfolk's loopback endpoint http://127.0.0.1:8765/mcp (NOTCHFOLK_MCP_PORT honored) with no token, since Notchfolk allows keyless loopback reads and gates keyless writes by its own NOTCHFOLK_MCP_WRITE_TOOLS. NOTCHFOLK_MCP_URL/NOTCHFOLK_MCP_TOKEN optionally override the endpoint and add a bearer token for a remote or token-protected peer. tool is the exact existing Notchfolk MCP tool name (e.g. list_tasks, add_task) and arguments is that tool's existing argument object. Any Notchfolk tool forwards; the downstream server is the authority. An absent peer returns a plain unreachable error and other tools are unaffected. Conservatively destructive and open-world because the forwarded tool may write. Refuses forge_call/forge_* so a call cannot loop back into Forge.",
+            vec![
+                (
+                    "tool",
+                    str_prop(
+                        "The exact existing Notchfolk MCP tool name (e.g. list_tasks, add_task).",
+                    ),
+                ),
+                (
+                    "arguments",
+                    obj_prop("The Notchfolk tool's arguments object (optional, default {})."),
+                ),
+            ],
+            vec!["tool"],
         ),
         tool(
             "notify",
@@ -12996,6 +13381,322 @@ mod tests {
         assert_eq!(curl_body_with_stderr("ok".into(), b"", Some(0)), "ok");
     }
 
+    fn read_mock_http_request(stream: &mut std::net::TcpStream) -> String {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+        let mut bytes = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let read = std::io::Read::read(stream, &mut buffer).unwrap_or(0);
+            if read == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&buffer[..read]);
+            let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&bytes[..end]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            if bytes.len() >= end + 4 + content_length {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn mock_http_response(status: &str, session: Option<&str>, body: &str) -> String {
+        let session = session
+            .map(|value| format!("Mcp-Session-Id: {value}\r\n"))
+            .unwrap_or_default();
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{session}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[test]
+    fn notchfolk_bridge_config_loop_guard_and_generic_forwarding() {
+        // Same machine needs no configuration: loopback default, no token.
+        assert_eq!(
+            notchfolk_config(None, None, None).unwrap(),
+            ("http://127.0.0.1:8765/mcp".to_string(), None)
+        );
+        // Empty strings count as unset.
+        assert_eq!(
+            notchfolk_config(Some("  ".into()), Some("".into()), Some("".into())).unwrap(),
+            ("http://127.0.0.1:8765/mcp".to_string(), None)
+        );
+        // Notchfolk's own port variable moves the default endpoint.
+        assert_eq!(
+            notchfolk_config(None, None, Some("9000".into())).unwrap(),
+            ("http://127.0.0.1:9000/mcp".to_string(), None)
+        );
+        assert!(
+            notchfolk_config(None, None, Some("not-a-port".into()))
+                .unwrap_err()
+                .contains("NOTCHFOLK_MCP_PORT")
+        );
+        assert!(
+            notchfolk_config(None, None, Some("0".into()))
+                .unwrap_err()
+                .contains("NOTCHFOLK_MCP_PORT")
+        );
+        // URL override works with or without a token; token alone keeps
+        // the loopback default endpoint.
+        assert_eq!(
+            notchfolk_config(Some("https://peer.example/mcp".into()), None, None).unwrap(),
+            ("https://peer.example/mcp".to_string(), None)
+        );
+        assert_eq!(
+            notchfolk_config(None, Some("fixture-token".into()), None).unwrap(),
+            (
+                "http://127.0.0.1:8765/mcp".to_string(),
+                Some("fixture-token".to_string())
+            )
+        );
+        assert!(
+            notchfolk_config(
+                Some("file:///tmp/x".into()),
+                Some("fixture-token".into()),
+                None
+            )
+            .unwrap_err()
+            .contains("http or https")
+        );
+        // Generic forwarding: reads and writes alike pass validation;
+        // the downstream server is the authority.
+        assert!(validate_notchfolk_tool("list_tasks").is_ok());
+        assert!(validate_notchfolk_tool("add_task").is_ok());
+        assert!(
+            validate_notchfolk_tool("forge_call")
+                .unwrap_err()
+                .contains("loop blocked")
+        );
+        assert!(
+            validate_notchfolk_tool("forge_read_skill")
+                .unwrap_err()
+                .contains("loop blocked")
+        );
+    }
+
+    #[test]
+    fn notchfolk_bridge_mock_transport_success_and_handshake() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        let responses = vec![
+            mock_http_response(
+                "200 OK",
+                Some("fixture-session"),
+                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n",
+            ),
+            mock_http_response("202 Accepted", None, ""),
+            mock_http_response(
+                "200 OK",
+                None,
+                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"tasks ok\"}],\"isError\":false}}\n\n",
+            ),
+        ];
+        let server = std::thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_mock_http_request(&mut stream);
+                seen.lock().unwrap().push(request);
+                std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
+            }
+        });
+        let result = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            Some("fixture-token"),
+            "list_tasks",
+            &json::obj(vec![]),
+            5,
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(result, "tasks ok");
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].contains("\"method\":\"initialize\""));
+        assert!(requests[1].contains("\"method\":\"notifications/initialized\""));
+        assert!(requests[2].contains("\"method\":\"tools/call\""));
+        assert!(
+            requests[2]
+                .to_ascii_lowercase()
+                .contains("mcp-session-id: fixture-session")
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.contains("Authorization: Bearer fixture-token")),
+            "token must ride every request: {requests:?}"
+        );
+    }
+
+    #[test]
+    fn notchfolk_bridge_keyless_loopback_sends_no_authorization() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        let responses = vec![
+            mock_http_response(
+                "200 OK",
+                Some("fixture-session"),
+                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n",
+            ),
+            mock_http_response("202 Accepted", None, ""),
+            mock_http_response(
+                "200 OK",
+                None,
+                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"tasks ok\"}],\"isError\":false}}\n\n",
+            ),
+        ];
+        let server = std::thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_mock_http_request(&mut stream);
+                seen.lock().unwrap().push(request);
+                std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
+            }
+        });
+        let result = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            None,
+            "list_tasks",
+            &json::obj(vec![]),
+            5,
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(result, "tasks ok");
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(
+            requests
+                .iter()
+                .all(|request| !request.to_ascii_lowercase().contains("authorization:")),
+            "keyless loopback must send no Authorization header: {requests:?}"
+        );
+    }
+
+    #[test]
+    fn notchfolk_bridge_maps_upstream_error_and_unreachable_transport() {
+        let response = json::parse(
+            "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"permission denied\"}],\"isError\":true}}",
+        )
+        .unwrap();
+        assert_eq!(
+            notchfolk_tool_text(&response).unwrap_err(),
+            "Notchfolk tool error: permission denied"
+        );
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let error = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            Some("fixture-token"),
+            "list_tasks",
+            &json::obj(vec![]),
+            2,
+        )
+        .unwrap_err();
+        assert!(error.contains("unreachable"), "{error}");
+    }
+
+    #[test]
+    fn notchfolk_bridge_timeout_is_bounded_and_plain() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = read_mock_http_request(&mut stream);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        });
+        let error = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            Some("fixture-token"),
+            "list_tasks",
+            &json::obj(vec![]),
+            1,
+        )
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("unreachable"), "{error}");
+        assert!(error.to_ascii_lowercase().contains("timed out"), "{error}");
+    }
+
+    #[test]
+    fn notchfolk_bridge_maps_non_2xx_peer_response() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let responses = vec![
+            mock_http_response(
+                "200 OK",
+                Some("fixture-session"),
+                "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n",
+            ),
+            mock_http_response("202 Accepted", None, ""),
+            mock_http_response("500 Internal Server Error", None, "peer exploded"),
+        ];
+        let server = std::thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = read_mock_http_request(&mut stream);
+                std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
+            }
+        });
+        let error = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            Some("fixture-token"),
+            "list_tasks",
+            &json::obj(vec![]),
+            5,
+        )
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("returned HTTP 500"), "{error}");
+        assert!(error.contains("peer exploded"), "{error}");
+        assert!(!error.contains("fixture-token"), "{error}");
+    }
+
+    #[test]
+    fn notchfolk_bridge_rejects_oversized_peer_response() {
+        // One byte over the 1 MiB cap, declared up front so curl's
+        // --max-filesize refuses the body instead of buffering it.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let oversized = "x".repeat(1_048_577);
+        let response = mock_http_response("200 OK", Some("fixture-session"), &oversized);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = read_mock_http_request(&mut stream);
+            // curl may stop reading once the cap trips; a broken pipe
+            // on the mock side is the cap working, not a test failure.
+            let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
+        });
+        let error = notchfolk_call(
+            &format!("http://{address}/mcp"),
+            Some("fixture-token"),
+            "list_tasks",
+            &json::obj(vec![]),
+            5,
+        )
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("response is larger than 1 MiB"), "{error}");
+        assert!(!error.contains("fixture-token"), "{error}");
+    }
+
     #[test]
     fn diagnostics_detection_follows_markers_and_extensions() {
         let dir = scratch_dir("diagnostics-detect");
@@ -13434,7 +14135,7 @@ mod tests {
         // The map (`forge-artcraft-apps-map.md`) lists seventeen
         // Crafting Apps, all with a confirmed MCP server. The
         // registry is the code form of that map.
-        assert_eq!(TOOL_NAMES.len(), 71);
+        assert_eq!(TOOL_NAMES.len(), 72);
         assert_eq!(ARTCRAFT_APPS.len(), 17);
         let mut slugs: Vec<&str> = ARTCRAFT_APPS.iter().map(|a| a.slug).collect();
         slugs.sort_unstable();
