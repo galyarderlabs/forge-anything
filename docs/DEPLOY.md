@@ -258,6 +258,19 @@ the authorize screen is the only gate. Do not publish the URL.
 The whole flow, from install to a chatbot calling tools, is in
 [docs/CHATBOT.md](CHATBOT.md).
 
+
+**One name per machine.** The default deploy name is the same on every
+machine, and the tunnel is found by name. Deploying on a second machine
+(a laptop and a VPS, say) under the same name makes both machines fight
+over one tunnel: the endpoint flaps or dies with 530/503 while both
+sides look healthy, and restarting does not fix it. Give each machine
+its own name from the start:
+
+```bash
+forge-anything deploy --domain "<your-domain>" --name laptop
+forge-anything deploy --domain "<your-domain>" --name vps
+```
+
 ## Run it again
 
 Running `forge-anything deploy --domain "<your-domain>"` again with
