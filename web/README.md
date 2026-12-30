@@ -56,12 +56,12 @@ one source of truth.
 
 ## Deploy
 
-GitHub Pages, project site at `https://galyarderlabs.github.io/forge-anything/`
-(`site` and `base` in `astro.config.mjs`). The workflow is
-`../.github/workflows/pages.yml`. Deploying is an external action and waits
-for the operator's approval; merging that workflow to `main` is what turns
-push-to-deploy on. If a custom domain is attached later, set `site` to that
-domain in `astro.config.mjs` and remove `base`.
+GitHub Pages on the custom domain `https://galyarderlabs.com/`
+(`site` in `astro.config.mjs`, no `base`, domain in `public/CNAME`).
+The workflow is `../.github/workflows/pages.yml`. DNS lives at
+Cloudflare: apex A/AAAA records point at GitHub Pages and `www` is a
+CNAME to `galyarderlabs.github.io`, DNS-only (grey cloud) so GitHub
+can provision and renew the HTTPS certificate.
 
 This site replaced the old plain `landing/index.html`, removed
 27 Dec 2026; the README links here.
