@@ -136,7 +136,8 @@ const nav = [
       toggle?.addEventListener('click', () => {
         const open = header?.classList.toggle('nav-open');
         toggle.setAttribute('aria-expanded', String(Boolean(open)));
-        toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+        const idLang = document.documentElement.lang === 'id';
+        toggle.setAttribute('aria-label', open ? (idLang ? 'Tutup menu' : 'Close menu') : (idLang ? 'Buka menu' : 'Open menu'));
       });
       header?.querySelectorAll('.site-nav a').forEach((a) =>
         a.addEventListener('click', () => {
@@ -153,11 +154,11 @@ const nav = [
           const old = btn.textContent;
           try {
             await navigator.clipboard.writeText(text);
-            btn.textContent = 'Copied';
-            if (status) status.textContent = 'Install command copied.';
+            btn.textContent = document.documentElement.lang === 'id' ? 'Kesalin' : 'Copied';
+            if (status) status.textContent = document.documentElement.lang === 'id' ? 'Command install kesalin.' : 'Install command copied.';
           } catch {
-            btn.textContent = 'Select + copy';
-            if (status) status.textContent = 'Copy failed. Select the command and copy it.';
+            btn.textContent = document.documentElement.lang === 'id' ? 'Pilih + salin' : 'Select + copy';
+            if (status) status.textContent = document.documentElement.lang === 'id' ? 'Gagal nyalin. Pilih command-nya terus salin.' : 'Copy failed. Select the command and copy it.';
           }
           setTimeout(() => { btn.textContent = old; if (status) status.textContent = ''; }, 1600);
         });
