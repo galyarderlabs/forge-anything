@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import InstallCommand from '../components/InstallCommand.astro';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
@@ -10,7 +11,7 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
   description="Any chatbot that speaks MCP can use Forge Anything: connect a chatbot to the MCP and it can read files, run shell commands, and work the flow."
   current="chatbot"
 >
-  <div class="wrap">
+  <div class="wrap page">
     <div class="page-head">
       <p class="label">Chatbot</p>
       <h1>A plain chatbot, <em>made agentic.</em></h1>
@@ -22,14 +23,14 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
 
     <section class="block" aria-labelledby="steps">
       <h2 id="steps">The steps</h2>
-      <ol class="stages">
+      <ol class="stages steps">
         <li>
           <span class="n">1</span>
           <div>
             <h3>Install the CLI</h3>
             <p>On the machine that will run the MCP server:</p>
-            <pre><code>curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
-forge-anything --version</code></pre>
+            <InstallCommand command="curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh" />
+            <p class="cmd-note">Then check it: <code>forge-anything --version</code></p>
           </div>
         </li>
         <li>
@@ -59,7 +60,7 @@ forge-anything deploy --domain mcp.&lt;your-domain&gt;</code></pre>
               Add the MCP URL as a custom MCP server in the chatbot, on a plan
               that allows custom MCP servers. Browser clients connect with
               OAuth at the same URL; the authorize screen asks for the bearer
-              token as the secret. Per-chatbot notes are in
+              token as the secret. Per-chatbot notes are in{' '}
               <a href={`${repo}/docs/CHATBOT.md`}>docs/CHATBOT.md</a>.
             </p>
           </div>
@@ -80,7 +81,7 @@ forge-anything deploy --domain mcp.&lt;your-domain&gt;</code></pre>
         <strong>Your machine, your account, your token.</strong> The server
         runs where you installed it, the tunnel is on your own Cloudflare
         account, and every HTTP call is behind the bearer token. Stopping the
-        services and rotating the token are covered in
+        services and rotating the token are covered in{' '}
         <a href={`${repo}/docs/DEPLOY.md`}>docs/DEPLOY.md</a>.
       </div>
       <div class="actions">
