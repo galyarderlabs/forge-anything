@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import InstallCommand from '../components/InstallCommand.astro';
 
 const base = import.meta.env.BASE_URL;
 const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
@@ -10,7 +11,7 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
   description="Install Forge Anything: the prebuilt forge-anything CLI for Linux, macOS, and Windows, the skills alone via npx, or the native plugin for your harness. No clone needed; the skills and agents are inside the binary inside it."
   current="install"
 >
-  <div class="wrap">
+  <div class="wrap page page-narrow">
     <div class="page-head">
       <p class="label">Install</p>
       <h1>One install. <em>Then verify it.</em></h1>
@@ -26,10 +27,10 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
         Linux and macOS. The script downloads the binary from the latest
         release and verifies its SHA256 checksum.
       </p>
-      <pre><code>curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh
-forge-anything --version</code></pre>
+      <InstallCommand command="curl -fsSL https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.sh | sh" />
+      <p class="cmd-note">Then check it: <code>forge-anything --version</code></p>
       <p class="section-lede">On Windows, in PowerShell:</p>
-      <pre><code>irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex</code></pre>
+      <InstallCommand command="irm https://raw.githubusercontent.com/galyarderlabs/forge-anything/main/install.ps1 | iex" />
       <p class="section-lede">
         Then start a project clean and check the system end to end:
       </p>
@@ -52,7 +53,7 @@ cargo install --path crates/forge</code></pre>
       <p class="section-lede">
         Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot
         CLI, Hermes. The plugin includes skills, agents, commands, hooks, and
-        the MCP server. Per-harness steps:
+        the MCP server. Per-harness steps:{' '}
         <a href={`${repo}/docs/INTEGRATION.md`}>docs/INTEGRATION.md</a>.
       </p>
     </section>
@@ -63,10 +64,10 @@ cargo install --path crates/forge</code></pre>
         The method without the CLI. Add <code>--all</code> for scripts and
         CI.
       </p>
-      <pre><code>npx skills add galyarderlabs/forge-anything</code></pre>
+      <InstallCommand command="npx skills add galyarderlabs/forge-anything" />
       <div class="note">
         <strong>The MCP includes more.</strong> Method plus tools, to any
-        agent or a regular chatbot. No plugin path? Take the
+        agent or a regular chatbot. No plugin path? Take the{' '}
         <a href={`${base}chatbot/`}>chatbot route</a>.
       </div>
     </section>

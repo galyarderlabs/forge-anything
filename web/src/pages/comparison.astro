@@ -9,7 +9,7 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
   description="How Forge Anything compares with Superpowers, Agent Skills, and Matt Pocock's skills: Forge covers company and life; the three collections cover engineering."
   current="comparison"
 >
-  <div class="wrap">
+  <div class="wrap page">
     <div class="page-head">
       <p class="label">Comparison</p>
       <h1>Skill collections cover coding. <em>Forge covers the work.</em></h1>
@@ -24,6 +24,9 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
       <h2 id="glance">At a glance</h2>
       <div class="table-scroll" tabindex="0" role="region" aria-label="Comparison table">
         <table>
+          <colgroup>
+            <col class="col-aspect" /><col class="col-forge" /><col /><col /><col />
+          </colgroup>
           <thead>
             <tr>
               <th scope="col"><span class="visually-hidden">Aspect</span></th>
@@ -36,52 +39,52 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
           <tbody>
             <tr>
               <th scope="row">Core idea</th>
-              <td>Skills, agents, commands, hooks, CLI, and MCP as one system, for work and life</td>
-              <td>A complete software development methodology built on composable skills</td>
-              <td>Encode the full senior-engineering lifecycle as skills</td>
-              <td>One expert's Claude Code workflow, open-sourced and evolving</td>
+              <td class="us" data-label="Forge Anything">Skills, agents, commands, hooks, CLI, and MCP as one system, for work and life</td>
+              <td data-label="Superpowers">A complete software development methodology built on composable skills</td>
+              <td data-label="Agent Skills">Encode the full senior-engineering lifecycle as skills</td>
+              <td data-label="Matt Pocock's skills">One expert's Claude Code workflow, open-sourced and evolving</td>
             </tr>
             <tr>
               <th scope="row">Scope</th>
-              <td>Company and life: seventeen departments from Executive and Engineering to Finance, Legal, and Life</td>
-              <td>Software development (coding)</td>
-              <td>Product lifecycle for software (Define to Ship)</td>
-              <td>Engineering and productivity (coding plus general workflow tools)</td>
+              <td class="us" data-label="Forge Anything">Company and life: seventeen departments from Executive and Engineering to Finance, Legal, and Life</td>
+              <td data-label="Superpowers">Software development (coding)</td>
+              <td data-label="Agent Skills">Product lifecycle for software (Define to Ship)</td>
+              <td data-label="Matt Pocock's skills">Engineering and productivity (coding plus general workflow tools)</td>
             </tr>
             <tr>
               <th scope="row">Workflow</th>
-              <td>Intention, goal, shipped, earned, hopeback; the loop ends at distribution</td>
-              <td>A single disciplined loop: brainstorm, plan, execute, review</td>
-              <td>Define, Plan, Build, Verify, Review, Ship</td>
-              <td>A curated toolbox of focused, composable commands; grilling as the central primitive</td>
+              <td class="us" data-label="Forge Anything">Intention, goal, shipped, earned, hopeback; the loop ends at distribution</td>
+              <td data-label="Superpowers">A single disciplined loop: brainstorm, plan, execute, review</td>
+              <td data-label="Agent Skills">Define, Plan, Build, Verify, Review, Ship</td>
+              <td data-label="Matt Pocock's skills">A curated toolbox of focused, composable commands; grilling as the central primitive</td>
             </tr>
             <tr>
               <th scope="row">MCP server</th>
-              <td>Yes: <code>forge-anything mcp</code>, stdio by default, HTTP and OAuth for browser clients, deployable to the internet. Install the MCP, not the skills</td>
-              <td>None mentioned in its README</td>
-              <td>None mentioned in its README</td>
-              <td>None mentioned in its README</td>
+              <td class="us" data-label="Forge Anything">Yes: <code>forge-anything mcp</code>, stdio by default, HTTP and OAuth for browser clients, deployable to the internet. Install the MCP, not the skills</td>
+              <td data-label="Superpowers">None mentioned in its README</td>
+              <td data-label="Agent Skills">None mentioned in its README</td>
+              <td data-label="Matt Pocock's skills">None mentioned in its README</td>
             </tr>
             <tr>
               <th scope="row">Project scaffold</th>
-              <td>Yes: <code>forge-anything scaffold</code> creates the project structure; skills reach the agent through the MCP or the harness plugin</td>
-              <td>No (uses git worktrees for isolation, not a project scaffold)</td>
-              <td>No (starts from a spec, not a scaffolded repo)</td>
-              <td>No (a per-repo setup skill configures an existing repo)</td>
+              <td class="us" data-label="Forge Anything">Yes: <code>forge-anything scaffold</code> creates the project structure; skills reach the agent through the MCP or the harness plugin</td>
+              <td data-label="Superpowers">No (uses git worktrees for isolation, not a project scaffold)</td>
+              <td data-label="Agent Skills">No (starts from a spec, not a scaffolded repo)</td>
+              <td data-label="Matt Pocock's skills">No (a per-repo setup skill configures an existing repo)</td>
             </tr>
             <tr>
               <th scope="row">License</th>
-              <td>GPL-3.0-or-later</td>
-              <td>MIT</td>
-              <td>MIT</td>
-              <td>MIT</td>
+              <td class="us" data-label="Forge Anything">GPL-3.0-or-later</td>
+              <td data-label="Superpowers">MIT</td>
+              <td data-label="Agent Skills">MIT</td>
+              <td data-label="Matt Pocock's skills">MIT</td>
             </tr>
             <tr>
               <th scope="row">Best for</th>
-              <td>Running a whole company or life workflow with an agent, and giving any agent or chatbot the tools plus the workflow through the MCP</td>
-              <td>Long, autonomous, reasoning-heavy coding runs you hand off and review later</td>
-              <td>Driving a feature through every phase with a human checkpoint at each</td>
-              <td>A pragmatic, battle-tested daily loop, strongest at getting requirements right before code</td>
+              <td class="us" data-label="Forge Anything">Running a whole company or life workflow with an agent, and giving any agent or chatbot the tools plus the workflow through the MCP</td>
+              <td data-label="Superpowers">Long, autonomous, reasoning-heavy coding runs you hand off and review later</td>
+              <td data-label="Agent Skills">Driving a feature through every phase with a human checkpoint at each</td>
+              <td data-label="Matt Pocock's skills">A pragmatic, battle-tested daily loop, strongest at getting requirements right before code</td>
             </tr>
           </tbody>
         </table>
@@ -98,7 +101,7 @@ const repo = 'https://github.com/galyarderlabs/forge-anything/blob/main';
         being cut down to what earns its place, and there is no in-repo
         skill-behavior eval framework yet, so a skill regression is caught by
         the smoke test and CI, not by a catalog-wide eval. The full
-        side-by-side, including install paths and quality measurement, is in
+        side-by-side, including install paths and quality measurement, is in{' '}
         <a href={`${repo}/docs/comparison.md`}>docs/comparison.md</a>.
       </p>
     </section>

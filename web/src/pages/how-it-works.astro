@@ -17,7 +17,7 @@ const departments = [
   description="How Forge Anything works: skills, agents, commands, departments, hooks, and the CLI, MCP, scaffold, and plugins that deliver them to any agent or chatbot, running one flow from intention to hopeback."
   current="how"
 >
-  <div class="wrap">
+  <div class="wrap page">
     <div class="page-head">
       <p class="label">How it works</p>
       <h1>A goal in. <em>Shipped work out.</em></h1>
@@ -33,56 +33,68 @@ const departments = [
       <ul class="pieces">
         <li class="piece">
           <p class="label">How each job is done</p>
-          <h3>Skills</h3>
-          <p>
-            One skill per job: steps, exit criteria, and the operating
-            protocols. The method lives in the skill, nowhere else.
-          </p>
+          <div>
+            <h3>Skills</h3>
+            <p>
+              One skill per job: steps, exit criteria, and the operating
+              protocols. The method lives in the skill, nowhere else.
+            </p>
+          </div>
         </li>
         <li class="piece">
           <p class="label">Who does it</p>
-          <h3>Agents</h3>
-          <p>
-            One agent per recurring job, three files:
-            <code>SOUL.md</code> for judgment, <code>MEMORY.md</code> for
-            memory, <code>README.md</code> for the summary. It never grades
-            its own work.
-          </p>
+          <div>
+            <h3>Agents</h3>
+            <p>
+              One agent per recurring job, three files:
+              <code>SOUL.md</code> for judgment, <code>MEMORY.md</code> for
+              memory, <code>README.md</code> for the summary. It never grades
+              its own work.
+            </p>
+          </div>
         </li>
         <li class="piece">
           <p class="label">When it starts</p>
-          <h3>Commands</h3>
-          <p>
-            <code>/ship</code>, <code>/review</code>, <code>/plan</code>,
-            <code>/tdd</code>. One line starts the work instead of explaining
-            it.
-          </p>
+          <div>
+            <h3>Commands</h3>
+            <p>
+              <code>/ship</code>, <code>/review</code>, <code>/plan</code>,
+              <code>/tdd</code>. One line starts the work instead of explaining
+              it.
+            </p>
+          </div>
         </li>
         <li class="piece">
           <p class="label">Where the pieces live</p>
-          <h3>Departments</h3>
-          <p>
-            Related work grouped under lead agents, so every job has a home
-            and a proof standard.
-          </p>
+          <div>
+            <h3>Departments</h3>
+            <p>
+              Related work grouped under lead agents, so every job has a home
+              and a proof standard.
+            </p>
+          </div>
         </li>
         <li class="piece">
           <p class="label">How the agent knows the system</p>
-          <h3>Hooks and the bootstrap</h3>
-          <p>
-            One hook per harness injects the bootstrap map once per session.
-            The agent reads the map first.
-          </p>
+          <div>
+            <h3>Hooks and the bootstrap</h3>
+            <p>
+              One hook per harness injects the bootstrap map once per session.
+              The agent reads the map first.
+            </p>
+          </div>
         </li>
         <li class="piece">
           <p class="label">How the pieces reach the agent</p>
-          <h3>CLI, MCP, scaffold, plugins</h3>
-          <p>
-            The scaffold builds the project. The MCP serves skills, agents,
-            and commands in layers: project first, then
-            <code>~/.agents</code>, then the copy in the binary. Native
-            plugins cover the main harnesses.
-          </p>
+          <div>
+            <h3>CLI, MCP, scaffold, plugins</h3>
+            <p>
+              The scaffold builds the project. The MCP serves skills, agents,
+              and commands in layers: project first, then
+              <code>~/.agents</code>, then the copy in the binary. Native
+              plugins cover the main harnesses.
+            </p>
+          </div>
         </li>
       </ul>
     </section>
@@ -156,12 +168,12 @@ const departments = [
 
     <section class="block" aria-labelledby="where">
       <h2 id="where">Where things live</h2>
-      <pre><code>.agents/skills/&lt;name&gt;/SKILL.md        how each job is done
-.agents/agents/&lt;name&gt;/                who does it (README.md + SOUL.md + MEMORY.md)
-.agents/commands/&lt;name&gt;.md            when it starts
-docs/departments/&lt;Dept&gt;/      department notes, audits, reports
-crates/forge                  the CLI and the MCP server
-.opencode/, .pi/, .claude-plugin/, ...   harness plugins and hooks</code></pre>
+<pre><code>.agents/skills/&lt;name&gt;/SKILL.md      how each job is done
+.agents/agents/&lt;name&gt;/              who does it (README.md + SOUL.md + MEMORY.md)
+.agents/commands/&lt;name&gt;.md          when it starts
+docs/departments/&lt;Dept&gt;/            department notes, audits, reports
+crates/forge                              the CLI and the MCP server
+.opencode/, .pi/, .claude-plugin/, ...    harness plugins and hooks</code></pre>
       <ul class="doc-list">
         <li>
           <a href={`${repo}/WORKFLOW.md`}>Workflow</a>
