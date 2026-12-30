@@ -389,10 +389,19 @@ export function setLang(lang: 'en' | 'id') {
 }
 
 export function initLang() {
-  let lang: 'en' | 'id' = 'en';
-  try { if (localStorage.getItem(KEY) === 'id') lang = 'id'; } catch {}
+  const base = document.documentElement.dataset.base || '/';
+  const onIdRoute = location.pathname.startsWith(`${base}id/`);
+  let lang: 'en' | 'id' = onIdRoute ? 'id' : 'en';
+  if (!onIdRoute) {
+    try { if (localStorage.getItem(KEY) === 'id') lang = 'id'; } catch {}
+  }
   setLang(lang);
   document.querySelector('[data-lang-toggle]')?.addEventListener('click', () => {
-    setLang(document.documentElement.lang === 'id' ? 'en' : 'id');
+    // The toggle goes to the other language's real route (/id/... or back),
+    // so each language has its own indexable URL.
+    const rel = location.pathname.slice(base.length).replace(/^id\//, '');
+    const target = onIdRoute ? `${base}${rel}` : `${base}id/${rel}`;
+    try { localStorage.setItem(KEY, onIdRoute ? 'en' : 'id'); } catch {}
+    location.assign(target);
   });
 }

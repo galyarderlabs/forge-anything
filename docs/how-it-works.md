@@ -31,12 +31,13 @@ Through the whole flow, output lands as changes: a commit, a PR, or notes in the
 ## Where things live
 
 ```
-.agents/skills/<name>/SKILL.md        how each job is done
-.agents/agents/<name>/                who does it (README.md + SOUL.md + MEMORY.md)
-.agents/commands/<name>.md            when it starts
-docs/departments/<Dept>/      department notes, audits, reports
-crates/forge                  the CLI and the MCP server
-.opencode/, .pi/, .claude-plugin/, ...   harness plugins and hooks
+forge-anything/                         the workdir, everything lives in here
+  .agents/skills/<name>/SKILL.md      how each job is done
+  .agents/agents/<name>/              who does it (README.md + SOUL.md + MEMORY.md)
+  .agents/commands/<name>.md          when it starts
+  docs/departments/<Dept>/            department notes, audits, reports
+  crates/forge                        the CLI and the MCP server
+  .opencode/, .pi/, .claude-plugin/, ...  harness plugins and hooks
 ```
 
 ## Learn more

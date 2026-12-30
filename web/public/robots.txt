@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://galyarderlabs.github.io/forge-anything/sitemap.xml

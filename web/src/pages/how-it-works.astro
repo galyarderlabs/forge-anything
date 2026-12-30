@@ -168,12 +168,13 @@ const departments = [
 
     <section class="block" aria-labelledby="where">
       <h2 id="where">Where things live</h2>
-<pre><code>.agents/skills/&lt;name&gt;/SKILL.md      how each job is done
-.agents/agents/&lt;name&gt;/              who does it (README.md + SOUL.md + MEMORY.md)
-.agents/commands/&lt;name&gt;.md          when it starts
-docs/departments/&lt;Dept&gt;/            department notes, audits, reports
-crates/forge                              the CLI and the MCP server
-.opencode/, .pi/, .claude-plugin/, ...    harness plugins and hooks</code></pre>
+<pre><code>forge-anything/                           the workdir, everything lives in here
+  .agents/skills/&lt;name&gt;/SKILL.md    how each job is done
+  .agents/agents/&lt;name&gt;/            who does it (README.md + SOUL.md + MEMORY.md)
+  .agents/commands/&lt;name&gt;.md        when it starts
+  docs/departments/&lt;Dept&gt;/          department notes, audits, reports
+  crates/forge                            the CLI and the MCP server
+  .opencode/, .pi/, .claude-plugin/, ...  harness plugins and hooks</code></pre>
       <ul class="doc-list">
         <li>
           <a href={`${repo}/WORKFLOW.md`}>Workflow</a>
