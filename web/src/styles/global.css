@@ -760,8 +760,9 @@ main{position:relative;z-index:0}
 .page .page-head { padding: calc(64px + var(--space-16)) 0 0; }
 .page section.block { padding-top: var(--space-16); }
 .page h2 { font-size: clamp(2rem, 4vw, 3rem); margin-bottom: var(--space-6); }
-.page .section-lede { margin: 0 0 var(--space-8); }
-.page .section-lede + .section-lede { margin-top: calc(-1 * var(--space-4)); }
+.page .section-lede { margin: var(--space-6) 0 var(--space-4); }
+.page h2 + .section-lede { margin-top: 0; }
+.page .note + .section-lede { margin-top: var(--space-8); }
 .page p a, .page .note a {
   color: var(--accent-ink); text-decoration: underline;
   text-underline-offset: 3px; text-decoration-thickness: 1px;
@@ -803,10 +804,9 @@ main{position:relative;z-index:0}
 /* Doc lists: ruled rows, full-width tap targets. */
 .page .doc-list { gap: 0; margin-top: var(--space-4); border-top: 1px solid var(--rule); }
 .page .doc-list li {
-  border-bottom: 1px solid var(--rule); padding: var(--space-2) 0;
-  display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.35rem;
+  border-bottom: 1px solid var(--rule); padding: var(--space-3) 0;
 }
-.page .doc-list a { min-height: 44px; display: inline-flex; align-items: center; padding: 0; }
+.page .doc-list a { display: inline; padding: 0.6rem 0; }
 
 /* Comparison table: fixed layout, aspect column keeps its words,
    Forge column carries the tint. Phones get stacked labeled rows
@@ -860,15 +860,9 @@ main{position:relative;z-index:0}
   .page { padding-bottom: var(--space-16); }
   .page section.block { padding-top: var(--space-12); }
 }
-.page .section-lede { margin: var(--space-6) 0 var(--space-4); }
-.page h2 + .section-lede { margin-top: 0; }
-.page .note + .section-lede { margin-top: var(--space-8); }
-.page .doc-list li { column-gap: 0; }
 .page .install-cmd code {
   white-space: nowrap; overflow-x: auto; overflow-y: hidden;
   scrollbar-width: none; padding-block: 0.35rem;
 }
 .page .install-cmd code::-webkit-scrollbar { display: none; }
-.page .doc-list li { display: block; padding: var(--space-3) 0; }
-.page .doc-list a { display: inline; min-height: 0; padding: 0.6rem 0; }
 .page .cmd-note code { white-space: nowrap; }
