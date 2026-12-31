@@ -4,6 +4,8 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.28.0] - 2026-12-31
+
 ### Added
 
 - **Kimi Code native plugin.** `.kimi-plugin/plugin.json` wires the
@@ -22,6 +24,23 @@ All notable changes to Forge Anything will be documented in this file.
   Kimi Code manages plugins only through the TUI, so
   `forge-anything upgrade --plugins` reports it as a manual step,
   like Cursor.
+
+### Fixed
+
+- **Mock-server test waits are bounded.** The notchfolk bridge
+  tests' `accept()`/`join()` had no deadline, so a client that
+  errored before sending every expected request hung the Windows
+  CI job for the full 6-hour GitHub limit. Accepts and joins now
+  fail fast with a clear message, `temp_file` names carry an
+  atomic counter so parallel calls cannot collide, and every
+  `rust.yml` job has a `timeout-minutes` cap.
+- **Security alerts cleared.** All open plugin-scanner and
+  Dependabot alerts fixed at the source: the three unpinned
+  GitHub Actions in `pages.yml` are pinned to full commit SHAs,
+  the anatomy print-sheet test compiles its script with
+  `node:vm` instead of `new Function`, and the web lockfile's
+  transitive `domutils` (3.2.2 -> 4.1.2) and `css-what`
+  (7.0.0 -> 8.1.0) are updated past the advisories via overrides.
 
 ## [4.27.0] - 2026-12-28
 

@@ -25,7 +25,7 @@ const stages = [
 
 const faqs = [
   ['Is Forge just a skill collection?', 'No. Skills are one layer. Forge also carries agents with judgment and memory, departments that own outcomes, a scaffold, a CLI, harness plugins, and an MCP server with the tools to do the work.'],
-  ['Which harnesses does it reach?', 'Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, Hermes, and Mistral Vibe. Each gets a native plugin; where a harness has no native form for a feature, the integration docs say what the equivalent is.'],
+  ['Which harnesses does it reach?', 'Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, Hermes, Mistral Vibe, and Kimi Code. Each gets a native plugin; where a harness has no native form for a feature, the integration docs say what the equivalent is.'],
   ['Can a plain chatbot use it, with no harness?', 'Yes, if the chatbot plan allows custom MCP servers. Forge runs on your machine and deploy puts it behind your own Cloudflare tunnel, so Gemini, Claude, or ChatGPT can connect to the same tools and workflow.'],
   ['Where does my data go, and who can call Forge?', 'The local stdio server opens no socket. Remote access runs through your own machine and Cloudflare account, behind a bearer token. That token matters: anyone holding it can call tools that read and write files and run shell commands, so keep it secret.'],
   ['Is it ready to run production unattended?', 'No, and it is not built that way. Public, financial, and production actions wait for human approval, and completion needs evidence. Use Forge to move faster with the operator still in command, not to remove the operator.'],
@@ -240,9 +240,9 @@ const groups = [
         <InstallCommand command={installCmd} />
       </div>
       <ul class="cta-facts" aria-label="Forge facts">
-        <li><strong>v4.27.0</strong><span>Current release</span></li>
+        <li><strong>v4.28.0</strong><span>Current release</span></li>
         <li><strong>GPL-3.0-or-later</strong><span>Free software</span></li>
-        <li><strong>9 harnesses</strong><span>Plus chatbot MCP</span></li>
+        <li><strong>10 harnesses</strong><span>Plus chatbot MCP</span></li>
         <li><strong>Your machine</strong><span>Approval gates stay yours</span></li>
       </ul>
     </div>
