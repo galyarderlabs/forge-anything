@@ -272,7 +272,7 @@ fn scaffold_refuses_a_nonempty_target_without_force() {
 #[test]
 fn source_carries_the_full_library() {
     // The scaffold ships none of it, but the source checkout (and the
-    // binary's embedded copy of it) is the library the MCP serves: 187
+    // binary's embedded copy of it) is the library the MCP serves: 188
     // skills, 54 agents, 30 commands, all under .agents/.
     let source = repo_root();
     let skills = fs::read_dir(source.join(".agents/skills"))
