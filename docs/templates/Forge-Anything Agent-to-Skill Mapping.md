@@ -94,6 +94,7 @@ Primary skills:
 - `verification-before-completion`
 - `finishing-a-development-branch`
 - `create-agent-adapter`
+- `blood`
 
 ### `super-architect`
 Primary skills:

@@ -324,7 +324,7 @@ skills in `.agents/skills/<name>/SKILL.md`.
 | `forge-ceo` | `.agents/agents/forge-ceo/` | `using-forge-anything`, `company-creator` |
 | `research` | `.agents/agents/research/` | `grounded-research`, `ai-research` |
 | `product-manager` | `.agents/agents/product-manager/` | `evidence-strategy`, `prd-flow`, `delivery-scrum`, `task-planning`, `writing-plans`, `executing-plans`, `ubiquitous-language` |
-| `software-engineer` | `.agents/agents/software-engineer/` | `bug-hunt`, `prompt-eval`, `rag-design`, `coding-discipline`, `mcp-builder`, `systematic-debugging`, `test-driven-development`, `subagent-driven-development`, `brainstorming`, `verification-before-completion`, `finishing-a-development-branch`, `create-agent-adapter` |
+| `software-engineer` | `.agents/agents/software-engineer/` | `bug-hunt`, `prompt-eval`, `rag-design`, `coding-discipline`, `mcp-builder`, `systematic-debugging`, `test-driven-development`, `subagent-driven-development`, `brainstorming`, `verification-before-completion`, `finishing-a-development-branch`, `create-agent-adapter`, `blood` |
 | `qa-engineer` | `.agents/agents/qa-engineer/` | `qa-core`, `playwright-pro` |
 | `code-reviewer` | `.agents/agents/code-reviewer/` | `adversarial-review`, `adversarial-thinking`, `pr-report` |
 | `perseus` | `.agents/agents/perseus/` | `bug-bounty-ops` plus the red-team simulation skills |
