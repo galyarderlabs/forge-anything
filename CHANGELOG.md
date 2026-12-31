@@ -4,6 +4,31 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+## [4.29.0] - 2026-12-31
+
+### Added
+
+- **Blood language skill.** `.agents/skills/blood/` teaches the
+  pre-alpha Blood language (Anomaly) guide-first: setup, the
+  incremental `blood test` loop, services (`needs`/`provide`),
+  syntax traps for Rust habits, and pre-alpha guardrails (no
+  backward compatibility before 1.0, ownership-checker gaps,
+  unaudited crypto/TLS, pin the version). Adapted from Anomaly's
+  official guide (MIT) with attribution in the skill.
+- **bloodmotion video engine + skill.** `video-render` gains a
+  third engine: `engine: "bloodmotion"` forces it, and an HTML
+  composition folder (`index.html` + `data-composition-id`) with
+  no Node declaration auto-detects it when the binary is
+  installed (Remotion/HyperFrames declarations still win).
+  bloodmotion renders HTML to video with its own engine, no
+  browser, ffmpeg only; Forge bridges to the operator-installed
+  binary and vendors none of it. The adapted skill in
+  `.agents/skills/bloodmotion/` carries Ginanjar Noviawan's
+  copyright, the Apache-2.0 notice, and the changes made; the
+  same attribution is recorded in the new root `NOTICE.md`.
+
+Skill count is now 188.
+
 ## [4.28.0] - 2026-12-31
 
 ### Added
