@@ -18,6 +18,7 @@ permissions:
 
 jobs:
   rust:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -47,6 +48,7 @@ jobs:
         run: cargo test --locked
 
   scaffold-e2e:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -108,6 +110,7 @@ jobs:
           echo "scaffold e2e: OK ($(find "$OUT" -type f | wc -l) files)"
 
   forge-anything-e2e:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -178,6 +181,9 @@ jobs:
       matrix:
         os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    # Healthy runs finish in ~8 minutes; a hung test fails here in
+    # 30, not at GitHub's 360-minute default (PR #425 burned all 6h).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
