@@ -13199,11 +13199,21 @@ mod tests {
 
     #[test]
     fn port_open_detects_listener() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(port_open(port));
-        drop(listener);
-        assert!(!port_open(port));
+        // Parallel tests bind ephemeral ports too, so the port freed
+        // here can be re-grabbed by another test before the closed
+        // check runs (macOS CI, PR #425). Retry on a fresh port: each
+        // attempt re-proves open-then-closed on a port nobody else
+        // took in between.
+        for _ in 0..20 {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            assert!(port_open(port));
+            drop(listener);
+            if !port_open(port) {
+                return;
+            }
+        }
+        panic!("port stayed open after its listener dropped on 20 fresh ports");
     }
 
     #[test]
