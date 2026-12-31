@@ -100,7 +100,7 @@ Regenerated from the live agent rosters (`.agents/agents/<name>/README.md`) on 1
 - `super-architect` - System design and technical decisions
 
 **Skills:**
-- `adversarial-review`, `adversarial-thinking`, `analytics-tracking`, `api-and-interface-design`, `brainstorming`, `browser-testing-with-devtools`, `bug-hunt`, `business-intelligence`, `coding-discipline`, `constraint-driven-development`, `create-agent-adapter`, `data-analysis`, `deprecation-and-migration`, `experimentation`, `finishing-a-development-branch`, `market-research`, `mcp-builder`, `performance-optimization`, `playwright-pro`, `pr-report`, `prompt-eval`, `qa-core`, `rag-design`, `release`, `release-changelog`, `subagent-driven-development`, `systematic-debugging`, `test-driven-development`, `verification-before-completion`
+- `adversarial-review`, `adversarial-thinking`, `analytics-tracking`, `api-and-interface-design`, `blood`, `brainstorming`, `browser-testing-with-devtools`, `bug-hunt`, `business-intelligence`, `coding-discipline`, `constraint-driven-development`, `create-agent-adapter`, `data-analysis`, `deprecation-and-migration`, `experimentation`, `finishing-a-development-branch`, `market-research`, `mcp-builder`, `performance-optimization`, `playwright-pro`, `pr-report`, `prompt-eval`, `qa-core`, `rag-design`, `release`, `release-changelog`, `subagent-driven-development`, `systematic-debugging`, `test-driven-development`, `verification-before-completion`
 
 **Reports to Founder:**
 - Delivery status
