@@ -16,6 +16,7 @@
   "biohacking": ".agents/skills/biohacking/SKILL.md",
   "blender-3d": ".agents/skills/blender-3d/SKILL.md",
   "blood": ".agents/skills/blood/SKILL.md",
+  "bloodmotion": ".agents/skills/bloodmotion/SKILL.md",
   "board-update": ".agents/skills/board-update/SKILL.md",
   "brainstorming": ".agents/skills/brainstorming/SKILL.md",
   "broker-execution": ".agents/skills/broker-execution/SKILL.md",
