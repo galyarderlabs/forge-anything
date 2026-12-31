@@ -15,6 +15,7 @@ The framework ships native plugins for these harnesses:
 7.  **GitHub Copilot CLI**: Native plugin (`.github/extensions/`).
 8.  **Hermes Agent**: Local-first autonomous assistant runtime. Hermes is our own agent, always a target.
 9.  **Mistral Vibe**: Native plugin (`.vibe-plugin/forge-anything/`, Agent Plugins 1.0).
+10. **Kimi Code**: Native plugin (`.kimi-plugin/plugin.json`).
 
 ## Feature matrix
 
@@ -23,14 +24,14 @@ access, and MCP. Where a vendor has no native form for a feature, the table
 says what the equivalent is, and where there is no equivalent it says so.
 Nothing is silently missing.
 
-| Feature | Claude Code | OMP / Pi | Codex | Cursor | Antigravity | OpenCode | Copilot CLI | Hermes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Skills | `.claude/skills/` | `.omp/skills/`, `.agents/skills/` | `.agents/skills/` | `.agents/skills/`, `.cursor/skills/` | `.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/` | native loader |
-| Agents | `.agents/agents/*.md` via manifest | `agents/` in the plugin + `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` (mode all) + `ctx.agent.transform` | `.github/agents/` project files | `/agent` command via `delegate_task` |
-| Commands | `.agents/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | `skills/<name>/SKILL.md` (typed as `/<name>`) | `.opencode/commands/` via `ctx.command.transform` | extension `joinSession` | `ctx.register_command` |
-| Hooks | `hooks/hooks.json` | extension lifecycle (session_start bootstrap + context) | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` + `post_compaction` (bootstrap re-injection) |
-| MCP | `.mcp.json` | OMP: root `mcp.json`; Pi: extension registers it | inline in plugin | `mcp.json` via manifest | root `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a — plugin only; add the server by hand (see Hermes) |
-| CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same |
+| Feature | Claude Code | OMP / Pi | Codex | Cursor | Antigravity | OpenCode | Copilot CLI | Hermes | Kimi Code |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Skills | `.claude/skills/` | `.omp/skills/`, `.agents/skills/` | `.agents/skills/` | `.agents/skills/`, `.cursor/skills/` | `.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/` | native loader | `.agents/skills/` via manifest |
+| Agents | `.agents/agents/*.md` via manifest | `agents/` in the plugin + `.omp/agents/` native + `.pi/agents/` files, `/agent` command | `.codex/agents/*.toml` | `.cursor/agents/` via manifest | workspace `.agents/agents/` only | `.opencode/agents/` (mode all) + `ctx.agent.transform` | `.github/agents/` project files | `/agent` command via `delegate_task` | `agents/<slug>.md` via manifest |
+| Commands | `.agents/commands/*.md` | extension `registerCommand` | via MCP + skills (no slash system) | `.cursor/commands/` | `skills/<name>/SKILL.md` (typed as `/<name>`) | `.opencode/commands/` via `ctx.command.transform` | extension `joinSession` | `ctx.register_command` | `.agents/commands/*.md` as `/forge-anything:<command>` |
+| Hooks | `hooks/hooks.json` | extension lifecycle (session_start bootstrap + context) | plugin `hooks/hooks-codex.json` (manifest entry) + `.codex/hooks.json` SessionStart | `hooks/hooks-cursor.json` | root `hooks.json` | message transform (per-message bootstrap) | `.github/hooks/` | `pre_llm_call` + `post_compaction` (bootstrap re-injection) | `sessionStart.skill` bootstrap (no hook script) |
+| MCP | `.mcp.json` | OMP: root `mcp.json`; Pi: extension registers it | inline in plugin | `mcp.json` via manifest | root `mcp_config.json` | `opencode.json` | root `mcp.json` (spec) | n/a — plugin only; add the server by hand (see Hermes) | inline `mcpServers` in manifest |
+| CLI | `forge-anything` on PATH (install.sh) | same | same | same | same | same | same | same | same |
 
 The rule behind the table: where a harness has no native place for
 agents, a command or hook spawns a subagent that reads the project's
@@ -280,6 +281,18 @@ Install, step by step:
 
 To update, just upgrade the CLI: `forge-anything upgrade` refreshes the installed Vibe plugin copy (and the selectable `forge-*` agents) with the new binary automatically, then `/reload-plugins` in Vibe. If a `forge-anything` MCP server already exists in your Vibe `config.toml`, Vibe disables the plugin's server and warns — remove one of the two. Maintainers regenerate the bundle with `python3 scripts/sync-vibe-plugin.py` after changing skills or agents; `--check` fails on drift.
 
+### Kimi Code
+
+In Kimi Code:
+
+```text
+/plugins install https://github.com/galyarderlabs/forge-anything
+```
+
+A bare repository URL installs the latest release and falls back to the default branch when no release exists; pin a branch with `/plugins install https://github.com/galyarderlabs/forge-anything/tree/<branch>`. Then start a fresh session with `/new`. Delivers the skills (`.agents/skills/`, invoked as `/skill:forge-anything:<skill>`), the agents (`agents/<slug>.md`, the same renders Claude Code and OMP load — Kimi Code's custom-agent format is name/description frontmatter over a Markdown body and unknown fields are ignored, so no Kimi-specific render exists), the commands (`.agents/commands/*.md`, typed as `/forge-anything:<command>`), and the Forge Anything MCP server (`forge-anything mcp`, declared inline in `.kimi-plugin/plugin.json`, so the CLI must be installed and on PATH first). The bootstrap needs no hook script: the manifest's `sessionStart.skill` loads `using-forge-anything` at session start, and `skillInstructions` carries the Kimi Code tool mapping (`AskUserQuestion`, `TodoList`, `Agent`, `Skill`, `Read`/`Write`/`Edit`, `Bash`, `Grep`, `Glob`, `FetchURL`, `WebSearch`) into every loaded Forge skill; the same mapping lives in the bootstrap skill's `references/kimi-tools.md`.
+
+To update, select Forge Anything in the `/plugins` manager and update from there, then start a fresh session with `/new` — Kimi Code manages plugins only through the TUI, so there is no CLI update path and `forge-anything upgrade --plugins` reports it as a manual step, like Cursor. `/plugins info forge-anything` shows the plugin diagnostics when something does not load.
+
 ## Update
 
 The binary and the harness plugins update together, with no curl and no install script:
@@ -288,7 +301,7 @@ The binary and the harness plugins update together, with no curl and no install 
 forge-anything upgrade --plugins
 ```
 
-`forge-anything upgrade` alone replaces the installed binary with the latest release (checksum-verified). `--plugins` also runs each harness's own update command, so the plugin copies match the new binary. Cursor has no CLI update path, so it is reported as a manual step: re-add the marketplace, reinstall from the `/plugin` UI, and restart the agent. Every harness needs a reload, a restart, or a new session to load the new plugin copy. The full reference, with every flag, is in [CLI.md](CLI.md).
+`forge-anything upgrade` alone replaces the installed binary with the latest release (checksum-verified). `--plugins` also runs each harness's own update command, so the plugin copies match the new binary. Cursor and Kimi Code have no CLI update path, so they are reported as manual steps: for Cursor, re-add the marketplace, reinstall from the `/plugin` UI, and restart the agent; for Kimi Code, update from the `/plugins` manager and start a fresh session with `/new`. Every harness needs a reload, a restart, or a new session to load the new plugin copy. The full reference, with every flag, is in [CLI.md](CLI.md).
 
 ## Skills only (no harness plugin)
 
@@ -322,6 +335,7 @@ The repository is organized into 17 departments. Skills and agents live flat so 
 - **Copilot CLI:** `.github/extensions/forge-anything/extension.mjs` reads `.agents/commands/rendered.json` and registers each command with the extension SDK.
 - **Hermes:** `.hermes-plugin/__init__.py` reads `.agents/commands/rendered.json` and registers each command with `ctx.register_command` (`plan`/`review` register as `forge-plan`/`forge-review`; Hermes built-ins own the plain names). The root `plugin.yaml` + `__init__.py` shim exist because current Hermes requires the manifest at the plugin root; the shim delegates to `.hermes-plugin/`.
 - **Codex:** no render. Codex has no slash-command system (custom prompts are deprecated and local-only), so commands reach Codex through the MCP (`read_command`) and the skills.
+- **Kimi Code:** no render. The manifest's `commands` field points at `.agents/commands/` directly; Kimi Code registers each file as a namespaced slash command, `/forge-anything:<command>`, with `$ARGUMENTS` substituted.
 
 The renders rewrite one line: the trailing `**Note**` that names a `forge-anything:` agent or skill becomes a plain instruction to read the agent soul or skill file, because other harnesses have no plugin dispatch. Everything else in the body is copied unchanged.
 
@@ -337,6 +351,7 @@ Agents start from one source, `.agents/agents/<slug>/SOUL.md`, and `scripts/sync
 - **Copilot CLI:** `.github/agents/<slug>.agent.md` project agents. Plugin-scope agents through the extension SDK are unverified, so they are not shipped.
 - **Hermes:** no render. Hermes has no agent registry, so the plugin's `/agent <slug> <goal>` command spawns the agent as a native subagent through `delegate_task`, reading its soul and memory from `.agents/agents/<slug>/`.
 - **Codex:** `.codex/agents/<slug>.toml`, with the soul as `developer_instructions`.
+- **Kimi Code:** no render. The manifest's `agents` field points at `agents/`, the same `agents/<slug>.md` renders Claude Code and OMP load: Kimi Code's custom-agent format is name/description frontmatter over a Markdown body, and unknown fields (the renders' `skills:` list) are ignored, so the shared file loads as-is and each Forge agent dispatches by name through the `Agent` tool.
 
 ## MCP server
 
@@ -351,6 +366,7 @@ The server carries 71 tools: the Forge 7 (`list_skills`, `read_skill`, `read_com
 - **OpenCode:** the `mcp` block in `.opencode/opencode.json`.
 - **Codex:** inline `mcpServers` in `.codex-plugin/plugin.json`.
 - **Copilot CLI:** root `mcp.json` under the Agent Plugins 1.0.0 schema.
+- **Kimi Code:** inline `mcpServers` in `.kimi-plugin/plugin.json`.
 - **Hermes:** n/a, native plugin.
 
 The `blender`, `mobbin`, and `colab` bridge tools need their own
@@ -386,6 +402,7 @@ Silo/
 ├── .codex-plugin/      # Codex manifest
 ├── .cursor-plugin/     # Cursor manifest
 ├── .antigravity-plugin/ # Antigravity manifest
+├── .kimi-plugin/       # Kimi Code manifest
 ├── .hermes-plugin/     # Hermes plugin implementation
 ├── plugin.yaml         # Hermes manifest (root copy current Hermes requires)
 ├── __init__.py         # Hermes entry shim delegating to .hermes-plugin/

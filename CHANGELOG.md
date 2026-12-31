@@ -4,6 +4,25 @@ All notable changes to Forge Anything will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Kimi Code native plugin.** `.kimi-plugin/plugin.json` wires the
+  whole system into Kimi Code: the 186 skills (`.agents/skills/`,
+  invoked as `/skill:forge-anything:<skill>`), the 54 agents
+  (`agents/<slug>.md`, the same renders Claude Code and OMP load —
+  Kimi Code's custom-agent format ignores the unknown `skills:`
+  field, so no Kimi-specific render), the 30 commands
+  (`.agents/commands/`, typed as `/forge-anything:<command>`), the
+  `using-forge-anything` bootstrap at session start through
+  `sessionStart.skill` (no hook script), the Kimi Code tool mapping
+  in `skillInstructions` and the bootstrap skill's
+  `references/kimi-tools.md`, and the `forge-anything` MCP server
+  declared inline. Install with
+  `/plugins install https://github.com/galyarderlabs/forge-anything`;
+  Kimi Code manages plugins only through the TUI, so
+  `forge-anything upgrade --plugins` reports it as a manual step,
+  like Cursor.
+
 ## [4.27.0] - 2026-12-28
 
 ### Added

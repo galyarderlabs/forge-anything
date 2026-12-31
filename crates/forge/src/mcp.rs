@@ -7105,11 +7105,21 @@ fn write_private_file(path: &Path, contents: &str) -> std::io::Result<()> {
 }
 
 fn temp_file(prefix: &str, ext: &str) -> PathBuf {
+    // The counter keeps parallel calls in one process apart even when
+    // the system clock is too coarse to separate them (Windows
+    // SystemTime ticks can repeat across threads): pid + epoch alone
+    // let concurrent notchfolk posts share body/headers/config paths
+    // and clobber each other's session id.
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("{prefix}-{}-{epoch}.{ext}", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "{prefix}-{}-{epoch}-{seq}.{ext}",
+        std::process::id()
+    ))
 }
 
 /// Percent-encode a query string value (`+` for spaces).
@@ -13189,11 +13199,21 @@ mod tests {
 
     #[test]
     fn port_open_detects_listener() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(port_open(port));
-        drop(listener);
-        assert!(!port_open(port));
+        // Parallel tests bind ephemeral ports too, so the port freed
+        // here can be re-grabbed by another test before the closed
+        // check runs (macOS CI, PR #425). Retry on a fresh port: each
+        // attempt re-proves open-then-closed on a port nobody else
+        // took in between.
+        for _ in 0..20 {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            assert!(port_open(port));
+            drop(listener);
+            if !port_open(port) {
+                return;
+            }
+        }
+        panic!("port stayed open after its listener dropped on 20 fresh ports");
     }
 
     #[test]
@@ -13381,6 +13401,74 @@ mod tests {
         assert_eq!(curl_body_with_stderr("ok".into(), b"", Some(0)), "ok");
     }
 
+    /// Accept one mock connection with a deadline. A bare blocking
+    /// `accept()` hangs the whole suite when the client errors before
+    /// sending every expected request (the non-2xx bridge test sat in
+    /// `server.join()` for GitHub's full 6-hour job limit on Windows,
+    /// PR #425): the client had already returned, so the missing
+    /// request was never coming. Poll a nonblocking listener instead
+    /// and fail with the reason. Same shape as `fake_media_server` in
+    /// tests/mcp.rs, including forcing the accepted socket back to
+    /// blocking: on Windows it inherits the listener's nonblocking
+    /// mode and the first read can return WouldBlock.
+    fn accept_mock_connection(listener: &std::net::TcpListener) -> std::net::TcpStream {
+        accept_mock_connection_within(listener, std::time::Duration::from_secs(10))
+    }
+
+    fn accept_mock_connection_within(
+        listener: &std::net::TcpListener,
+        wait: std::time::Duration,
+    ) -> std::net::TcpStream {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+                        .unwrap();
+                    return stream;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "mock server waited {wait:?} for a connection that never came; \
+                         the client must have errored before sending every expected request"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => panic!("mock server accept failed: {error}"),
+            }
+        }
+    }
+
+    /// Join a mock server thread with a deadline, surfacing its panic
+    /// message instead of blocking forever on a thread that is itself
+    /// stuck in an unbounded wait.
+    fn join_mock_server(server: std::thread::JoinHandle<()>) {
+        join_mock_server_within(server, std::time::Duration::from_secs(20))
+    }
+
+    fn join_mock_server_within(server: std::thread::JoinHandle<()>, wait: std::time::Duration) {
+        let deadline = std::time::Instant::now() + wait;
+        while !server.is_finished() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "mock server thread did not finish within {wait:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if let Err(payload) = server.join() {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|message| message.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_string());
+            panic!("mock server thread panicked: {message}");
+        }
+    }
+
     fn read_mock_http_request(stream: &mut std::net::TcpStream) -> String {
         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
         let mut bytes = Vec::new();
@@ -13419,6 +13507,35 @@ mod tests {
             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{session}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
+    }
+
+    #[test]
+    fn mock_server_waits_are_bounded() {
+        // Regression for PR #425: a mock server waiting on a request
+        // that never comes must fail in its deadline, not hang CI.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let started = std::time::Instant::now();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            accept_mock_connection_within(&listener, std::time::Duration::from_millis(200))
+        }));
+        assert!(outcome.is_err(), "accept past its deadline must panic");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "accept deadline took {:?}",
+            started.elapsed()
+        );
+
+        let stuck = std::thread::spawn(|| std::thread::sleep(std::time::Duration::from_secs(30)));
+        let started = std::time::Instant::now();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            join_mock_server_within(stuck, std::time::Duration::from_millis(200))
+        }));
+        assert!(outcome.is_err(), "join past its deadline must panic");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "join deadline took {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
@@ -13507,7 +13624,7 @@ mod tests {
         ];
         let server = std::thread::spawn(move || {
             for response in responses {
-                let (mut stream, _) = listener.accept().unwrap();
+                let mut stream = accept_mock_connection(&listener);
                 let request = read_mock_http_request(&mut stream);
                 seen.lock().unwrap().push(request);
                 std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
@@ -13521,7 +13638,7 @@ mod tests {
             5,
         )
         .unwrap();
-        server.join().unwrap();
+        join_mock_server(server);
         assert_eq!(result, "tasks ok");
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 3);
@@ -13562,7 +13679,7 @@ mod tests {
         ];
         let server = std::thread::spawn(move || {
             for response in responses {
-                let (mut stream, _) = listener.accept().unwrap();
+                let mut stream = accept_mock_connection(&listener);
                 let request = read_mock_http_request(&mut stream);
                 seen.lock().unwrap().push(request);
                 std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
@@ -13576,7 +13693,7 @@ mod tests {
             5,
         )
         .unwrap();
-        server.join().unwrap();
+        join_mock_server(server);
         assert_eq!(result, "tasks ok");
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 3);
@@ -13618,7 +13735,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = accept_mock_connection(&listener);
             let _ = read_mock_http_request(&mut stream);
             std::thread::sleep(std::time::Duration::from_secs(2));
         });
@@ -13630,7 +13747,7 @@ mod tests {
             1,
         )
         .unwrap_err();
-        server.join().unwrap();
+        join_mock_server(server);
         assert!(error.contains("unreachable"), "{error}");
         assert!(error.to_ascii_lowercase().contains("timed out"), "{error}");
     }
@@ -13650,7 +13767,7 @@ mod tests {
         ];
         let server = std::thread::spawn(move || {
             for response in responses {
-                let (mut stream, _) = listener.accept().unwrap();
+                let mut stream = accept_mock_connection(&listener);
                 let _ = read_mock_http_request(&mut stream);
                 std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
             }
@@ -13663,7 +13780,7 @@ mod tests {
             5,
         )
         .unwrap_err();
-        server.join().unwrap();
+        join_mock_server(server);
         assert!(error.contains("returned HTTP 500"), "{error}");
         assert!(error.contains("peer exploded"), "{error}");
         assert!(!error.contains("fixture-token"), "{error}");
@@ -13678,7 +13795,7 @@ mod tests {
         let oversized = "x".repeat(1_048_577);
         let response = mock_http_response("200 OK", Some("fixture-session"), &oversized);
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = accept_mock_connection(&listener);
             let _ = read_mock_http_request(&mut stream);
             // curl may stop reading once the cap trips; a broken pipe
             // on the mock side is the cap working, not a test failure.
@@ -13692,7 +13809,7 @@ mod tests {
             5,
         )
         .unwrap_err();
-        server.join().unwrap();
+        join_mock_server(server);
         assert!(error.contains("response is larger than 1 MiB"), "{error}");
         assert!(!error.contains("fixture-token"), "{error}");
     }
@@ -13884,7 +14001,10 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = accept_mock_connection(&listener);
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
             let mut buf = [0u8; 4096];
             let n = stream.read(&mut buf).unwrap();
             let request = String::from_utf8_lossy(&buf[..n]).into_owned();
@@ -13895,7 +14015,7 @@ mod tests {
         });
         let reply = blender_socket_call("127.0.0.1", port, "ping", None, 5).unwrap();
         assert!(reply.contains("pong"), "{reply}");
-        server.join().unwrap();
+        join_mock_server(server);
     }
 
     #[test]

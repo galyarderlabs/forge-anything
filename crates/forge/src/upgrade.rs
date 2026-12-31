@@ -68,7 +68,8 @@ binary, and when a deploy exists the tunnel watchdog is installed or\n\
 refreshed and armed (an up-to-date run does that refresh too). The\n\
 plugin upgrade runs each harness's own update command when\n\
 its CLI is on PATH (Claude, Pi, OMP, Codex, Antigravity, OpenCode, Copilot,\n\
-Hermes); Cursor has no CLI update path and is reported as a manual step.\n\
+Hermes); Cursor and Kimi Code have no CLI update path and are reported\n\
+as manual steps.\n\
 Mistral Vibe has no update command either, so when its plugin copy is\n\
 installed (~/.vibe/plugins/forge-anything) every upgrade refreshes it\n\
 (and the selectable forge-* agents) with the new binary, --plugins or not.\n\
@@ -899,8 +900,10 @@ fn fallback_matches(error: &str, on: &str) -> bool {
     error.to_lowercase().contains(&on.to_lowercase())
 }
 
-/// The per-harness update steps. Cursor has no CLI update path, so it
-/// carries a manual note instead of commands.
+/// The per-harness update steps. Cursor and Kimi Code have no CLI
+/// update path (Kimi Code manages plugins only through the TUI
+/// `/plugins` commands), so they carry a manual note instead of
+/// commands.
 fn plugin_steps() -> Vec<PluginStep> {
     vec![
         PluginStep {
@@ -1041,6 +1044,16 @@ fn plugin_steps() -> Vec<PluginStep> {
             fallback: None,
             manual: Some(
                 "no CLI update path: re-add the marketplace, then reinstall forge-anything from the /plugin UI and restart the agent",
+            ),
+            service: None,
+        },
+        PluginStep {
+            harness: "kimi",
+            cli: "kimi",
+            commands: vec![],
+            fallback: None,
+            manual: Some(
+                "no CLI update path: update forge-anything from the /plugins manager in Kimi Code, then start a fresh session with /new",
             ),
             service: None,
         },
@@ -1525,12 +1538,18 @@ mod tests {
             "copilot",
             "hermes",
             "cursor",
+            "kimi",
         ] {
             assert!(names.contains(&harness), "missing {harness}");
         }
         let cursor = steps.iter().find(|s| s.harness == "cursor").unwrap();
         assert!(cursor.commands.is_empty());
         assert!(cursor.manual.is_some());
+        // Kimi Code manages plugins only through the TUI /plugins
+        // commands, so its step is manual like Cursor's.
+        let kimi = steps.iter().find(|s| s.harness == "kimi").unwrap();
+        assert!(kimi.commands.is_empty());
+        assert!(kimi.manual.is_some());
     }
 
     #[test]

@@ -10,6 +10,7 @@ Manifests synced:
   - .antigravity-plugin/plugin.json
   - .claude-plugin/marketplace.json (metadata.version + plugins[0].version)
   - .omp-plugin/marketplace.json (metadata.version + plugins[0].version)
+  - .kimi-plugin/plugin.json (Kimi Code)
   - .vibe-plugin/forge-anything/plugin.json (Mistral Vibe bundle)
   - .hermes-plugin/plugin.yaml (version: line)
   - plugin.yaml (version: line; root copy current Hermes requires)
@@ -45,6 +46,7 @@ JSON_MANIFESTS = [
     REPO_ROOT / ".cursor-plugin" / "plugin.json",
     REPO_ROOT / ".claude-plugin" / "marketplace.json",
     REPO_ROOT / ".omp-plugin" / "marketplace.json",
+    REPO_ROOT / ".kimi-plugin" / "plugin.json",
     REPO_ROOT / ".vibe-plugin" / "forge-anything" / "plugin.json",
 ]
 
