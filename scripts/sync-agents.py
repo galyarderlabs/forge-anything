@@ -92,8 +92,12 @@ at the same server (the `forge-anything` CLI, stdio, local only):
   .cursor-plugin/plugin.json     the Cursor plugin manifest (generated)
 
 --check also verifies the MCP entries already declared elsewhere
-(.codex-plugin/plugin.json, mcp_config.json,
-.opencode/opencode.json) name the same server. Hermes has no agent
+(.codex-plugin/plugin.json, .kimi-plugin/plugin.json, mcp_config.json,
+.opencode/opencode.json) name the same server. Kimi Code needs no
+agent render of its own: its custom-agent format is name/description
+frontmatter over a Markdown body and unknown fields are ignored, so
+the plugin manifest points `agents` at the same agents/<slug>.md
+renders Claude Code and OMP load. Hermes has no agent
 registration API, so Hermes agents are not rendered as files: the
 Forge plugin's /agent command spawns them as native subagents through
 `delegate_task`, reading the soul + memory from .agents/agents/<slug>/.
@@ -131,6 +135,7 @@ MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
 # MCP declarations that live elsewhere and must name the same server.
 EXTERNAL_MCP = [
     REPO_ROOT / ".codex-plugin" / "plugin.json",
+    REPO_ROOT / ".kimi-plugin" / "plugin.json",
     REPO_ROOT / "mcp_config.json",
     REPO_ROOT / ".opencode" / "opencode.json",
 ]

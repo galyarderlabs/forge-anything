@@ -1,0 +1,42 @@
+{
+  "name": "forge-anything",
+  "version": "4.27.0",
+  "description": "Forge anything with AI agents: skills, agents, commands, and the Forge Anything MCP server for Kimi Code.",
+  "author": {
+    "name": "Galyarder Labs",
+    "url": "https://galyarderlabs.com"
+  },
+  "homepage": "https://github.com/galyarderlabs/forge-anything",
+  "repository": "https://github.com/galyarderlabs/forge-anything",
+  "license": "GPL-3.0-or-later",
+  "keywords": [
+    "agents",
+    "skills",
+    "commands",
+    "mcp",
+    "workflow",
+    "forge-anything"
+  ],
+  "skills": "./.agents/skills/",
+  "agents": "./agents/",
+  "commands": "./.agents/commands/",
+  "sessionStart": {
+    "skill": "using-forge-anything"
+  },
+  "skillInstructions": "Kimi Code tool mapping for Forge Anything skills:\n\n- Forge Anything skills use Claude Code tool names. Translate them to Kimi Code tools; do not call a tool by a name Kimi Code does not expose.\n- When a skill asks you to present structured choices with concrete options, call Kimi Code's `AskUserQuestion` tool with 1 question and 2-4 concrete options, recommended option first with `(Recommended)` suffix, unless `AskUserQuestion` is unavailable or the session is in auto permission mode. Ask open-ended questions in plain assistant text.\n- When a skill says \"create a todo\" or asks you to track tasks in a todo list, use Kimi Code's `TodoList` tool, not `TodoWrite`.\n- When a skill says `Task` tool or asks you to dispatch a subagent, use Kimi Code's `Agent` tool. For a named Forge Anything agent (for example `forge-anything:code-reviewer`), pass that agent's name as `subagent_type` (for example `code-reviewer`). For generic implementation, review, or spec work use `subagent_type: \"coder\"`; for read-only codebase exploration use `\"explore\"`; for read-only planning use `\"plan\"`. Do not pass `general-purpose` as `subagent_type`.\n- When a skill refers to the `Skill` tool, use Kimi Code's native `Skill` tool. Plugin skills are qualified: invoke them as `/skill:forge-anything:<skill-name>`.\n- Forge Anything commands are namespaced slash commands: run them as `/forge-anything:<command>` (for example `/forge-anything:ship`).\n- Use Kimi Code's `Read`, `Write`, `Edit`, `Bash`, `Grep`, `Glob`, `FetchURL`, `WebSearch`, and MCP tools by their actual exposed names. Search file contents with `Grep`, find files by path or pattern with `Glob`, fetch a URL with `FetchURL`, and search the web with `WebSearch`.\n- The `forge-anything` MCP server declared by this plugin carries the Forge Anything tools (skills, agents, commands, scaffold, and the rest); prefer its tools where a skill names them.",
+  "mcpServers": {
+    "forge-anything": {
+      "command": "forge-anything",
+      "args": [
+        "mcp"
+      ]
+    }
+  },
+  "interface": {
+    "displayName": "Forge Anything",
+    "shortDescription": "Essential skills, agents, and workflows for AI agents: goal, plan, build, verify, ship.",
+    "longDescription": "Forge Anything gives AI agents the rules and workflow to work the right way: goal, plan, build, verify, ship. Skills cover the full lifecycle, in your company and in your life.",
+    "developerName": "Galyarder Labs",
+    "websiteURL": "https://galyarderlabs.com"
+  }
+}

@@ -233,6 +233,17 @@ forge-anything install vibe
 Then run `/reload-plugins` in Vibe (or start a new session) and
 check `/plugins` lists `forge-anything`.
 
+### Kimi Code
+
+In Kimi Code:
+
+```text
+/plugins install https://github.com/galyarderlabs/forge-anything
+```
+
+Then start a fresh session with `/new` and check `/plugins` lists
+`forge-anything`.
+
 ## Phase 5: Serve the MCP over HTTP and check it
 
 The MCP is served over HTTP, always behind a bearer token. One command

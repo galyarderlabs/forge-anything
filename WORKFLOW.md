@@ -12,7 +12,7 @@ Ideas receives the intention, goal makes the ambition checkable, ship and earn s
 The agent gets the workflow two ways. Through a harness plugin, the
 skills, agents, and commands are installed into the harness the agent
 already uses (Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode,
-Copilot CLI, Hermes; see `docs/INTEGRATION.md`). Through the MCP, any
+Copilot CLI, Hermes, Mistral Vibe, Kimi Code; see `docs/INTEGRATION.md`). Through the MCP, any
 agent or chatbot that can add an MCP server gets the tools plus the
 workflow: `forge-anything mcp` exposes `list_skills`, `read_skill`, `read_command`,
 and `scaffold` over stdio by default, local only, no network; `mcp --http` serves the same tools over HTTP behind a bearer token, and `deploy` puts it on the internet (see `docs/MCP.md` and `docs/DEPLOY.md`). The

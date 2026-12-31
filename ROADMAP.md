@@ -38,7 +38,8 @@ What ships today:
   own network. It is the distribution: install the MCP and a chatbot
   or an agent gets the tools plus the workflow.
 - **The harness plugins.** Native plugins for Claude Code, OMP/Pi,
-  Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes.
+  Codex, Cursor, Antigravity, OpenCode, Copilot CLI, Hermes, Mistral
+  Vibe, and Kimi Code.
   Everything installs via plugin, no manual setup. See
   `docs/INTEGRATION.md`.
 - **The install script.** `install.sh` downloads the prebuilt `forge-anything`

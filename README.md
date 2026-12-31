@@ -104,7 +104,7 @@ Or get just the skills, without the CLI:
 npx skills add galyarderlabs/forge-anything
 ```
 
-Native plugins cover Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, and Hermes; see [docs/INTEGRATION.md](docs/INTEGRATION.md).
+Native plugins cover Claude Code, OMP/Pi, Codex, Cursor, Antigravity, OpenCode, Copilot CLI, Hermes, Mistral Vibe, and Kimi Code; see [docs/INTEGRATION.md](docs/INTEGRATION.md).
 
 Step by step, including local install and other tools, is in [docs/QUICK_START.md](docs/QUICK_START.md).
 

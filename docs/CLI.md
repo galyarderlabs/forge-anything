@@ -746,9 +746,11 @@ update`), Pi (`update`), OMP (`plugin marketplace update` then
 `plugin upgrade`), Codex (`plugin marketplace upgrade` then `plugin
 add`), Antigravity (`plugin install` again), OpenCode (`plugin
 update`), Copilot (`plugin marketplace update` then `plugin update`),
-Hermes (`plugins update`). Cursor has no CLI update path, so it is
-reported as a manual step: re-add the marketplace, reinstall from
-the `/plugin` UI, and restart the agent. Mistral Vibe has no update
+Hermes (`plugins update`). Cursor and Kimi Code have no CLI update
+path, so they are reported as manual steps: for Cursor, re-add the
+marketplace, reinstall from the `/plugin` UI, and restart the agent;
+for Kimi Code, update from the `/plugins` manager and start a fresh
+session with `/new`. Mistral Vibe has no update
 command either, so when its plugin copy is installed
 (`~/.vibe/plugins/forge-anything`) every upgrade refreshes it and
 the selectable `forge-*` agents with the new binary, with or
