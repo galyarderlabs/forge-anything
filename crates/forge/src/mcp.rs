@@ -4806,14 +4806,16 @@ impl Server {
 
     // -- Video render bridge ------------------------------------------------
     //
-    // `video-render` renders programmatic video through Remotion or
-    // HyperFrames installed on the operator's machine, the same
-    // bridge shape as ArtCraft and cua-driver: Forge does not carry a
-    // renderer, it detects the project's engine and runs its CLI.
-    // Detection, in order: the project's own node_modules/.bin, a
-    // CLI on PATH, then `npx --yes` when the project declares the
-    // dependency in package.json. Neither engine present is a
-    // plain-words error with the install path, never a silent
+    // `video-render` renders programmatic video through Remotion,
+    // HyperFrames, or bloodmotion installed on the operator's
+    // machine, the same bridge shape as ArtCraft and cua-driver:
+    // Forge does not carry a renderer, it detects the project's
+    // engine and runs its CLI. Detection for the Node engines, in
+    // order: the project's own node_modules/.bin, a CLI on PATH,
+    // then `npx --yes` when the project declares the dependency in
+    // package.json. bloodmotion is a native binary (no browser):
+    // PATH, then the installer's ~/.local/bin. No engine present is
+    // a plain-words error with the install path, never a silent
     // download of an undeclared package.
 
     /// `video-render`: render a composition/project to an mp4.
@@ -7891,6 +7893,45 @@ fn video_engine_prefix(project: &Path, cli: &str, declared: bool) -> Option<Vec<
     None
 }
 
+/// Locate the bloodmotion binary: FORGE_BLOODMOTION_DIR first (tests
+/// and explicit installs; set-but-empty means not installed), then
+/// PATH, then the official installer's locations (~/.local/bin on
+/// Linux/macOS, %LOCALAPPDATA%\bloodmotion on Windows).
+fn find_bloodmotion() -> Option<PathBuf> {
+    let names = ["bloodmotion", "bloodmotion.exe"];
+    if let Ok(dir) = std::env::var("FORGE_BLOODMOTION_DIR") {
+        for name in names {
+            let candidate = PathBuf::from(&dir).join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        return None;
+    }
+    if let Some(found) = crate::platform::find_on_path("bloodmotion") {
+        return Some(found);
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(PathBuf::from(format!("{home}/.local/bin/bloodmotion")));
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(format!(
+            "{local}\\bloodmotion\\bloodmotion.exe"
+        )));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Whether a project is an HTML composition folder: an index.html
+/// carrying data-composition-id, the page shape bloodmotion and
+/// HyperFrames both render.
+fn project_is_html_composition(project: &Path) -> bool {
+    fs::read_to_string(project.join("index.html"))
+        .map(|text| text.contains("data-composition-id"))
+        .unwrap_or(false)
+}
+
 fn plan_video_render(
     project: &Path,
     engine: Option<&str>,
@@ -7909,12 +7950,15 @@ fn plan_video_render(
     let hyperframes_declared = project_declares(project, "hyperframes");
     let remotion = video_engine_prefix(project, "remotion", remotion_declared);
     let hyperframes = video_engine_prefix(project, "hyperframes", hyperframes_declared);
+    let bloodmotion = find_bloodmotion().map(|p| vec![p.to_string_lossy().into_owned()]);
+    let html_composition = project_is_html_composition(project);
     let chosen = match engine {
         Some("remotion") => remotion.map(|p| ("Remotion", p)),
         Some("hyperframes") => hyperframes.map(|p| ("HyperFrames", p)),
+        Some("bloodmotion") => bloodmotion.map(|p| ("bloodmotion", p)),
         Some(other) => {
             return Err(format!(
-                "video-render: unknown engine '{other}' (remotion, hyperframes)"
+                "video-render: unknown engine '{other}' (remotion, hyperframes, bloodmotion)"
             ));
         }
         None => match (remotion_declared, hyperframes_declared) {
@@ -7926,6 +7970,12 @@ fn plan_video_render(
             }
             (true, false) => remotion.map(|p| ("Remotion", p)),
             (false, true) => hyperframes.map(|p| ("HyperFrames", p)),
+            // An HTML composition folder with no declared Node engine
+            // is bloodmotion's shape: prefer the native binary (no
+            // browser) when it is installed.
+            (false, false) if html_composition && bloodmotion.is_some() => {
+                bloodmotion.map(|p| ("bloodmotion", p))
+            }
             (false, false) => match (remotion, hyperframes) {
                 (Some(p), None) => Some(("Remotion", p)),
                 (None, Some(p)) => Some(("HyperFrames", p)),
@@ -7941,7 +7991,7 @@ fn plan_video_render(
     };
     let Some((engine_name, mut argv)) = chosen else {
         return Err(
-            "video-render: neither Remotion nor HyperFrames is available for this project (looked in node_modules/.bin and on PATH). Install one in the project (npm install remotion @remotion/cli, or npm install hyperframes) with Node.js and FFmpeg present, then call video-render again."
+            "video-render: no engine is available for this project (looked for Remotion and HyperFrames in node_modules/.bin and on PATH, and bloodmotion on PATH and in ~/.local/bin). Install bloodmotion (curl -fsSL https://github.com/bikinmotion/bloodmotion/releases/latest/download/install.sh | sh, plus FFmpeg), or install a Node engine in the project (npm install remotion @remotion/cli, or npm install hyperframes) with Node.js and FFmpeg present, then call video-render again."
                 .to_string(),
         );
     };
@@ -7957,7 +8007,19 @@ fn plan_video_render(
         None => project.join("out").join("video.mp4"),
     };
     argv.push("render".to_string());
-    if engine_name == "Remotion" {
+    if engine_name == "bloodmotion" {
+        if composition.is_some() || entry.is_some() {
+            return Err(
+                "video-render: bloodmotion takes neither composition nor entry; the composition id lives in the page's data-composition-id, and the project folder is the input"
+                    .to_string(),
+            );
+        }
+        argv.push(project.to_string_lossy().into_owned());
+        argv.push("-o".to_string());
+        argv.push(output_path.to_string_lossy().into_owned());
+        argv.push("--quality".to_string());
+        argv.push("high".to_string());
+    } else if engine_name == "Remotion" {
         let Some(composition) = composition else {
             return Err(
                 "video-render: Remotion needs a composition id (the composition argument); list them with npx remotion compositions"
@@ -10756,7 +10818,7 @@ fn tools_list() -> Json {
         ),
         tool(
             "video-render",
-            "Render programmatic video to an mp4 through Remotion or HyperFrames installed on this machine (bridge: Forge carries no renderer). Workdir layout rule: a new render project lives under projects/ in the Forge workdir, never the workdir root or the user home, and the output stays inside the project. Detection: the project's node_modules/.bin, then PATH, then npx when the project declares the dependency in package.json; neither engine available is a plain-words error with install guidance. Needs project (the composition project directory); composition is the Remotion composition id or the HyperFrames composition file; entry is the Remotion entry point (optional, auto-detected); output defaults to out/video.mp4 in the project; engine forces remotion or hyperframes when both are present; timeout defaults to 900s, max 3600. Runs the project's own code, like shell.",
+            "Render programmatic video to an mp4 through Remotion, HyperFrames, or bloodmotion installed on this machine (bridge: Forge carries no renderer). Workdir layout rule: a new render project lives under projects/ in the Forge workdir, never the workdir root or the user home, and the output stays inside the project. Detection: a declared package.json dependency wins; an HTML composition folder (index.html with data-composition-id) with no declared Node engine uses bloodmotion (native binary, no browser) when installed; Node engines resolve via the project's node_modules/.bin, then PATH, then npx when declared; bloodmotion resolves via PATH or ~/.local/bin; no engine available is a plain-words error with install guidance. Needs project (the composition project directory); composition is the Remotion composition id or the HyperFrames composition file (bloodmotion takes neither composition nor entry); entry is the Remotion entry point (optional, auto-detected); output defaults to out/video.mp4 in the project; engine forces remotion, hyperframes, or bloodmotion; timeout defaults to 900s, max 3600. Runs the project's own code, like shell.",
             vec![
                 (
                     "project",
@@ -10778,7 +10840,7 @@ fn tools_list() -> Json {
                 ),
                 (
                     "engine",
-                    str_prop("remotion or hyperframes (optional; auto-detected)."),
+                    str_prop("remotion, hyperframes, or bloodmotion (optional; auto-detected)."),
                 ),
                 (
                     "timeout",
@@ -14144,7 +14206,8 @@ mod tests {
             && crate::platform::find_on_path("hyperframes").is_none()
         {
             let err = plan_video_render(&empty, None, Some("Main"), None, None).unwrap_err();
-            assert!(err.contains("neither Remotion nor HyperFrames"), "{err}");
+            assert!(err.contains("no engine is available"), "{err}");
+            assert!(err.contains("bloodmotion"), "{err}");
             assert!(err.contains("npm install"), "{err}");
         }
         // Unknown engine and missing project are plain errors.
@@ -14229,6 +14292,50 @@ mod tests {
         assert!(err.contains("both"), "{err}");
         let plan = plan_video_render(&hyper, Some("hyperframes"), None, None, None).unwrap();
         assert_eq!(plan.engine_name, "HyperFrames");
+
+        // bloodmotion: a fake binary via FORGE_BLOODMOTION_DIR and an
+        // HTML composition folder with no declared Node engine picks
+        // the native binary; argv is render <project> -o <output>.
+        let bm_bin = scratch_dir("video-bloodmotion-bin");
+        std::fs::write(bm_bin.join("bloodmotion"), "#!/bin/sh\n").unwrap();
+        // SAFETY: only this test calls plan_video_render.
+        unsafe { std::env::set_var("FORGE_BLOODMOTION_DIR", &bm_bin) };
+        let film = scratch_dir("video-bloodmotion-film");
+        std::fs::write(
+            film.join("index.html"),
+            "<div id=\"root\" data-composition-id=\"main\" data-duration=\"3\"></div>",
+        )
+        .unwrap();
+        let plan = plan_video_render(&film, None, None, None, None).unwrap();
+        assert_eq!(plan.engine_name, "bloodmotion");
+        assert_eq!(
+            &plan.argv[1..],
+            [
+                "render",
+                film.to_str().unwrap(),
+                "-o",
+                plan.output.to_str().unwrap(),
+                "--quality",
+                "high"
+            ]
+        );
+        // composition/entry are plain misuse errors for bloodmotion.
+        let err =
+            plan_video_render(&film, Some("bloodmotion"), Some("main"), None, None).unwrap_err();
+        assert!(err.contains("neither composition nor entry"), "{err}");
+        // A declared HyperFrames dependency still wins auto-detection
+        // over the installed bloodmotion binary.
+        std::fs::write(
+            film.join("package.json"),
+            "{\"dependencies\":{\"hyperframes\":\"0.9.0\"}}",
+        )
+        .unwrap();
+        let bin = film.join("node_modules").join(".bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("hyperframes"), "#!/bin/sh\n").unwrap();
+        let plan = plan_video_render(&film, None, None, None, None).unwrap();
+        assert_eq!(plan.engine_name, "HyperFrames");
+        unsafe { std::env::remove_var("FORGE_BLOODMOTION_DIR") };
     }
 
     #[test]

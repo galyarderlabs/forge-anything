@@ -107,7 +107,7 @@ fn scaffold_produces_a_ready_repo() {
 
     // Top-level docs. AGENTS.md and WORKFLOW.md are the generic
     // templates, not the repo's own files (which describe Forge
-    // Anything itself: its 187 skills, its crates, its roadmap).
+    // Anything itself: its 188 skills, its crates, its roadmap).
     assert_file(&target.join("README.md"));
     assert_file(&target.join("AGENTS.md"));
     assert_file(&target.join("WORKFLOW.md"));
@@ -282,7 +282,7 @@ fn source_carries_the_full_library() {
                 .is_ok_and(|e| e.path().is_dir() && e.path().join("SKILL.md").is_file())
         })
         .count();
-    assert_eq!(skills, 187, "source skills");
+    assert_eq!(skills, 188, "source skills");
     let agents = fs::read_dir(source.join(".agents/agents"))
         .expect("read .agents/agents")
         .filter(|e| {
