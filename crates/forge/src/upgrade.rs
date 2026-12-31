@@ -68,7 +68,8 @@ binary, and when a deploy exists the tunnel watchdog is installed or\n\
 refreshed and armed (an up-to-date run does that refresh too). The\n\
 plugin upgrade runs each harness's own update command when\n\
 its CLI is on PATH (Claude, Pi, OMP, Codex, Antigravity, OpenCode, Copilot,\n\
-Hermes); Cursor has no CLI update path and is reported as a manual step.\n\
+Hermes); Cursor and Kimi Code have no CLI update path and are reported\n\
+as manual steps.\n\
 Mistral Vibe has no update command either, so when its plugin copy is\n\
 installed (~/.vibe/plugins/forge-anything) every upgrade refreshes it\n\
 (and the selectable forge-* agents) with the new binary, --plugins or not.\n\

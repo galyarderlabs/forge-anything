@@ -242,7 +242,9 @@ In Kimi Code:
 ```
 
 Then start a fresh session with `/new` and check `/plugins` lists
-`forge-anything`.
+`forge-anything`. A bare repository URL installs the latest
+release; pin a branch with
+`/plugins install https://github.com/galyarderlabs/forge-anything/tree/<branch>`.
 
 ## Phase 5: Serve the MCP over HTTP and check it
 
