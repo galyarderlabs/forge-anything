@@ -7900,6 +7900,9 @@ fn video_engine_prefix(project: &Path, cli: &str, declared: bool) -> Option<Vec<
 fn find_bloodmotion() -> Option<PathBuf> {
     let names = ["bloodmotion", "bloodmotion.exe"];
     if let Ok(dir) = std::env::var("FORGE_BLOODMOTION_DIR") {
+        if dir.is_empty() {
+            return None;
+        }
         for name in names {
             let candidate = PathBuf::from(&dir).join(name);
             if candidate.is_file() {
@@ -7939,6 +7942,20 @@ fn plan_video_render(
     entry: Option<&str>,
     output: Option<&str>,
 ) -> Result<VideoRenderPlan, String> {
+    let bloodmotion = find_bloodmotion().map(|p| vec![p.to_string_lossy().into_owned()]);
+    plan_video_render_with(project, engine, composition, entry, output, bloodmotion)
+}
+
+/// Planning with the bloodmotion prefix injected, so tests never
+/// mutate process env (which races parallel test execution).
+fn plan_video_render_with(
+    project: &Path,
+    engine: Option<&str>,
+    composition: Option<&str>,
+    entry: Option<&str>,
+    output: Option<&str>,
+    bloodmotion: Option<Vec<String>>,
+) -> Result<VideoRenderPlan, String> {
     if !project.is_dir() {
         return Err(format!(
             "video-render: project {} is not a directory",
@@ -7950,7 +7967,6 @@ fn plan_video_render(
     let hyperframes_declared = project_declares(project, "hyperframes");
     let remotion = video_engine_prefix(project, "remotion", remotion_declared);
     let hyperframes = video_engine_prefix(project, "hyperframes", hyperframes_declared);
-    let bloodmotion = find_bloodmotion().map(|p| vec![p.to_string_lossy().into_owned()]);
     let html_composition = project_is_html_composition(project);
     let chosen = match engine {
         Some("remotion") => remotion.map(|p| ("Remotion", p)),
@@ -14293,20 +14309,17 @@ mod tests {
         let plan = plan_video_render(&hyper, Some("hyperframes"), None, None, None).unwrap();
         assert_eq!(plan.engine_name, "HyperFrames");
 
-        // bloodmotion: a fake binary via FORGE_BLOODMOTION_DIR and an
-        // HTML composition folder with no declared Node engine picks
-        // the native binary; argv is render <project> -o <output>.
-        let bm_bin = scratch_dir("video-bloodmotion-bin");
-        std::fs::write(bm_bin.join("bloodmotion"), "#!/bin/sh\n").unwrap();
-        // SAFETY: only this test calls plan_video_render.
-        unsafe { std::env::set_var("FORGE_BLOODMOTION_DIR", &bm_bin) };
+        // bloodmotion: an injected binary prefix and an HTML
+        // composition folder with no declared Node engine picks the
+        // native binary; argv is render <project> -o <output>.
+        let bm = Some(vec!["/fake/bloodmotion".to_string()]);
         let film = scratch_dir("video-bloodmotion-film");
         std::fs::write(
             film.join("index.html"),
             "<div id=\"root\" data-composition-id=\"main\" data-duration=\"3\"></div>",
         )
         .unwrap();
-        let plan = plan_video_render(&film, None, None, None, None).unwrap();
+        let plan = plan_video_render_with(&film, None, None, None, None, bm.clone()).unwrap();
         assert_eq!(plan.engine_name, "bloodmotion");
         assert_eq!(
             &plan.argv[1..],
@@ -14320,8 +14333,15 @@ mod tests {
             ]
         );
         // composition/entry are plain misuse errors for bloodmotion.
-        let err =
-            plan_video_render(&film, Some("bloodmotion"), Some("main"), None, None).unwrap_err();
+        let err = plan_video_render_with(
+            &film,
+            Some("bloodmotion"),
+            Some("main"),
+            None,
+            None,
+            bm.clone(),
+        )
+        .unwrap_err();
         assert!(err.contains("neither composition nor entry"), "{err}");
         // A declared HyperFrames dependency still wins auto-detection
         // over the installed bloodmotion binary.
@@ -14333,9 +14353,8 @@ mod tests {
         let bin = film.join("node_modules").join(".bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("hyperframes"), "#!/bin/sh\n").unwrap();
-        let plan = plan_video_render(&film, None, None, None, None).unwrap();
+        let plan = plan_video_render_with(&film, None, None, None, None, bm).unwrap();
         assert_eq!(plan.engine_name, "HyperFrames");
-        unsafe { std::env::remove_var("FORGE_BLOODMOTION_DIR") };
     }
 
     #[test]
