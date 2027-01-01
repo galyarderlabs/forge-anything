@@ -59,7 +59,7 @@ window.__timelines = { main: tl };
 
 - The root names the size and the length in seconds. Every scene is a `.clip` with `data-start`, `data-duration` and `data-track-index`.
 - Movement belongs in one paused GSAP timeline in `window.__timelines`, under the name in `data-composition-id`. No `setTimeout`, no `Math.random()` without a seed, no `Date.now()`: every frame has to come out the same each time.
-- Put every file next to the page, GSAP too: `curl -fsSLo gsap.min.js https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js`. The engine loads nothing from the network.
+- Put every file next to the page, GSAP too: download https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js and save it as `gsap.min.js` beside `index.html`. The engine loads nothing from the network.
 - Sound and clips are `<audio src="music.mp3" data-start="0" data-duration="4" data-track-index="5" data-volume="0.6">` and `<video ... muted>` with the same attributes.
 - Built-in fonts: Archivo Black, EB Garamond, IBM Plex Mono, Inter, JetBrains Mono, Lato, League Gothic, Montserrat, Nunito, Open Sans, Oswald, Outfit, Playfair Display, Poppins, Roboto, Source Code Pro, Space Mono. Bring others with `@font-face`.
 
