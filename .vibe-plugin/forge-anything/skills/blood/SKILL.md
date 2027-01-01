@@ -37,8 +37,12 @@ Not for: production systems, anything handling money or credentials, or rewritin
 
 ## Setup
 
+Download the installer, read it, and only then run it, with the operator's approval. Never pipe a remote script straight into a shell.
+
 ```sh
-curl -fsSL https://blood-lang.org/install.sh | sh
+curl -fsSLo blood-install.sh https://blood-lang.org/install.sh
+# read blood-install.sh first
+sh blood-install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 blood new hello && cd hello
 blood test

@@ -23,10 +23,12 @@ This skill is the light path. `code-video` is video as React code with Remotion 
 
 ## Setup
 
-If `bloodmotion --version` fails, ask the operator before installing:
+If `bloodmotion --version` fails, ask the operator before installing. Download the installer, read it, and only then run it; never pipe a remote script straight into a shell:
 
 ```sh
-curl -fsSL https://github.com/bikinmotion/bloodmotion/releases/latest/download/install.sh | sh
+curl -fsSLo bloodmotion-install.sh https://github.com/bikinmotion/bloodmotion/releases/latest/download/install.sh
+# read bloodmotion-install.sh first
+sh bloodmotion-install.sh
 bloodmotion doctor
 ```
 

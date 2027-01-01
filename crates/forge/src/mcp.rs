@@ -8007,7 +8007,7 @@ fn plan_video_render_with(
     };
     let Some((engine_name, mut argv)) = chosen else {
         return Err(
-            "video-render: no engine is available for this project (looked for Remotion and HyperFrames in node_modules/.bin and on PATH, and bloodmotion on PATH and in ~/.local/bin). Install bloodmotion (curl -fsSL https://github.com/bikinmotion/bloodmotion/releases/latest/download/install.sh | sh, plus FFmpeg), or install a Node engine in the project (npm install remotion @remotion/cli, or npm install hyperframes) with Node.js and FFmpeg present, then call video-render again."
+            "video-render: no engine is available for this project (looked for Remotion and HyperFrames in node_modules/.bin and on PATH, and bloodmotion on PATH and in ~/.local/bin). Install bloodmotion (download its installer from https://github.com/bikinmotion/bloodmotion/releases/latest/download/install.sh, read it, then run it; plus FFmpeg), or install a Node engine in the project (npm install remotion @remotion/cli, or npm install hyperframes) with Node.js and FFmpeg present, then call video-render again."
                 .to_string(),
         );
     };
